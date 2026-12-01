@@ -13,7 +13,6 @@ export default defineConfig({
         'favicon.svg',
         'apple-touch-icon.png',
         'offline.html',
-        '_redirects',
         'images/college-logo.jpg',
       ],
       manifest: {
