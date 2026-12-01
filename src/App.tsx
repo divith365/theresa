@@ -1,0 +1,130 @@
+import React from 'react';
+import { createBrowserRouter, Navigate, Outlet, RouterProvider } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { ToastProvider } from './context/ToastContext';
+import type { UserType } from './types';
+
+import { LoginPage } from './pages/auth/LoginPage';
+import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
+import { TeachersPage } from './pages/admin/TeachersPage';
+import { TeacherDetailPage } from './pages/admin/TeacherDetailPage';
+import { RolesPage } from './pages/admin/RolesPage';
+import { LockedAccountsPage } from './pages/admin/LockedAccountsPage';
+import { LogsPage } from './pages/admin/LogsPage';
+import { TeacherDashboardPage } from './pages/teacher/TeacherDashboardPage';
+import { StudentsPage } from './pages/shared/StudentsPage';
+import { StudentDetailPage } from './pages/shared/StudentDetailPage';
+import { MarksPage } from './pages/shared/MarksPage';
+import { ProfilePage } from './pages/shared/ProfilePage';
+import { StudentMarksPage } from './pages/student/StudentMarksPage';
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+
+function roleHome(userType: UserType): string {
+  if (userType === 'ADMIN') return '/admin';
+  if (userType === 'TEACHER') return '/teacher';
+  return '/student/marks';
+}
+
+function RootRedirect() {
+  const { session, isLoading } = useAuth();
+  if (isLoading) return <FullScreenLoader />;
+  if (!session) return <Navigate to="/login" replace />;
+  return <Navigate to={roleHome(session.userType)} replace />;
+}
+
+function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
+  const { session, isLoading } = useAuth();
+  if (isLoading) return <FullScreenLoader />;
+  if (session) return <Navigate to={roleHome(session.userType)} replace />;
+  return <>{children}</>;
+}
+
+function RequireRole({ allowed }: { allowed: UserType[] }) {
+  const { session, isLoading } = useAuth();
+  if (isLoading) return <FullScreenLoader />;
+  if (!session) return <Navigate to="/login" replace />;
+  if (!allowed.includes(session.userType)) {
+    return <Navigate to={roleHome(session.userType)} replace />;
+  }
+  return <Outlet />;
+}
+
+function FullScreenLoader() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-slate-50">
+      <div className="h-8 w-8 animate-spin rounded-full border-4 border-teal-700 border-t-transparent" />
+    </div>
+  );
+}
+
+const router = createBrowserRouter([
+  { path: '/', element: <RootRedirect /> },
+  {
+    path: '/login',
+    element: (
+      <PublicOnlyRoute>
+        <LoginPage />
+      </PublicOnlyRoute>
+    ),
+  },
+  // Admin-only routes
+  {
+    element: <RequireRole allowed={['ADMIN']} />,
+    children: [
+      { path: '/admin', element: <AdminDashboardPage /> },
+      { path: '/admin/teachers', element: <TeachersPage /> },
+      { path: '/admin/teachers/:id', element: <TeacherDetailPage /> },
+      { path: '/admin/roles', element: <RolesPage /> },
+      { path: '/admin/locked', element: <LockedAccountsPage /> },
+      { path: '/admin/logs', element: <LogsPage /> },
+    ],
+  },
+  // Teacher-only home
+  {
+    element: <RequireRole allowed={['TEACHER']} />,
+    children: [{ path: '/teacher', element: <TeacherDashboardPage /> }],
+  },
+  // Shared Admin + Teacher routes
+  {
+    element: <RequireRole allowed={['ADMIN', 'TEACHER']} />,
+    children: [
+      { path: '/students', element: <StudentsPage /> },
+      { path: '/students/:id', element: <StudentDetailPage /> },
+      { path: '/marks', element: <MarksPage /> },
+    ],
+  },
+  // Student-only routes
+  {
+    element: <RequireRole allowed={['STUDENT']} />,
+    children: [{ path: '/student/marks', element: <StudentMarksPage /> }],
+  },
+  // Any authenticated user
+  {
+    element: <RequireRole allowed={['ADMIN', 'TEACHER', 'STUDENT']} />,
+    children: [{ path: '/profile', element: <ProfilePage /> }],
+  },
+  { path: '*', element: <RootRedirect /> },
+]);
+
+export function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <AuthProvider>
+          <RouterProvider router={router} />
+        </AuthProvider>
+      </ToastProvider>
+    </QueryClientProvider>
+  );
+}
+
+export default App;

@@ -1,0 +1,387 @@
+import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Download, Eye, FileSpreadsheet, History, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { api, ApiError } from '../../api/client';
+import { queryKeys } from '../../api/hooks';
+import type { UploadLog } from '../../types';
+import { AppShell } from '../../components/layout/AppShell';
+import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { Modal } from '../../components/ui/Modal';
+import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { formatIST, formatMarksValue } from '../../utils/date';
+import { downloadErrorReport } from '../../utils/excel';
+
+type LogTab = 'uploads' | 'marks' | 'logins' | 'actions';
+
+export function LogsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = (searchParams.get('tab') as LogTab) || 'uploads';
+  const [tab, setTab] = useState<LogTab>(initialTab);
+
+  // Filters
+  const [uploadType, setUploadType] = useState('ALL');
+  const [uploadUser, setUploadUser] = useState('');
+  const [uploadDate, setUploadDate] = useState('');
+  const [selectedUpload, setSelectedUpload] = useState<UploadLog | null>(null);
+
+  const [marksSearch, setMarksSearch] = useState('');
+  const [marksSource, setMarksSource] = useState('ALL');
+
+  const [loginResult, setLoginResult] = useState('ALL');
+  const [loginPhone, setLoginPhone] = useState('');
+  const [loginDate, setLoginDate] = useState('');
+
+  const switchTab = (next: LogTab) => {
+    setTab(next);
+    setSearchParams({ tab: next }, { replace: true });
+  };
+
+  const uploadsQuery = useQuery({
+    queryKey: queryKeys.uploadLogs({ type: uploadType, user: uploadUser, date: uploadDate }),
+    queryFn: () => api.getUploadLogs({ type: uploadType, user: uploadUser, date: uploadDate }),
+    enabled: tab === 'uploads',
+  });
+
+  const marksLogsQuery = useQuery({
+    queryKey: queryKeys.marksChangeLogs({ q: marksSearch, source: marksSource }),
+    queryFn: () => api.getMarksChangeLogs({ q: marksSearch, source: marksSource }),
+    enabled: tab === 'marks',
+  });
+
+  const loginLogsQuery = useQuery({
+    queryKey: queryKeys.loginLogs({ result: loginResult, phone: loginPhone, date: loginDate }),
+    queryFn: () => api.getLoginLogs({ result: loginResult, phone: loginPhone, date: loginDate }),
+    enabled: tab === 'logins',
+  });
+
+  const adminActionsQuery = useQuery({
+    queryKey: queryKeys.adminActionLogs,
+    queryFn: () => api.getAdminActionLogs(),
+    enabled: tab === 'actions',
+  });
+
+  const tabs: Array<{ id: LogTab; label: string; icon: typeof FileSpreadsheet }> = [
+    { id: 'uploads', label: 'Uploads', icon: FileSpreadsheet },
+    { id: 'marks', label: 'Marks Edits', icon: History },
+    { id: 'logins', label: 'Logins', icon: ShieldAlert },
+    { id: 'actions', label: 'Admin Actions', icon: ShieldCheck },
+  ];
+
+  return (
+    <AppShell title="Audit & System Logs" subtitle="All timestamps displayed in IST" showBack backTo="/admin">
+      <div className="space-y-4">
+        {/* Scrollable Tab Bar */}
+        <div className="flex gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => switchTab(t.id)}
+                className={`flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                  active ? 'bg-teal-700 text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* UPLOAD LOGS */}
+        {tab === 'uploads' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <select
+                value={uploadType}
+                onChange={(e) => setUploadType(e.target.value)}
+                aria-label="Filter upload type"
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              >
+                <option value="ALL">All Upload Types</option>
+                <option value="STUDENTS">Students</option>
+                <option value="TEACHERS">Teachers</option>
+                <option value="MARKS">Marks</option>
+              </select>
+              <input
+                type="search"
+                value={uploadUser}
+                onChange={(e) => setUploadUser(e.target.value)}
+                placeholder="Filter by uploader name..."
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+              <input
+                type="date"
+                value={uploadDate}
+                onChange={(e) => setUploadDate(e.target.value)}
+                aria-label="Filter upload date"
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+            </div>
+
+            {uploadsQuery.isLoading ? (
+              <LoadingSkeleton rows={3} />
+            ) : uploadsQuery.isError ? (
+              <ErrorBanner
+                message={uploadsQuery.error instanceof ApiError ? uploadsQuery.error.message : 'Failed to load logs.'}
+                onRetry={() => void uploadsQuery.refetch()}
+              />
+            ) : !uploadsQuery.data?.length ? (
+              <EmptyState title="No upload logs" description="No bulk uploads match the selected filters." />
+            ) : (
+              <div className="space-y-2.5">
+                {uploadsQuery.data.map((u) => (
+                  <div
+                    key={u.id}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone="teal">{u.uploadType}</Badge>
+                        {u.examName && <Badge tone="slate">{u.examName}</Badge>}
+                        <span className="truncate text-sm font-bold text-slate-900">{u.fileName}</span>
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        By {u.uploadedByName} · {formatIST(u.uploadedAt)}
+                      </p>
+                      <div className="flex flex-wrap gap-2 text-xs font-medium tabular-nums">
+                        <span className="text-emerald-700">Added: {u.rowsAdded}</span>
+                        <span className="text-teal-700">Updated: {u.rowsUpdated}</span>
+                        <span className={u.rowsFailed > 0 ? 'text-rose-700' : 'text-slate-500'}>
+                          Failed: {u.rowsFailed}
+                        </span>
+                      </div>
+                    </div>
+
+                    {u.resultSummary.length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        leftIcon={<Eye className="h-4 w-4" />}
+                        onClick={() => setSelectedUpload(u)}
+                      >
+                        View {u.resultSummary.length} Error{u.resultSummary.length === 1 ? '' : 's'}
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* MARKS CHANGE LOG */}
+        {tab === 'marks' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="search"
+                value={marksSearch}
+                onChange={(e) => setMarksSearch(e.target.value)}
+                placeholder="Search student, roll no, subject, or editor..."
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+              <select
+                value={marksSource}
+                onChange={(e) => setMarksSource(e.target.value)}
+                aria-label="Filter marks edit source"
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              >
+                <option value="ALL">All Sources</option>
+                <option value="MANUAL">Manual Grid Edit</option>
+                <option value="UPLOAD">Excel Upload</option>
+              </select>
+            </div>
+
+            {marksLogsQuery.isLoading ? (
+              <LoadingSkeleton rows={3} />
+            ) : marksLogsQuery.isError ? (
+              <ErrorBanner
+                message={
+                  marksLogsQuery.error instanceof ApiError ? marksLogsQuery.error.message : 'Failed to load logs.'
+                }
+                onRetry={() => void marksLogsQuery.refetch()}
+              />
+            ) : !marksLogsQuery.data?.length ? (
+              <EmptyState title="No marks changes logged" description="Edits to student marks appear here." />
+            ) : (
+              <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                {marksLogsQuery.data.map((m) => (
+                  <div key={m.id} className="flex flex-col justify-between gap-2 p-4 sm:flex-row sm:items-center">
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-bold text-slate-900">
+                        {m.rollNumber} · {m.studentName}
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        {m.subjectName} · {m.examName}
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        Edited by {m.changedByName} · {formatIST(m.changedAt)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2.5 self-start sm:self-center">
+                      <Badge tone={m.source === 'UPLOAD' ? 'sky' : 'slate'}>{m.source}</Badge>
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold tabular-nums">
+                        <span className="text-slate-400">
+                          {formatMarksValue(m.oldValue, m.oldAbsent)}
+                        </span>
+                        <span className="mx-1.5 text-slate-400">→</span>
+                        <span className="text-teal-800">
+                          {formatMarksValue(m.newValue, m.newAbsent)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* LOGIN LOGS */}
+        {tab === 'logins' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <select
+                value={loginResult}
+                onChange={(e) => setLoginResult(e.target.value)}
+                aria-label="Filter login result"
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              >
+                <option value="ALL">All Results</option>
+                <option value="SUCCESS">Success</option>
+                <option value="FAIL_WRONG_PIN">Wrong PIN</option>
+                <option value="FAIL_LOCKED">Locked</option>
+                <option value="FAIL_UNKNOWN_PHONE">Unknown Phone</option>
+                <option value="PIN_SET">PIN Set</option>
+                <option value="PIN_CHANGED">PIN Changed</option>
+              </select>
+              <input
+                type="search"
+                inputMode="numeric"
+                value={loginPhone}
+                onChange={(e) => setLoginPhone(e.target.value)}
+                placeholder="Filter by phone..."
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+              <input
+                type="date"
+                value={loginDate}
+                onChange={(e) => setLoginDate(e.target.value)}
+                aria-label="Filter login date"
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+            </div>
+
+            {loginLogsQuery.isLoading ? (
+              <LoadingSkeleton rows={3} />
+            ) : !loginLogsQuery.data?.length ? (
+              <EmptyState title="No login events" description="No login records match your filters." />
+            ) : (
+              <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                {loginLogsQuery.data.map((l) => {
+                  const tone =
+                    l.result === 'SUCCESS' || l.result === 'PIN_SET' || l.result === 'PIN_CHANGED'
+                      ? 'emerald'
+                      : l.result === 'FAIL_LOCKED'
+                        ? 'rose'
+                        : 'amber';
+                  return (
+                    <div key={l.id} className="flex flex-col justify-between gap-2 p-4 sm:flex-row sm:items-center">
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900 tabular-nums">
+                            {l.phoneAttempted}
+                          </span>
+                          {l.userName && (
+                            <span className="text-xs font-medium text-slate-600">
+                              ({l.userName} · {l.userType})
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-400">
+                          {formatIST(l.createdAt)} · IP {l.ip}
+                        </p>
+                      </div>
+                      <Badge tone={tone}>{l.result}</Badge>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ADMIN ACTION LOGS */}
+        {tab === 'actions' && (
+          <div className="space-y-3">
+            {adminActionsQuery.isLoading ? (
+              <LoadingSkeleton rows={3} />
+            ) : !adminActionsQuery.data?.length ? (
+              <EmptyState title="No admin actions logged" description="PIN resets, unlocks, and role changes appear here." />
+            ) : (
+              <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                {adminActionsQuery.data.map((a) => (
+                  <div key={a.id} className="flex flex-col justify-between gap-2 p-4 sm:flex-row sm:items-center">
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-bold text-slate-900">
+                        {a.action.replace(/_/g, ' ')}
+                        {a.targetName ? ` · ${a.targetName}` : ''}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        By {a.adminName} · {formatIST(a.createdAt)}
+                      </p>
+                    </div>
+                    <Badge tone="slate">{a.action}</Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Upload Error Detail Modal */}
+      <Modal
+        open={selectedUpload !== null}
+        onClose={() => setSelectedUpload(null)}
+        title="Upload Row Errors"
+        subtitle={selectedUpload ? `${selectedUpload.fileName} · ${formatIST(selectedUpload.uploadedAt)}` : ''}
+      >
+        {selectedUpload && (
+          <div className="space-y-4">
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                variant="outline"
+                leftIcon={<Download className="h-4 w-4" />}
+                onClick={() =>
+                  downloadErrorReport(selectedUpload.resultSummary, selectedUpload.uploadType.toLowerCase())
+                }
+              >
+                Download .xlsx Error Report
+              </Button>
+            </div>
+            <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
+              {selectedUpload.resultSummary.map((err, i) => (
+                <li key={i} className="px-3.5 py-2.5 text-xs">
+                  <span className="font-bold text-slate-900">Row {err.rowNumber}</span>{' '}
+                  <span className="text-slate-500">
+                    ({err.field}
+                    {err.identifier ? ` · ${err.identifier}` : ''})
+                  </span>
+                  <p className="mt-0.5 text-rose-700">{err.reason}</p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Modal>
+    </AppShell>
+  );
+}

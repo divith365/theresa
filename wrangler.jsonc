@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "theresa-nursing-portal",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "theresa-nursing-db",
+      "database_id": "a7a747c0-788e-464d-b6bd-2434d6aebecd",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "ADMIN_PHONE": "9000000001",
+    "ADMIN_PIN": "1234",
+    "SEED_SAMPLE_DATA": "true"
+  }
+}

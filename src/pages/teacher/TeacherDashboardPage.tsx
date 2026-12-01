@@ -1,0 +1,136 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { ClipboardCheck, GraduationCap, Plus, Upload } from 'lucide-react';
+import { api, ApiError } from '../../api/client';
+import { queryKeys } from '../../api/hooks';
+import { CollegeBanner } from '../../components/common/CollegeBanner';
+import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
+import { UploadWizardModal } from '../../components/common/UploadWizardModal';
+import { AppShell } from '../../components/layout/AppShell';
+import { StudentFormModal } from '../../components/students/StudentFormModal';
+import { Button } from '../../components/ui/Button';
+import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { useAuth } from '../../context/AuthContext';
+
+export function TeacherDashboardPage() {
+  const { session } = useAuth();
+  const navigate = useNavigate();
+
+  const [addStudentOpen, setAddStudentOpen] = useState(false);
+  const [uploadStudentsOpen, setUploadStudentsOpen] = useState(false);
+  const [uploadMarksOpen, setUploadMarksOpen] = useState(false);
+
+  const studentsQuery = useQuery({
+    queryKey: queryKeys.students({ year: 1, page: 1 }),
+    queryFn: () => api.getStudents({ year: 1, page: 1, pageSize: 25 }),
+  });
+
+  const teacherProfileQuery = useQuery({
+    queryKey: queryKeys.myTeacherProfile,
+    queryFn: () => api.getMyTeacherProfile(),
+  });
+
+  return (
+    <AppShell
+      title={`Welcome, ${session?.name ?? 'Faculty'}`}
+      subtitle={
+        teacherProfileQuery.data?.roleLabelName
+          ? `${teacherProfileQuery.data.roleLabelName} · BSc Nursing`
+          : 'Faculty · BSc Nursing'
+      }
+    >
+      <div className="space-y-5">
+        <CollegeBanner compact />
+
+        <GlobalSearchBar />
+
+        {/* Year Student Count Card */}
+        {studentsQuery.isLoading ? (
+          <LoadingSkeleton rows={1} />
+        ) : studentsQuery.isError ? (
+          <ErrorBanner
+            message={
+              studentsQuery.error instanceof ApiError
+                ? studentsQuery.error.message
+                : 'Failed to load student count.'
+            }
+            onRetry={() => void studentsQuery.refetch()}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => navigate('/students')}
+            className="flex w-full items-center justify-between rounded-2xl border border-teal-200 bg-teal-50/70 p-5 text-left transition-colors hover:bg-teal-50"
+          >
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-teal-800">
+                BSc Nursing · 1st Year
+              </p>
+              <p className="mt-1 text-3xl font-bold text-slate-900 tabular-nums">
+                {studentsQuery.data?.total ?? 0}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-600">Enrolled students · Tap to view list</p>
+            </div>
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-700 text-white">
+              <GraduationCap className="h-6 w-6" />
+            </div>
+          </button>
+        )}
+
+        {/* Quick Actions */}
+        <section className="space-y-2.5">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Quick Actions
+          </h2>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <Button
+              variant="primary"
+              fullWidth
+              leftIcon={<ClipboardCheck className="h-4 w-4" />}
+              onClick={() => navigate('/marks')}
+            >
+              Open Marks Grid
+            </Button>
+            <Button
+              variant="outline"
+              fullWidth
+              leftIcon={<Upload className="h-4 w-4" />}
+              onClick={() => setUploadMarksOpen(true)}
+            >
+              Upload Marks (.xlsx)
+            </Button>
+            <Button
+              variant="outline"
+              fullWidth
+              leftIcon={<Plus className="h-4 w-4" />}
+              onClick={() => setAddStudentOpen(true)}
+            >
+              Add Student
+            </Button>
+            <Button
+              variant="outline"
+              fullWidth
+              leftIcon={<Upload className="h-4 w-4" />}
+              onClick={() => setUploadStudentsOpen(true)}
+            >
+              Upload Students (.xlsx)
+            </Button>
+          </div>
+        </section>
+      </div>
+
+      <StudentFormModal open={addStudentOpen} onClose={() => setAddStudentOpen(false)} />
+      <UploadWizardModal
+        open={uploadStudentsOpen}
+        onClose={() => setUploadStudentsOpen(false)}
+        type="STUDENTS"
+      />
+      <UploadWizardModal
+        open={uploadMarksOpen}
+        onClose={() => setUploadMarksOpen(false)}
+        type="MARKS"
+      />
+    </AppShell>
+  );
+}

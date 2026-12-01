@@ -1,0 +1,295 @@
+export type UserType = 'ADMIN' | 'TEACHER' | 'STUDENT';
+export type AccountStatus = 'PENDING_PIN' | 'ACTIVE' | 'LOCKED';
+
+export interface AuthSession {
+  token: string;
+  userId: string;
+  userType: UserType;
+  phone: string;
+  name: string;
+  status: AccountStatus;
+  expiresAt: string;
+}
+
+export interface UserRecord {
+  id: string;
+  phone: string; // normalized 10-digit Indian mobile
+  userType: UserType;
+  pinHash: string | null;
+  status: AccountStatus;
+  failedAttempts: number;
+  lockedAt: string | null;
+  isActive: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+  createdBy: string | null;
+}
+
+export interface RoleLabel {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface TeacherProfile {
+  id: string;
+  userId: string;
+  name: string;
+  phone: string;
+  status: AccountStatus;
+  failedAttempts: number;
+  isActive: boolean;
+  roleLabelId: string | null;
+  roleLabelName: string | null;
+  photoUrl: string | null;
+  qualification: string | null;
+  email: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface StudentRecord {
+  id: string;
+  userId: string;
+  rollNumber: string;
+  registrationNumber: string | null;
+  name: string;
+  phone: string;
+  parentPhone: string | null;
+  program: string;
+  year: number; // 1-4
+  status: AccountStatus;
+  failedAttempts: number;
+  isActive: boolean;
+  createdAt: string;
+  createdBy: string | null;
+}
+
+export interface Subject {
+  id: string;
+  name: string;
+  program: string;
+  year: number;
+  displayOrder: number;
+}
+
+export interface Exam {
+  id: string;
+  name: string;
+  maxMarks: number;
+  displayOrder: number;
+}
+
+export interface MarkEntry {
+  id: string;
+  studentId: string;
+  subjectId: string;
+  examId: string;
+  marksObtained: number | null;
+  isAbsent: boolean;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface UploadRowError {
+  rowNumber: number;
+  field: string;
+  identifier?: string;
+  reason: string;
+}
+
+export type UploadType = 'STUDENTS' | 'TEACHERS' | 'MARKS';
+
+export interface UploadLog {
+  id: string;
+  uploadType: UploadType;
+  uploadedBy: string;
+  uploadedByName: string;
+  uploadedAt: string;
+  fileName: string;
+  year: number | null;
+  examId: string | null;
+  examName: string | null;
+  rowsTotal: number;
+  rowsAdded: number;
+  rowsUpdated: number;
+  rowsFailed: number;
+  resultSummary: UploadRowError[];
+}
+
+export interface MarksChangeLog {
+  id: string;
+  marksId: string;
+  studentId: string;
+  studentName: string;
+  rollNumber: string;
+  subjectId: string;
+  subjectName: string;
+  examId: string;
+  examName: string;
+  oldValue: number | null;
+  newValue: number | null;
+  oldAbsent: boolean;
+  newAbsent: boolean;
+  changedBy: string;
+  changedByName: string;
+  changedAt: string;
+  source: 'UPLOAD' | 'MANUAL';
+}
+
+export type LoginResult =
+  | 'SUCCESS'
+  | 'FAIL_WRONG_PIN'
+  | 'FAIL_LOCKED'
+  | 'FAIL_UNKNOWN_PHONE'
+  | 'FAIL_DEACTIVATED'
+  | 'PIN_SET'
+  | 'PIN_CHANGED';
+
+export interface LoginLog {
+  id: string;
+  phoneAttempted: string;
+  userId: string | null;
+  userName: string | null;
+  userType: UserType | null;
+  result: LoginResult;
+  ip: string;
+  userAgent: string;
+  createdAt: string;
+}
+
+export interface AdminActionLog {
+  id: string;
+  adminId: string;
+  adminName: string;
+  action: string;
+  targetUserId: string | null;
+  targetName: string | null;
+  createdAt: string;
+  details: Record<string, unknown>;
+}
+
+export interface AdminStats {
+  totalStudents: number;
+  totalTeachers: number;
+  pendingPinCount: number;
+  lockedCount: number;
+  failedLogins24h: number;
+  lastMarksUploadAt: string | null;
+}
+
+export interface LockedUserItem {
+  userId: string;
+  userType: UserType;
+  name: string;
+  phone: string;
+  rollNumber?: string;
+  roleLabelName?: string | null;
+  failedAttempts: number;
+  lockedAt: string | null;
+}
+
+export interface PaginatedResult<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface MarksGridRow {
+  studentId: string;
+  rollNumber: string;
+  name: string;
+  cells: Record<
+    string,
+    {
+      marksObtained: number | null;
+      isAbsent: boolean;
+      updatedAt: string | null;
+    }
+  >;
+}
+
+export interface MarksGridResponse {
+  year: number;
+  exam: Exam;
+  subjects: Subject[];
+  rows: MarksGridRow[];
+}
+
+export interface StudentMarkCellEdit {
+  studentId: string;
+  subjectId: string;
+  marksObtained: number | null;
+  isAbsent: boolean;
+}
+
+// Bulk Preview DTOs
+export interface TeacherBulkPreviewRow {
+  rowNumber: number;
+  name: string;
+  phone: string;
+}
+
+export interface TeacherBulkPreview {
+  previewId: string;
+  fileName: string;
+  totalRows: number;
+  validRows: TeacherBulkPreviewRow[];
+  errors: UploadRowError[];
+}
+
+export interface StudentBulkPreviewRow {
+  rowNumber: number;
+  rollNumber: string;
+  registrationNumber: string | null;
+  name: string;
+  phone: string;
+  parentPhone: string | null;
+}
+
+export interface StudentBulkPreview {
+  previewId: string;
+  fileName: string;
+  year: number;
+  totalRows: number;
+  validRows: StudentBulkPreviewRow[];
+  errors: UploadRowError[];
+}
+
+export interface MarksPreviewChange {
+  rowNumber: number;
+  studentId: string;
+  rollNumber: string;
+  studentName: string;
+  subjectId: string;
+  subjectName: string;
+  oldValue: number | null;
+  oldAbsent: boolean;
+  newValue: number | null;
+  newAbsent: boolean;
+  kind: 'NEW' | 'UPDATE';
+}
+
+export interface MarksBulkPreview {
+  previewId: string;
+  fileName: string;
+  year: number;
+  examId: string;
+  examName: string;
+  totalRows: number;
+  newEntries: MarksPreviewChange[];
+  updates: MarksPreviewChange[];
+  unchangedCount: number;
+  errors: UploadRowError[];
+}
+
+export interface BulkConfirmResult {
+  uploadLogId: string;
+  rowsTotal: number;
+  rowsAdded: number;
+  rowsUpdated: number;
+  rowsFailed: number;
+  errors: UploadRowError[];
+}

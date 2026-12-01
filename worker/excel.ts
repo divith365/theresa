@@ -1,0 +1,71 @@
+import * as XLSX from 'xlsx';
+import { HttpError } from './types';
+
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const MAX_UPLOAD_ROWS = 1000;
+
+export interface ParsedSpreadsheet {
+  headers: string[];
+  rows: Array<{ rowNumber: number; values: Record<string, string> }>;
+}
+
+export async function parseUploadedSpreadsheet(file: File): Promise<ParsedSpreadsheet> {
+  const lower = file.name.toLowerCase();
+  if (!lower.endsWith('.xlsx') && !lower.endsWith('.csv') && !lower.endsWith('.xls')) {
+    throw new HttpError(400, 'Unsupported file format. Please upload an .xlsx or .csv file.');
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new HttpError(400, 'File exceeds the 5 MB maximum limit.');
+  }
+
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) {
+    throw new HttpError(400, 'The uploaded file has no sheets.');
+  }
+
+  const sheet = workbook.Sheets[firstSheetName];
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    raw: false,
+    defval: '',
+  });
+
+  if (matrix.length === 0) {
+    throw new HttpError(400, 'The uploaded file is empty.');
+  }
+
+  const rawHeaders = (matrix[0] ?? []).map((h) => String(h ?? '').trim());
+  const normalizedHeaders = rawHeaders.map((h) => h.toLowerCase().replace(/\*/g, '').trim());
+  if (normalizedHeaders.every((h) => h === '')) {
+    throw new HttpError(400, 'Header row is missing or empty.');
+  }
+
+  const rows: ParsedSpreadsheet['rows'] = [];
+  for (let i = 1; i < matrix.length; i++) {
+    const rawRow = matrix[i] ?? [];
+    const values: Record<string, string> = {};
+    let hasAnyValue = false;
+
+    for (let c = 0; c < normalizedHeaders.length; c++) {
+      const key = normalizedHeaders[c];
+      if (!key) continue;
+      const cellStr = String(rawRow[c] ?? '').trim();
+      if (cellStr !== '') hasAnyValue = true;
+      values[key] = cellStr;
+    }
+
+    if (!hasAnyValue) continue;
+    rows.push({ rowNumber: i + 1, values });
+  }
+
+  if (rows.length === 0) {
+    throw new HttpError(400, 'No data rows found below the header row.');
+  }
+  if (rows.length > MAX_UPLOAD_ROWS) {
+    throw new HttpError(400, `Maximum ${MAX_UPLOAD_ROWS} data rows allowed per upload.`);
+  }
+
+  return { headers: normalizedHeaders, rows };
+}

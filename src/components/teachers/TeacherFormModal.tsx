@@ -1,0 +1,213 @@
+import React, { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
+import { api, ApiError } from '../../api/client';
+import { queryKeys } from '../../api/hooks';
+import { useToast } from '../../context/ToastContext';
+import type { TeacherProfile } from '../../types';
+import { isValidIndianPhone, normalizeIndianPhone } from '../../utils/phone';
+import { Button } from '../ui/Button';
+import { Input, Select } from '../ui/Input';
+import { ConfirmDialog, Modal } from '../ui/Modal';
+
+interface TeacherFormModalProps {
+  open: boolean;
+  onClose: () => void;
+  teacher?: TeacherProfile | null;
+}
+
+export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalProps) {
+  const isEdit = Boolean(teacher);
+  const queryClient = useQueryClient();
+  const { showToast } = useToast();
+
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [roleLabelId, setRoleLabelId] = useState<string>('');
+  const [addingRole, setAddingRole] = useState(false);
+  const [newRoleName, setNewRoleName] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  const { data: roles = [] } = useQuery({
+    queryKey: queryKeys.roles,
+    queryFn: () => api.getRoles(),
+    enabled: open,
+  });
+
+  useEffect(() => {
+    if (open) {
+      setName(teacher?.name ?? '');
+      setPhone(teacher?.phone ?? '');
+      setRoleLabelId(teacher?.roleLabelId ?? '');
+      setAddingRole(false);
+      setNewRoleName('');
+      setError('');
+      setConfirmOpen(false);
+    }
+  }, [open, teacher]);
+
+  const handleAddInlineRole = async () => {
+    const trimmed = newRoleName.trim();
+    if (!trimmed) return;
+    try {
+      const created = await api.createRole(trimmed);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.roles });
+      setRoleLabelId(created.id);
+      setNewRoleName('');
+      setAddingRole(false);
+      showToast(`Role "${created.name}" created.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not create role.');
+    }
+  };
+
+  const performSave = async () => {
+    setSubmitting(true);
+    setError('');
+    try {
+      if (isEdit && teacher) {
+        await api.updateTeacher(teacher.id, {
+          name: name.trim(),
+          phone: normalizeIndianPhone(phone),
+          roleLabelId: roleLabelId || null,
+        });
+        showToast('Teacher details updated.');
+        void queryClient.invalidateQueries({ queryKey: queryKeys.teacher(teacher.id) });
+      } else {
+        await api.createTeacher({
+          name: name.trim(),
+          phone: normalizeIndianPhone(phone),
+          roleLabelId: roleLabelId || null,
+        });
+        showToast('Teacher created in Pending PIN state.');
+      }
+      void queryClient.invalidateQueries({ queryKey: ['teachers'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminStats });
+      setConfirmOpen(false);
+      onClose();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to save teacher.');
+      setConfirmOpen(false);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!name.trim()) {
+      setError('Teacher name is required.');
+      return;
+    }
+    if (!isValidIndianPhone(phone)) {
+      setError('Enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+    if (isEdit) {
+      setConfirmOpen(true);
+    } else {
+      void performSave();
+    }
+  };
+
+  return (
+    <>
+      <Modal
+        open={open}
+        onClose={onClose}
+        title={isEdit ? 'Edit Teacher' : 'Add Teacher'}
+        subtitle="Teachers log in using their registered mobile number"
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <Input
+            label="Teacher Name"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Mrs. Priya Dharshini"
+          />
+
+          <Input
+            label="Mobile Phone"
+            required
+            type="tel"
+            inputMode="numeric"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder="10-digit mobile"
+            hint="Unique across Admin, Teacher, and Student accounts"
+          />
+
+          <div className="space-y-2">
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <Select
+                  label="Role Label (optional)"
+                  value={roleLabelId}
+                  onChange={(e) => setRoleLabelId(e.target.value)}
+                >
+                  <option value="">No role assigned</option>
+                  {roles.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setAddingRole((v) => !v)}
+                leftIcon={<Plus className="h-4 w-4" />}
+              >
+                New Role
+              </Button>
+            </div>
+
+            {addingRole && (
+              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                <input
+                  type="text"
+                  value={newRoleName}
+                  onChange={(e) => setNewRoleName(e.target.value)}
+                  placeholder="e.g. Clinical Instructor"
+                  className="min-h-[38px] flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-teal-600 focus:outline-none"
+                />
+                <Button type="button" size="sm" onClick={() => void handleAddInlineRole()}>
+                  Add
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {error && (
+            <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>
+          )}
+
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={submitting}>
+              {isEdit ? 'Save Changes' : 'Add Teacher'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={() => void performSave()}
+        title="Confirm Teacher Update"
+        description={`Save changes for ${name || 'this teacher'}?`}
+        confirmLabel="Save Changes"
+        variant="primary"
+        loading={submitting}
+      />
+    </>
+  );
+}

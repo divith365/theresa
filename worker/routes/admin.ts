@@ -1,0 +1,879 @@
+import { parseUploadedSpreadsheet } from '../excel';
+import {
+  isPhoneTaken,
+  isValidIndianPhone,
+  json,
+  normalizeIndianPhone,
+  readJson,
+  recordAdminAction,
+  requireAuth,
+} from '../helpers';
+import { type AccountStatus, type Env, HttpError, uid, type UserType } from '../types';
+
+export async function handleAdminRoutes(
+  path: string,
+  method: string,
+  request: Request,
+  env: Env
+): Promise<Response | null> {
+  // Stats
+  if (path === '/api/v1/admin/stats' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const cutoff24h = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+
+    const [stuCount, tchCount, pendingCount, lockedCount, failed24h, lastMarks] = await Promise.all([
+      env.DB.prepare(
+        'SELECT COUNT(*) AS c FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1'
+      ).first<{ c: number }>(),
+      env.DB.prepare(
+        'SELECT COUNT(*) AS c FROM teachers t JOIN users u ON u.id = t.user_id WHERE u.is_active = 1'
+      ).first<{ c: number }>(),
+      env.DB.prepare(
+        "SELECT COUNT(*) AS c FROM users WHERE is_active = 1 AND status = 'PENDING_PIN'"
+      ).first<{ c: number }>(),
+      env.DB.prepare(
+        "SELECT COUNT(*) AS c FROM users WHERE is_active = 1 AND status = 'LOCKED'"
+      ).first<{ c: number }>(),
+      env.DB.prepare(
+        "SELECT COUNT(*) AS c FROM login_logs WHERE created_at >= ? AND result IN ('FAIL_WRONG_PIN', 'FAIL_LOCKED', 'FAIL_UNKNOWN_PHONE', 'FAIL_DEACTIVATED')"
+      )
+        .bind(cutoff24h)
+        .first<{ c: number }>(),
+      env.DB.prepare(
+        "SELECT uploaded_at FROM upload_logs WHERE upload_type = 'MARKS' ORDER BY uploaded_at DESC LIMIT 1"
+      ).first<{ uploaded_at: string }>(),
+    ]);
+
+    return json({
+      totalStudents: stuCount?.c ?? 0,
+      totalTeachers: tchCount?.c ?? 0,
+      pendingPinCount: pendingCount?.c ?? 0,
+      lockedCount: lockedCount?.c ?? 0,
+      failedLogins24h: failed24h?.c ?? 0,
+      lastMarksUploadAt: lastMarks?.uploaded_at ?? null,
+    });
+  }
+
+  // Locked Users
+  if (path === '/api/v1/admin/locked-users' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const rows = await env.DB.prepare(
+      `SELECT u.id AS user_id, u.user_type, u.phone, u.failed_attempts, u.locked_at,
+              t.name AS teacher_name, r.name AS role_label_name,
+              s.name AS student_name, s.roll_number
+       FROM users u
+       LEFT JOIN teachers t ON t.user_id = u.id
+       LEFT JOIN role_labels r ON r.id = t.role_label_id
+       LEFT JOIN students s ON s.user_id = u.id
+       WHERE u.is_active = 1 AND u.status = 'LOCKED'
+       ORDER BY u.locked_at DESC`
+    ).all<{
+      user_id: string;
+      user_type: UserType;
+      phone: string;
+      failed_attempts: number;
+      locked_at: string | null;
+      teacher_name: string | null;
+      role_label_name: string | null;
+      student_name: string | null;
+      roll_number: string | null;
+    }>();
+
+    return json(
+      rows.results.map((r) => ({
+        userId: r.user_id,
+        userType: r.user_type,
+        name: r.teacher_name ?? r.student_name ?? 'User',
+        phone: r.phone,
+        rollNumber: r.roll_number ?? undefined,
+        roleLabelName: r.role_label_name,
+        failedAttempts: r.failed_attempts,
+        lockedAt: r.locked_at,
+      }))
+    );
+  }
+
+  // Reset PIN
+  const resetMatch = path.match(/^\/api\/v1\/users\/([^/]+)\/reset-pin$/);
+  if (resetMatch && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const targetId = decodeURIComponent(resetMatch[1]);
+    const target = await env.DB.prepare(
+      `SELECT u.id, u.user_type, COALESCE(t.name, s.name, 'User') AS name
+       FROM users u
+       LEFT JOIN teachers t ON t.user_id = u.id
+       LEFT JOIN students s ON s.user_id = u.id
+       WHERE u.id = ? AND u.is_active = 1`
+    )
+      .bind(targetId)
+      .first<{ id: string; user_type: UserType; name: string }>();
+
+    if (!target) throw new HttpError(404, 'User not found.');
+    if (target.user_type === 'ADMIN') {
+      throw new HttpError(400, 'Use Change PIN in Profile to update the Admin PIN.');
+    }
+
+    await env.DB.prepare(
+      "UPDATE users SET pin_hash = NULL, status = 'PENDING_PIN', failed_attempts = 0, locked_at = NULL WHERE id = ?"
+    )
+      .bind(target.id)
+      .run();
+
+    await recordAdminAction(env.DB, admin.id, 'PIN_RESET', target.id, target.name);
+    return json({ ok: true });
+  }
+
+  // Unlock User
+  const unlockMatch = path.match(/^\/api\/v1\/users\/([^/]+)\/unlock$/);
+  if (unlockMatch && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const targetId = decodeURIComponent(unlockMatch[1]);
+    const target = await env.DB.prepare(
+      `SELECT u.id, u.pin_hash, u.status, COALESCE(t.name, s.name, 'User') AS name
+       FROM users u
+       LEFT JOIN teachers t ON t.user_id = u.id
+       LEFT JOIN students s ON s.user_id = u.id
+       WHERE u.id = ? AND u.is_active = 1`
+    )
+      .bind(targetId)
+      .first<{ id: string; pin_hash: string | null; status: AccountStatus; name: string }>();
+
+    if (!target) throw new HttpError(404, 'User not found.');
+    if (target.status !== 'LOCKED') throw new HttpError(400, 'Account is not locked.');
+
+    const nextStatus: AccountStatus = target.pin_hash ? 'ACTIVE' : 'PENDING_PIN';
+    await env.DB.prepare(
+      'UPDATE users SET status = ?, failed_attempts = 0, locked_at = NULL WHERE id = ?'
+    )
+      .bind(nextStatus, target.id)
+      .run();
+
+    await recordAdminAction(env.DB, admin.id, 'UNLOCK', target.id, target.name);
+    return json({ ok: true });
+  }
+
+  // Roles CRUD
+  if (path === '/api/v1/roles' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const rows = await env.DB.prepare(
+      'SELECT id, name, created_at FROM role_labels ORDER BY name ASC'
+    ).all<{ id: string; name: string; created_at: string }>();
+    return json(rows.results.map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at })));
+  }
+
+  if (path === '/api/v1/roles' && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{ name?: string }>(request);
+    const trimmed = (body.name ?? '').trim();
+    if (!trimmed) throw new HttpError(400, 'Role name is required.');
+
+    const dup = await env.DB.prepare('SELECT id FROM role_labels WHERE LOWER(name) = LOWER(?)')
+      .bind(trimmed)
+      .first();
+    if (dup) throw new HttpError(409, `Role "${trimmed}" already exists.`);
+
+    const role = { id: uid('role'), name: trimmed, createdAt: new Date().toISOString() };
+    await env.DB.prepare('INSERT INTO role_labels (id, name, created_at) VALUES (?, ?, ?)')
+      .bind(role.id, role.name, role.createdAt)
+      .run();
+    await recordAdminAction(env.DB, admin.id, 'ROLE_CREATED', null, role.name);
+    return json(role, 201);
+  }
+
+  const roleMatch = path.match(/^\/api\/v1\/roles\/([^/]+)$/);
+  if (roleMatch && method === 'PATCH') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const roleId = decodeURIComponent(roleMatch[1]);
+    const body = await readJson<{ name?: string }>(request);
+    const trimmed = (body.name ?? '').trim();
+    if (!trimmed) throw new HttpError(400, 'Role name is required.');
+
+    const existing = await env.DB.prepare('SELECT id, name, created_at FROM role_labels WHERE id = ?')
+      .bind(roleId)
+      .first<{ id: string; name: string; created_at: string }>();
+    if (!existing) throw new HttpError(404, 'Role label not found.');
+
+    const dup = await env.DB.prepare(
+      'SELECT id FROM role_labels WHERE id != ? AND LOWER(name) = LOWER(?)'
+    )
+      .bind(roleId, trimmed)
+      .first();
+    if (dup) throw new HttpError(409, `Role "${trimmed}" already exists.`);
+
+    await env.DB.prepare('UPDATE role_labels SET name = ? WHERE id = ?').bind(trimmed, roleId).run();
+    await recordAdminAction(env.DB, admin.id, 'ROLE_UPDATED', null, trimmed, {
+      oldName: existing.name,
+      newName: trimmed,
+    });
+    return json({ id: existing.id, name: trimmed, createdAt: existing.created_at });
+  }
+
+  if (roleMatch && method === 'DELETE') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const roleId = decodeURIComponent(roleMatch[1]);
+    const existing = await env.DB.prepare('SELECT id, name FROM role_labels WHERE id = ?')
+      .bind(roleId)
+      .first<{ id: string; name: string }>();
+    if (!existing) throw new HttpError(404, 'Role label not found.');
+
+    const assigned = await env.DB.prepare(
+      'SELECT COUNT(*) AS c FROM teachers t JOIN users u ON u.id = t.user_id WHERE u.is_active = 1 AND t.role_label_id = ?'
+    )
+      .bind(roleId)
+      .first<{ c: number }>();
+
+    if ((assigned?.c ?? 0) > 0) {
+      throw new HttpError(
+        409,
+        `Cannot delete "${existing.name}" because it is assigned to ${assigned?.c} active teacher(s).`
+      );
+    }
+    await env.DB.prepare('DELETE FROM role_labels WHERE id = ?').bind(roleId).run();
+    await recordAdminAction(env.DB, admin.id, 'ROLE_DELETED', null, existing.name);
+    return json({ ok: true });
+  }
+
+  // Teachers List & Create
+  if (path === '/api/v1/teachers' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const url = new URL(request.url);
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    const sort = url.searchParams.get('sort') === 'name_desc' ? 'DESC' : 'ASC';
+    const page = Math.max(1, Number(url.searchParams.get('page') ?? 1) || 1);
+    const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get('pageSize') ?? 25) || 25));
+
+    const whereClause = q
+      ? "WHERE u.is_active = 1 AND (LOWER(t.name) LIKE ? OR u.phone LIKE ? OR LOWER(COALESCE(r.name, '')) LIKE ?)"
+      : 'WHERE u.is_active = 1';
+    const likeQ = `%${q}%`;
+
+    const countStmt = q
+      ? env.DB.prepare(
+          `SELECT COUNT(*) AS c FROM teachers t JOIN users u ON u.id = t.user_id LEFT JOIN role_labels r ON r.id = t.role_label_id ${whereClause}`
+        ).bind(likeQ, likeQ, likeQ)
+      : env.DB.prepare(
+          `SELECT COUNT(*) AS c FROM teachers t JOIN users u ON u.id = t.user_id ${whereClause}`
+        );
+
+    const total = (await countStmt.first<{ c: number }>())?.c ?? 0;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const offset = (safePage - 1) * pageSize;
+
+    const listSql = `SELECT t.id, t.user_id, t.name, u.phone, u.status, u.failed_attempts, u.is_active,
+              t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification,
+              t.email, t.updated_at, t.created_at
+       FROM teachers t
+       JOIN users u ON u.id = t.user_id
+       LEFT JOIN role_labels r ON r.id = t.role_label_id
+       ${whereClause}
+       ORDER BY t.name COLLATE NOCASE ${sort}
+       LIMIT ? OFFSET ?`;
+
+    const listStmt = q
+      ? env.DB.prepare(listSql).bind(likeQ, likeQ, likeQ, pageSize, offset)
+      : env.DB.prepare(listSql).bind(pageSize, offset);
+
+    const rows = await listStmt.all<{
+      id: string;
+      user_id: string;
+      name: string;
+      phone: string;
+      status: AccountStatus;
+      failed_attempts: number;
+      is_active: number;
+      role_label_id: string | null;
+      role_label_name: string | null;
+      photo_url: string | null;
+      qualification: string | null;
+      email: string | null;
+      updated_at: string;
+      created_at: string;
+    }>();
+
+    return json({
+      items: rows.results.map(mapTeacherRow),
+      total,
+      page: safePage,
+      pageSize,
+      totalPages,
+    });
+  }
+
+  if (path === '/api/v1/teachers' && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{ name?: string; phone?: string; roleLabelId?: string | null }>(request);
+    const name = (body.name ?? '').trim();
+    const phone = normalizeIndianPhone(body.phone ?? '');
+
+    if (!name) throw new HttpError(400, 'Teacher name is required.');
+    if (!isValidIndianPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit Indian mobile number.');
+    if (await isPhoneTaken(env.DB, phone)) {
+      throw new HttpError(409, `Phone number ${phone} is already registered to another account.`);
+    }
+
+    let role: { id: string; name: string } | null = null;
+    if (body.roleLabelId) {
+      role = await env.DB.prepare('SELECT id, name FROM role_labels WHERE id = ?')
+        .bind(body.roleLabelId)
+        .first<{ id: string; name: string }>();
+      if (!role) throw new HttpError(404, 'Selected role label not found.');
+    }
+
+    const now = new Date().toISOString();
+    const userId = uid('usr-tch');
+    const teacherId = uid('tch');
+
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by) VALUES (?, ?, 'TEACHER', NULL, 'PENDING_PIN', 0, 1, ?, ?)"
+      ).bind(userId, phone, now, admin.id),
+      env.DB.prepare(
+        'INSERT INTO teachers (id, user_id, name, role_label_id, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      ).bind(teacherId, userId, name, role?.id ?? null, now, now),
+    ]);
+
+    await recordAdminAction(env.DB, admin.id, 'TEACHER_CREATED', userId, name, {
+      phone,
+      roleLabel: role?.name ?? null,
+    });
+
+    return json(
+      {
+        id: teacherId,
+        userId,
+        name,
+        phone,
+        status: 'PENDING_PIN',
+        failedAttempts: 0,
+        isActive: true,
+        roleLabelId: role?.id ?? null,
+        roleLabelName: role?.name ?? null,
+        photoUrl: null,
+        qualification: null,
+        email: null,
+        updatedAt: now,
+        createdAt: now,
+      },
+      201
+    );
+  }
+
+  // Teachers Bulk Upload
+  if (path === '/api/v1/teachers/bulk/preview' && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const form = await request.formData();
+    const file = form.get('file');
+    if (!(file instanceof File)) throw new HttpError(400, 'Excel or CSV file is required.');
+
+    const parsed = await parseUploadedSpreadsheet(file);
+    const validRows: Array<{ rowNumber: number; name: string; phone: string }> = [];
+    const errors: Array<{ rowNumber: number; field: string; identifier?: string; reason: string }> = [];
+    const seenPhones = new Set<string>();
+
+    for (const row of parsed.rows) {
+      const rawName = row.values['name'] ?? '';
+      const rawPhone = row.values['phone'] ?? '';
+      const phone = normalizeIndianPhone(rawPhone);
+
+      if (!rawName) {
+        errors.push({ rowNumber: row.rowNumber, field: 'Name', identifier: rawPhone, reason: 'Name is required.' });
+        continue;
+      }
+      if (!rawPhone || !isValidIndianPhone(phone)) {
+        errors.push({
+          rowNumber: row.rowNumber,
+          field: 'Phone',
+          identifier: rawName,
+          reason: 'Phone must be a valid 10-digit Indian mobile number.',
+        });
+        continue;
+      }
+      if (seenPhones.has(phone)) {
+        errors.push({
+          rowNumber: row.rowNumber,
+          field: 'Phone',
+          identifier: phone,
+          reason: 'Duplicate phone number within this upload file.',
+        });
+        continue;
+      }
+      if (await isPhoneTaken(env.DB, phone)) {
+        errors.push({
+          rowNumber: row.rowNumber,
+          field: 'Phone',
+          identifier: phone,
+          reason: 'Phone number already exists in the system.',
+        });
+        continue;
+      }
+
+      seenPhones.add(phone);
+      validRows.push({ rowNumber: row.rowNumber, name: rawName, phone });
+    }
+
+    const preview = {
+      previewId: uid('prev-tch'),
+      fileName: file.name,
+      totalRows: parsed.rows.length,
+      validRows,
+      errors,
+    };
+
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    await env.DB.prepare("DELETE FROM bulk_previews WHERE expires_at < ?").bind(new Date().toISOString()).run();
+    await env.DB.prepare(
+      "INSERT INTO bulk_previews (id, kind, created_by, payload, expires_at) VALUES (?, 'TEACHERS', ?, ?, ?)"
+    )
+      .bind(preview.previewId, admin.id, JSON.stringify(preview), expiresAt)
+      .run();
+
+    return json(preview);
+  }
+
+  if (path === '/api/v1/teachers/bulk/confirm' && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{ previewId?: string }>(request);
+    if (!body.previewId) throw new HttpError(400, 'previewId is required.');
+
+    const stored = await env.DB.prepare(
+      "SELECT payload, expires_at FROM bulk_previews WHERE id = ? AND kind = 'TEACHERS'"
+    )
+      .bind(body.previewId)
+      .first<{ payload: string; expires_at: string }>();
+
+    if (!stored || stored.expires_at < new Date().toISOString()) {
+      throw new HttpError(404, 'Upload preview expired or invalid. Please upload the file again.');
+    }
+
+    const preview = JSON.parse(stored.payload) as {
+      fileName: string;
+      totalRows: number;
+      validRows: Array<{ rowNumber: number; name: string; phone: string }>;
+      errors: Array<{ rowNumber: number; field: string; identifier?: string; reason: string }>;
+    };
+
+    const now = new Date().toISOString();
+    const stmts: D1PreparedStatement[] = [];
+    let added = 0;
+
+    for (const row of preview.validRows) {
+      if (await isPhoneTaken(env.DB, row.phone)) continue;
+      const userId = uid('usr-tch');
+      const tchId = uid('tch');
+      stmts.push(
+        env.DB.prepare(
+          "INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by) VALUES (?, ?, 'TEACHER', NULL, 'PENDING_PIN', 0, 1, ?, ?)"
+        ).bind(userId, row.phone, now, admin.id),
+        env.DB.prepare(
+          'INSERT INTO teachers (id, user_id, name, updated_at, created_at) VALUES (?, ?, ?, ?, ?)'
+        ).bind(tchId, userId, row.name, now, now)
+      );
+      added += 1;
+    }
+
+    const uploadLogId = uid('upl');
+    stmts.push(
+      env.DB.prepare(
+        "INSERT INTO upload_logs (id, upload_type, uploaded_by, uploaded_at, file_name, year, exam_id, rows_total, rows_added, rows_updated, rows_failed, result_summary) VALUES (?, 'TEACHERS', ?, ?, ?, NULL, NULL, ?, ?, 0, ?, ?)"
+      ).bind(
+        uploadLogId,
+        admin.id,
+        now,
+        preview.fileName,
+        preview.totalRows,
+        added,
+        preview.errors.length,
+        JSON.stringify(preview.errors)
+      ),
+      env.DB.prepare('DELETE FROM bulk_previews WHERE id = ?').bind(body.previewId)
+    );
+
+    for (let i = 0; i < stmts.length; i += 80) {
+      await env.DB.batch(stmts.slice(i, i + 80));
+    }
+
+    return json({
+      uploadLogId,
+      rowsTotal: preview.totalRows,
+      rowsAdded: added,
+      rowsUpdated: 0,
+      rowsFailed: preview.errors.length,
+      errors: preview.errors,
+    });
+  }
+
+  // Teacher Detail / Update / Role / Delete
+  const tchRoleMatch = path.match(/^\/api\/v1\/teachers\/([^/]+)\/role$/);
+  if (tchRoleMatch && method === 'PATCH') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const teacherId = decodeURIComponent(tchRoleMatch[1]);
+    const body = await readJson<{ roleLabelId?: string | null }>(request);
+    return updateTeacherInternal(env, admin.id, teacherId, { roleLabelId: body.roleLabelId ?? null });
+  }
+
+  const tchMatch = path.match(/^\/api\/v1\/teachers\/([^/]+)$/);
+  if (tchMatch && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const teacherId = decodeURIComponent(tchMatch[1]);
+    const row = await getTeacherById(env.DB, teacherId);
+    if (!row) throw new HttpError(404, 'Teacher not found.');
+    return json(row);
+  }
+
+  if (tchMatch && method === 'PATCH') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const teacherId = decodeURIComponent(tchMatch[1]);
+    const body = await readJson<{ name?: string; phone?: string; roleLabelId?: string | null }>(request);
+    return updateTeacherInternal(env, admin.id, teacherId, body);
+  }
+
+  if (tchMatch && method === 'DELETE') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const teacherId = decodeURIComponent(tchMatch[1]);
+    const existing = await getTeacherById(env.DB, teacherId);
+    if (!existing) throw new HttpError(404, 'Teacher not found.');
+
+    await env.DB.batch([
+      env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(existing.userId),
+      env.DB.prepare('UPDATE teachers SET updated_at = ? WHERE id = ?').bind(
+        new Date().toISOString(),
+        teacherId
+      ),
+    ]);
+    await recordAdminAction(env.DB, admin.id, 'TEACHER_DELETED', existing.userId, existing.name);
+    return json({ ok: true });
+  }
+
+  // Audit Logs
+  if (path === '/api/v1/admin/logs/uploads' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const url = new URL(request.url);
+    const type = url.searchParams.get('type') ?? 'ALL';
+    const userFilter = (url.searchParams.get('user') ?? '').trim().toLowerCase();
+    const dateFilter = url.searchParams.get('date') ?? '';
+
+    const rows = await env.DB.prepare(
+      `SELECT u.id, u.upload_type, u.uploaded_by,
+              CASE WHEN usr.user_type = 'ADMIN' THEN 'College Admin' ELSE COALESCE(t.name, s.name, 'User') END AS uploaded_by_name,
+              u.uploaded_at, u.file_name, u.year, u.exam_id, e.name AS exam_name,
+              u.rows_total, u.rows_added, u.rows_updated, u.rows_failed, u.result_summary
+       FROM upload_logs u
+       LEFT JOIN users usr ON usr.id = u.uploaded_by
+       LEFT JOIN teachers t ON t.user_id = u.uploaded_by
+       LEFT JOIN students s ON s.user_id = u.uploaded_by
+       LEFT JOIN exams e ON e.id = u.exam_id
+       ORDER BY u.uploaded_at DESC
+       LIMIT 200`
+    ).all<{
+      id: string;
+      upload_type: string;
+      uploaded_by: string;
+      uploaded_by_name: string;
+      uploaded_at: string;
+      file_name: string;
+      year: number | null;
+      exam_id: string | null;
+      exam_name: string | null;
+      rows_total: number;
+      rows_added: number;
+      rows_updated: number;
+      rows_failed: number;
+      result_summary: string;
+    }>();
+
+    let items = rows.results.map((r) => ({
+      id: r.id,
+      uploadType: r.upload_type,
+      uploadedBy: r.uploaded_by,
+      uploadedByName: r.uploaded_by_name,
+      uploadedAt: r.uploaded_at,
+      fileName: r.file_name,
+      year: r.year,
+      examId: r.exam_id,
+      examName: r.exam_name,
+      rowsTotal: r.rows_total,
+      rowsAdded: r.rows_added,
+      rowsUpdated: r.rows_updated,
+      rowsFailed: r.rows_failed,
+      resultSummary: JSON.parse(r.result_summary || '[]'),
+    }));
+
+    if (type !== 'ALL') items = items.filter((i) => i.uploadType === type);
+    if (userFilter) items = items.filter((i) => i.uploadedByName.toLowerCase().includes(userFilter));
+    if (dateFilter) items = items.filter((i) => getISTDateKey(i.uploadedAt) === dateFilter);
+
+    return json(items);
+  }
+
+  if (path === '/api/v1/admin/logs/marks-changes' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const url = new URL(request.url);
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    const source = url.searchParams.get('source') ?? 'ALL';
+
+    const rows = await env.DB.prepare(
+      `SELECT m.id, m.marks_id, m.student_id, st.name AS student_name, st.roll_number,
+              m.subject_id, sb.name AS subject_name, m.exam_id, ex.name AS exam_name,
+              m.old_value, m.new_value, m.old_absent, m.new_absent, m.changed_by,
+              CASE WHEN usr.user_type = 'ADMIN' THEN 'College Admin' ELSE COALESCE(t.name, 'User') END AS changed_by_name,
+              m.changed_at, m.source
+       FROM marks_change_log m
+       JOIN students st ON st.id = m.student_id
+       JOIN subjects sb ON sb.id = m.subject_id
+       JOIN exams ex ON ex.id = m.exam_id
+       LEFT JOIN users usr ON usr.id = m.changed_by
+       LEFT JOIN teachers t ON t.user_id = m.changed_by
+       ORDER BY m.changed_at DESC
+       LIMIT 300`
+    ).all<{
+      id: string;
+      marks_id: string;
+      student_id: string;
+      student_name: string;
+      roll_number: string;
+      subject_id: string;
+      subject_name: string;
+      exam_id: string;
+      exam_name: string;
+      old_value: number | null;
+      new_value: number | null;
+      old_absent: number;
+      new_absent: number;
+      changed_by: string;
+      changed_by_name: string;
+      changed_at: string;
+      source: string;
+    }>();
+
+    let items = rows.results.map((r) => ({
+      id: r.id,
+      marksId: r.marks_id,
+      studentId: r.student_id,
+      studentName: r.student_name,
+      rollNumber: r.roll_number,
+      subjectId: r.subject_id,
+      subjectName: r.subject_name,
+      examId: r.exam_id,
+      examName: r.exam_name,
+      oldValue: r.old_value,
+      newValue: r.new_value,
+      oldAbsent: r.old_absent === 1,
+      newAbsent: r.new_absent === 1,
+      changedBy: r.changed_by,
+      changedByName: r.changed_by_name,
+      changedAt: r.changed_at,
+      source: r.source,
+    }));
+
+    if (source !== 'ALL') items = items.filter((i) => i.source === source);
+    if (q) {
+      items = items.filter(
+        (i) =>
+          i.studentName.toLowerCase().includes(q) ||
+          i.rollNumber.toLowerCase().includes(q) ||
+          i.subjectName.toLowerCase().includes(q) ||
+          i.changedByName.toLowerCase().includes(q)
+      );
+    }
+
+    return json(items);
+  }
+
+  if (path === '/api/v1/admin/logs/logins' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const url = new URL(request.url);
+    const result = url.searchParams.get('result') ?? 'ALL';
+    const phone = (url.searchParams.get('phone') ?? '').trim();
+    const date = url.searchParams.get('date') ?? '';
+
+    const rows = await env.DB.prepare(
+      `SELECT l.id, l.phone_attempted, l.user_id, l.user_type, l.result, l.ip, l.user_agent, l.created_at,
+              CASE WHEN l.user_type = 'ADMIN' THEN 'College Admin' ELSE COALESCE(t.name, s.name) END AS user_name
+       FROM login_logs l
+       LEFT JOIN teachers t ON t.user_id = l.user_id
+       LEFT JOIN students s ON s.user_id = l.user_id
+       ORDER BY l.created_at DESC
+       LIMIT 300`
+    ).all<{
+      id: string;
+      phone_attempted: string;
+      user_id: string | null;
+      user_type: UserType | null;
+      result: string;
+      ip: string;
+      user_agent: string;
+      created_at: string;
+      user_name: string | null;
+    }>();
+
+    let items = rows.results.map((r) => ({
+      id: r.id,
+      phoneAttempted: r.phone_attempted,
+      userId: r.user_id,
+      userName: r.user_name,
+      userType: r.user_type,
+      result: r.result,
+      ip: r.ip,
+      userAgent: r.user_agent,
+      createdAt: r.created_at,
+    }));
+
+    if (result !== 'ALL') items = items.filter((i) => i.result === result);
+    if (phone) items = items.filter((i) => i.phoneAttempted.includes(phone));
+    if (date) items = items.filter((i) => getISTDateKey(i.createdAt) === date);
+
+    return json(items);
+  }
+
+  if (path === '/api/v1/admin/logs/actions' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const rows = await env.DB.prepare(
+      `SELECT a.id, a.admin_id, a.action, a.target_user_id, a.target_name, a.created_at, a.details
+       FROM admin_action_logs a
+       ORDER BY a.created_at DESC
+       LIMIT 200`
+    ).all<{
+      id: string;
+      admin_id: string;
+      action: string;
+      target_user_id: string | null;
+      target_name: string | null;
+      created_at: string;
+      details: string;
+    }>();
+
+    return json(
+      rows.results.map((r) => ({
+        id: r.id,
+        adminId: r.admin_id,
+        adminName: 'College Admin',
+        action: r.action,
+        targetUserId: r.target_user_id,
+        targetName: r.target_name,
+        createdAt: r.created_at,
+        details: JSON.parse(r.details || '{}'),
+      }))
+    );
+  }
+
+  return null;
+}
+
+function getISTDateKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
+
+function mapTeacherRow(r: {
+  id: string;
+  user_id: string;
+  name: string;
+  phone: string;
+  status: AccountStatus;
+  failed_attempts: number;
+  is_active: number;
+  role_label_id: string | null;
+  role_label_name: string | null;
+  photo_url: string | null;
+  qualification: string | null;
+  email: string | null;
+  updated_at: string;
+  created_at: string;
+}) {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    name: r.name,
+    phone: r.phone,
+    status: r.status,
+    failedAttempts: r.failed_attempts,
+    isActive: r.is_active === 1,
+    roleLabelId: r.role_label_id,
+    roleLabelName: r.role_label_name,
+    photoUrl: r.photo_url,
+    qualification: r.qualification,
+    email: r.email,
+    updatedAt: r.updated_at,
+    createdAt: r.created_at,
+  };
+}
+
+async function getTeacherById(db: D1Database, teacherId: string) {
+  const row = await db
+    .prepare(
+      `SELECT t.id, t.user_id, t.name, u.phone, u.status, u.failed_attempts, u.is_active,
+              t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification,
+              t.email, t.updated_at, t.created_at
+       FROM teachers t
+       JOIN users u ON u.id = t.user_id
+       LEFT JOIN role_labels r ON r.id = t.role_label_id
+       WHERE t.id = ? AND u.is_active = 1`
+    )
+    .bind(teacherId)
+    .first<Parameters<typeof mapTeacherRow>[0]>();
+  return row ? mapTeacherRow(row) : null;
+}
+
+async function updateTeacherInternal(
+  env: Env,
+  adminId: string,
+  teacherId: string,
+  input: { name?: string; phone?: string; roleLabelId?: string | null }
+) {
+  const existing = await getTeacherById(env.DB, teacherId);
+  if (!existing) throw new HttpError(404, 'Teacher not found.');
+
+  let nextName = existing.name;
+  if (input.name !== undefined) {
+    const trimmed = input.name.trim();
+    if (!trimmed) throw new HttpError(400, 'Teacher name is required.');
+    nextName = trimmed;
+  }
+
+  let nextPhone = existing.phone;
+  if (input.phone !== undefined) {
+    const phone = normalizeIndianPhone(input.phone);
+    if (!isValidIndianPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit Indian mobile number.');
+    if (await isPhoneTaken(env.DB, phone, existing.userId)) {
+      throw new HttpError(409, `Phone number ${phone} is already registered to another account.`);
+    }
+    nextPhone = phone;
+  }
+
+  let nextRoleId = existing.roleLabelId;
+  let nextRoleName = existing.roleLabelName;
+  if (input.roleLabelId !== undefined) {
+    if (input.roleLabelId === null || input.roleLabelId === '') {
+      nextRoleId = null;
+      nextRoleName = null;
+    } else {
+      const role = await env.DB.prepare('SELECT id, name FROM role_labels WHERE id = ?')
+        .bind(input.roleLabelId)
+        .first<{ id: string; name: string }>();
+      if (!role) throw new HttpError(404, 'Selected role label not found.');
+      nextRoleId = role.id;
+      nextRoleName = role.name;
+    }
+    await recordAdminAction(env.DB, adminId, 'ROLE_ASSIGNED', existing.userId, nextName, {
+      roleLabel: nextRoleName,
+    });
+  }
+
+  const now = new Date().toISOString();
+  await env.DB.batch([
+    env.DB.prepare('UPDATE users SET phone = ? WHERE id = ?').bind(nextPhone, existing.userId),
+    env.DB.prepare(
+      'UPDATE teachers SET name = ?, role_label_id = ?, updated_at = ? WHERE id = ?'
+    ).bind(nextName, nextRoleId, now, teacherId),
+  ]);
+
+  await recordAdminAction(env.DB, adminId, 'TEACHER_UPDATED', existing.userId, nextName);
+  return json(await getTeacherById(env.DB, teacherId));
+}

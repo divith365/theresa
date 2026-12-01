@@ -1,0 +1,181 @@
+import { extractSessionToken, verifySessionJwt } from './crypto';
+import { type AuthedUser, type Env, HttpError, uid, type UserType } from './types';
+
+export function json(data: unknown, status = 200, headers?: Record<string, string>): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...headers,
+    },
+  });
+}
+
+export async function readJson<T>(request: Request): Promise<T> {
+  try {
+    return (await request.json()) as T;
+  } catch {
+    throw new HttpError(400, 'Invalid JSON request body.');
+  }
+}
+
+export function normalizeIndianPhone(raw: string): string {
+  const digits = raw.replace(/[^\d]/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  return digits;
+}
+
+export function isValidIndianPhone(raw: string): boolean {
+  return /^[6-9]\d{9}$/.test(normalizeIndianPhone(raw));
+}
+
+export function validatePinFormat(pin: string): void {
+  if (!/^\d{4}$/.test(pin)) {
+    throw new HttpError(400, 'PIN must be exactly 4 digits.');
+  }
+}
+
+export function getJwtSecret(env: Env): string {
+  return env.JWT_SECRET || 'st-theresa-poc-dev-secret-change-in-prod';
+}
+
+export async function getUserDisplayName(db: D1Database, userId: string, userType: UserType): Promise<string> {
+  if (userType === 'ADMIN') return 'College Admin';
+  if (userType === 'TEACHER') {
+    const row = await db.prepare('SELECT name FROM teachers WHERE user_id = ?').bind(userId).first<{ name: string }>();
+    return row?.name ?? 'Teacher';
+  }
+  const row = await db.prepare('SELECT name FROM students WHERE user_id = ?').bind(userId).first<{ name: string }>();
+  return row?.name ?? 'Student';
+}
+
+export async function requireAuth(
+  request: Request,
+  env: Env,
+  allowedRoles?: UserType[]
+): Promise<AuthedUser> {
+  const token = extractSessionToken(request);
+  if (!token) {
+    throw new HttpError(401, 'Authentication required.');
+  }
+
+  const claims = await verifySessionJwt(token, getJwtSecret(env));
+  if (!claims) {
+    throw new HttpError(401, 'Session expired. Please log in again.');
+  }
+
+  const user = await env.DB.prepare(
+    'SELECT id, phone, user_type, status, is_active FROM users WHERE id = ?'
+  )
+    .bind(claims.sub)
+    .first<{
+      id: string;
+      phone: string;
+      user_type: UserType;
+      status: 'PENDING_PIN' | 'ACTIVE' | 'LOCKED';
+      is_active: number;
+    }>();
+
+  if (!user || user.is_active !== 1) {
+    throw new HttpError(401, 'Account is inactive or no longer exists.');
+  }
+  if (user.status === 'LOCKED') {
+    throw new HttpError(403, 'Account locked. Contact admin.', 'LOCKED');
+  }
+  if (allowedRoles && !allowedRoles.includes(user.user_type)) {
+    throw new HttpError(403, 'You do not have permission to access this resource.');
+  }
+
+  const name = await getUserDisplayName(env.DB, user.id, user.user_type);
+  return {
+    id: user.id,
+    phone: user.phone,
+    userType: user.user_type,
+    status: user.status,
+    name,
+  };
+}
+
+export async function isPhoneTaken(db: D1Database, phone: string, excludeUserId?: string): Promise<boolean> {
+  const row = excludeUserId
+    ? await db.prepare('SELECT id FROM users WHERE phone = ? AND id != ?').bind(phone, excludeUserId).first()
+    : await db.prepare('SELECT id FROM users WHERE phone = ?').bind(phone).first();
+  return Boolean(row);
+}
+
+export async function recordLoginLog(
+  db: D1Database,
+  params: {
+    phoneAttempted: string;
+    userId: string | null;
+    userType: UserType | null;
+    result: string;
+    request: Request;
+  }
+): Promise<void> {
+  const ip = params.request.headers.get('CF-Connecting-IP') || '127.0.0.1';
+  const ua = (params.request.headers.get('User-Agent') || '').slice(0, 120);
+  await db
+    .prepare(
+      'INSERT INTO login_logs (id, phone_attempted, user_id, user_type, result, ip, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .bind(
+      uid('log'),
+      params.phoneAttempted,
+      params.userId,
+      params.userType,
+      params.result,
+      ip,
+      ua,
+      new Date().toISOString()
+    )
+    .run();
+}
+
+export async function recordAdminAction(
+  db: D1Database,
+  adminId: string,
+  action: string,
+  targetUserId: string | null,
+  targetName: string | null,
+  details: Record<string, unknown> = {}
+): Promise<void> {
+  await db
+    .prepare(
+      'INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )
+    .bind(
+      uid('aal'),
+      adminId,
+      action,
+      targetUserId,
+      targetName,
+      new Date().toISOString(),
+      JSON.stringify(details)
+    )
+    .run();
+}
+
+export async function enforceLoginRateLimit(db: D1Database, request: Request): Promise<void> {
+  const ip = request.headers.get('CF-Connecting-IP') || '127.0.0.1';
+  const windowSeconds = 300; // 5-minute window
+  const maxAttemptsPerWindow = 25;
+  const windowStart = Math.floor(Date.now() / 1000 / windowSeconds) * windowSeconds;
+
+  const row = await db
+    .prepare('SELECT count FROM rate_limits WHERE ip = ? AND window_start = ?')
+    .bind(ip, windowStart)
+    .first<{ count: number }>();
+
+  if (row && row.count >= maxAttemptsPerWindow) {
+    throw new HttpError(429, 'Too many login attempts from this IP. Please wait a few minutes.');
+  }
+
+  await db
+    .prepare(
+      'INSERT INTO rate_limits (ip, window_start, count) VALUES (?, ?, 1) ON CONFLICT(ip, window_start) DO UPDATE SET count = count + 1'
+    )
+    .bind(ip, windowStart)
+    .run();
+}

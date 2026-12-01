@@ -1,0 +1,439 @@
+import * as mock from '../mock/store';
+import type {
+  AdminActionLog,
+  AdminStats,
+  AuthSession,
+  BulkConfirmResult,
+  Exam,
+  LockedUserItem,
+  LoginLog,
+  MarksBulkPreview,
+  MarksChangeLog,
+  MarksGridResponse,
+  PaginatedResult,
+  RoleLabel,
+  StudentBulkPreview,
+  StudentMarkCellEdit,
+  StudentRecord,
+  Subject,
+  TeacherBulkPreview,
+  TeacherProfile,
+  UploadLog,
+} from '../types';
+
+export { ApiError, resetMockDatabase } from '../mock/store';
+
+const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true';
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
+const CLIENT_SESSION_KEY = 'theresa_nursing_client_session_v1';
+
+export function getStoredSession(): AuthSession | null {
+  if (USE_MOCK) return mock.getStoredSession();
+  try {
+    const raw = localStorage.getItem(CLIENT_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthSession;
+    if (parsed.expiresAt && new Date(parsed.expiresAt).getTime() <= Date.now()) {
+      localStorage.removeItem(CLIENT_SESSION_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function setClientSession(session: AuthSession | null) {
+  if (USE_MOCK) return;
+  if (!session) {
+    localStorage.removeItem(CLIENT_SESSION_KEY);
+  } else {
+    localStorage.setItem(CLIENT_SESSION_KEY, JSON.stringify(session));
+  }
+}
+
+async function http<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const stored = getStoredSession();
+  if (stored?.token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${stored.token}`);
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+    credentials: 'include',
+  });
+
+  const text = await res.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok) {
+    const errObj = (data ?? {}) as { error?: string; code?: string; details?: Record<string, unknown> };
+    if (res.status === 401 && path === '/api/v1/me') {
+      setClientSession(null);
+    }
+    throw new mock.ApiError(
+      res.status,
+      errObj.error || `Request failed (${res.status})`,
+      errObj.code,
+      errObj.details
+    );
+  }
+
+  return data as T;
+}
+
+const delay = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
+async function runMock<T>(fn: () => Promise<T>): Promise<T> {
+  await delay();
+  return fn();
+}
+
+export const api = {
+  // Auth
+  checkPhone: (phone: string) =>
+    USE_MOCK
+      ? runMock(() => mock.apiCheckPhone(phone))
+      : http<{ status: 'PENDING_PIN' | 'ACTIVE' | 'LOCKED' | 'NOT_FOUND' }>('/api/v1/auth/check-phone', {
+          method: 'POST',
+          body: JSON.stringify({ phone }),
+        }),
+
+  setPin: async (phone: string, pin: string): Promise<AuthSession> => {
+    if (USE_MOCK) return runMock(() => mock.apiSetPin(phone, pin));
+    const session = await http<AuthSession>('/api/v1/auth/set-pin', {
+      method: 'POST',
+      body: JSON.stringify({ phone, pin }),
+    });
+    setClientSession(session);
+    return session;
+  },
+
+  login: async (phone: string, pin: string): Promise<AuthSession> => {
+    if (USE_MOCK) return runMock(() => mock.apiLogin(phone, pin));
+    const session = await http<AuthSession>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone, pin }),
+    });
+    setClientSession(session);
+    return session;
+  },
+
+  changePin: (currentPin: string, newPin: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiChangePin(currentPin, newPin))
+      : http<void>('/api/v1/auth/change-pin', {
+          method: 'POST',
+          body: JSON.stringify({ currentPin, newPin }),
+        }),
+
+  logout: async (): Promise<void> => {
+    if (USE_MOCK) return runMock(() => mock.apiLogout());
+    try {
+      await http<void>('/api/v1/auth/logout', { method: 'POST' });
+    } finally {
+      setClientSession(null);
+    }
+  },
+
+  getMe: async (): Promise<AuthSession> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetMe());
+    const prev = getStoredSession();
+    const me = await http<AuthSession>('/api/v1/me');
+    const merged: AuthSession = { ...me, token: prev?.token ?? me.token ?? '' };
+    setClientSession(merged);
+    return merged;
+  },
+
+  // Admin stats & lock/reset
+  getAdminStats: (): Promise<AdminStats> =>
+    USE_MOCK ? runMock(() => mock.apiGetAdminStats()) : http<AdminStats>('/api/v1/admin/stats'),
+
+  getLockedUsers: (): Promise<LockedUserItem[]> =>
+    USE_MOCK ? runMock(() => mock.apiGetLockedUsers()) : http<LockedUserItem[]>('/api/v1/admin/locked-users'),
+
+  resetUserPin: (userId: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiResetUserPin(userId))
+      : http<void>(`/api/v1/users/${encodeURIComponent(userId)}/reset-pin`, { method: 'POST' }),
+
+  unlockUser: (userId: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUnlockUser(userId))
+      : http<void>(`/api/v1/users/${encodeURIComponent(userId)}/unlock`, { method: 'POST' }),
+
+  // Roles
+  getRoles: (): Promise<RoleLabel[]> =>
+    USE_MOCK ? runMock(() => mock.apiGetRoles()) : http<RoleLabel[]>('/api/v1/roles'),
+
+  createRole: (name: string): Promise<RoleLabel> =>
+    USE_MOCK
+      ? runMock(() => mock.apiCreateRole(name))
+      : http<RoleLabel>('/api/v1/roles', { method: 'POST', body: JSON.stringify({ name }) }),
+
+  renameRole: (id: string, name: string): Promise<RoleLabel> =>
+    USE_MOCK
+      ? runMock(() => mock.apiRenameRole(id, name))
+      : http<RoleLabel>(`/api/v1/roles/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ name }),
+        }),
+
+  deleteRole: (id: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiDeleteRole(id))
+      : http<void>(`/api/v1/roles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Teachers
+  getTeachers: (params?: {
+    q?: string;
+    sort?: 'name_asc' | 'name_desc';
+    page?: number;
+    pageSize?: number;
+  }): Promise<PaginatedResult<TeacherProfile>> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetTeachers(params));
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.sort) qs.set('sort', params.sort);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    return http<PaginatedResult<TeacherProfile>>(`/api/v1/teachers?${qs.toString()}`);
+  },
+
+  getTeacherById: (id: string): Promise<TeacherProfile> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetTeacherById(id))
+      : http<TeacherProfile>(`/api/v1/teachers/${encodeURIComponent(id)}`),
+
+  createTeacher: (input: { name: string; phone: string; roleLabelId?: string | null }): Promise<TeacherProfile> =>
+    USE_MOCK
+      ? runMock(() => mock.apiCreateTeacher(input))
+      : http<TeacherProfile>('/api/v1/teachers', { method: 'POST', body: JSON.stringify(input) }),
+
+  updateTeacher: (
+    id: string,
+    input: { name?: string; phone?: string; roleLabelId?: string | null }
+  ): Promise<TeacherProfile> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateTeacher(id, input))
+      : http<TeacherProfile>(`/api/v1/teachers/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(input),
+        }),
+
+  deleteTeacher: (id: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiDeleteTeacher(id))
+      : http<void>(`/api/v1/teachers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  previewTeachersBulk: (file: File): Promise<TeacherBulkPreview> => {
+    if (USE_MOCK) return runMock(() => mock.apiPreviewTeachersBulk(file));
+    const form = new FormData();
+    form.append('file', file);
+    return http<TeacherBulkPreview>('/api/v1/teachers/bulk/preview', { method: 'POST', body: form });
+  },
+
+  confirmTeachersBulk: (previewId: string): Promise<BulkConfirmResult> =>
+    USE_MOCK
+      ? runMock(() => mock.apiConfirmTeachersBulk(previewId))
+      : http<BulkConfirmResult>('/api/v1/teachers/bulk/confirm', {
+          method: 'POST',
+          body: JSON.stringify({ previewId }),
+        }),
+
+  // Students
+  getStudents: (params?: {
+    year?: number;
+    q?: string;
+    sort?: 'roll_asc' | 'roll_desc' | 'name_asc' | 'name_desc';
+    page?: number;
+    pageSize?: number;
+  }): Promise<PaginatedResult<StudentRecord>> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetStudents(params));
+    const qs = new URLSearchParams();
+    if (params?.year) qs.set('year', String(params.year));
+    if (params?.q) qs.set('q', params.q);
+    if (params?.sort) qs.set('sort', params.sort);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    return http<PaginatedResult<StudentRecord>>(`/api/v1/students?${qs.toString()}`);
+  },
+
+  globalSearch: (q: string, page = 1): Promise<PaginatedResult<StudentRecord>> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGlobalSearchStudents(q, page))
+      : http<PaginatedResult<StudentRecord>>(
+          `/api/v1/search?q=${encodeURIComponent(q)}&page=${page}`
+        ),
+
+  getStudentById: (id: string) =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetStudentById(id))
+      : http<{
+          student: StudentRecord;
+          subjects: Subject[];
+          exams: Exam[];
+          marks: Array<{ subjectId: string; examId: string; marksObtained: number | null; isAbsent: boolean }>;
+        }>(`/api/v1/students/${encodeURIComponent(id)}`),
+
+  createStudent: (input: {
+    rollNumber: string;
+    registrationNumber?: string;
+    name: string;
+    phone: string;
+    parentPhone?: string;
+    year?: number;
+  }): Promise<StudentRecord> =>
+    USE_MOCK
+      ? runMock(() => mock.apiCreateStudent(input))
+      : http<StudentRecord>('/api/v1/students', { method: 'POST', body: JSON.stringify(input) }),
+
+  updateStudent: (
+    id: string,
+    input: {
+      rollNumber?: string;
+      registrationNumber?: string | null;
+      name?: string;
+      phone?: string;
+      parentPhone?: string | null;
+    }
+  ): Promise<StudentRecord> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateStudent(id, input))
+      : http<StudentRecord>(`/api/v1/students/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(input),
+        }),
+
+  deleteStudent: (id: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiDeleteStudent(id))
+      : http<void>(`/api/v1/students/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  previewStudentsBulk: (file: File, year: number): Promise<StudentBulkPreview> => {
+    if (USE_MOCK) return runMock(() => mock.apiPreviewStudentsBulk(file, year));
+    const form = new FormData();
+    form.append('file', file);
+    form.append('year', String(year));
+    return http<StudentBulkPreview>('/api/v1/students/bulk/preview', { method: 'POST', body: form });
+  },
+
+  confirmStudentsBulk: (previewId: string): Promise<BulkConfirmResult> =>
+    USE_MOCK
+      ? runMock(() => mock.apiConfirmStudentsBulk(previewId))
+      : http<BulkConfirmResult>('/api/v1/students/bulk/confirm', {
+          method: 'POST',
+          body: JSON.stringify({ previewId }),
+        }),
+
+  // Marks
+  getExamsAndSubjects: (year = 1): Promise<{ exams: Exam[]; subjects: Subject[] }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetExamsAndSubjects(year))
+      : http<{ exams: Exam[]; subjects: Subject[] }>(`/api/v1/meta?year=${year}`),
+
+  getMarksGrid: (year: number, examId: string): Promise<MarksGridResponse> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetMarksGrid(year, examId))
+      : http<MarksGridResponse>(`/api/v1/marks?year=${year}&exam=${encodeURIComponent(examId)}`),
+
+  patchMarks: (examId: string, edits: StudentMarkCellEdit[]): Promise<{ updatedCount: number }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiPatchMarks(examId, edits))
+      : http<{ updatedCount: number }>('/api/v1/marks', {
+          method: 'PATCH',
+          body: JSON.stringify({ examId, edits }),
+        }),
+
+  previewMarksBulk: (file: File, year: number, examId: string): Promise<MarksBulkPreview> => {
+    if (USE_MOCK) return runMock(() => mock.apiPreviewMarksBulk(file, year, examId));
+    const form = new FormData();
+    form.append('file', file);
+    form.append('year', String(year));
+    form.append('examId', examId);
+    return http<MarksBulkPreview>('/api/v1/marks/bulk/preview', { method: 'POST', body: form });
+  },
+
+  confirmMarksBulk: (previewId: string): Promise<BulkConfirmResult> =>
+    USE_MOCK
+      ? runMock(() => mock.apiConfirmMarksBulk(previewId))
+      : http<BulkConfirmResult>('/api/v1/marks/bulk/confirm', {
+          method: 'POST',
+          body: JSON.stringify({ previewId }),
+        }),
+
+  // Teacher self
+  getMyTeacherProfile: (): Promise<TeacherProfile> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetMyTeacherProfile())
+      : http<TeacherProfile>('/api/v1/me/teacher-profile'),
+
+  updateMyTeacherProfile: (input: {
+    qualification?: string;
+    email?: string;
+    photoUrl?: string | null;
+  }): Promise<TeacherProfile> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateMyTeacherProfile(input))
+      : http<TeacherProfile>('/api/v1/me/teacher-profile', {
+          method: 'PATCH',
+          body: JSON.stringify(input),
+        }),
+
+  // Student self
+  getMyStudentProfile: (): Promise<StudentRecord> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetMyStudentProfile())
+      : http<StudentRecord>('/api/v1/me/student-profile'),
+
+  getMyStudentMarks: () =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetMyStudentMarks())
+      : http<{
+          student: StudentRecord;
+          subjects: Subject[];
+          exams: Exam[];
+          marks: Array<{ subjectId: string; examId: string; marksObtained: number | null; isAbsent: boolean }>;
+        }>('/api/v1/me/marks'),
+
+  // Admin logs
+  getUploadLogs: (filters?: { type?: string; user?: string; date?: string }): Promise<UploadLog[]> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetUploadLogs(filters));
+    const qs = new URLSearchParams();
+    if (filters?.type) qs.set('type', filters.type);
+    if (filters?.user) qs.set('user', filters.user);
+    if (filters?.date) qs.set('date', filters.date);
+    return http<UploadLog[]>(`/api/v1/admin/logs/uploads?${qs.toString()}`);
+  },
+
+  getMarksChangeLogs: (filters?: { q?: string; source?: string }): Promise<MarksChangeLog[]> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetMarksChangeLogs(filters));
+    const qs = new URLSearchParams();
+    if (filters?.q) qs.set('q', filters.q);
+    if (filters?.source) qs.set('source', filters.source);
+    return http<MarksChangeLog[]>(`/api/v1/admin/logs/marks-changes?${qs.toString()}`);
+  },
+
+  getLoginLogs: (filters?: { result?: string; phone?: string; date?: string }): Promise<LoginLog[]> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetLoginLogs(filters));
+    const qs = new URLSearchParams();
+    if (filters?.result) qs.set('result', filters.result);
+    if (filters?.phone) qs.set('phone', filters.phone);
+    if (filters?.date) qs.set('date', filters.date);
+    return http<LoginLog[]>(`/api/v1/admin/logs/logins?${qs.toString()}`);
+  },
+
+  getAdminActionLogs: (): Promise<AdminActionLog[]> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetAdminActionLogs())
+      : http<AdminActionLog[]>('/api/v1/admin/logs/actions'),
+};

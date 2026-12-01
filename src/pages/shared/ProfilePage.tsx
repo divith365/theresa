@@ -1,0 +1,309 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Camera, KeyRound, LogOut, Mail, Phone, Save, Trash2 } from 'lucide-react';
+import { api, ApiError } from '../../api/client';
+import { queryKeys } from '../../api/hooks';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
+import { ChangePinModal } from '../../components/common/ChangePinModal';
+import { AppShell } from '../../components/layout/AppShell';
+import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { Input } from '../../components/ui/Input';
+import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { processTeacherPhoto } from '../../utils/image';
+import { formatPhoneDisplay } from '../../utils/phone';
+
+export function ProfilePage() {
+  const { session, logout } = useAuth();
+  const queryClient = useQueryClient();
+  const { showToast } = useToast();
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const [changePinOpen, setChangePinOpen] = useState(false);
+
+  // Teacher editable state
+  const [qualification, setQualification] = useState('');
+  const [email, setEmail] = useState('');
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [savingTeacher, setSavingTeacher] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+
+  const teacherQuery = useQuery({
+    queryKey: queryKeys.myTeacherProfile,
+    queryFn: () => api.getMyTeacherProfile(),
+    enabled: session?.userType === 'TEACHER',
+  });
+
+  const studentQuery = useQuery({
+    queryKey: queryKeys.myStudentProfile,
+    queryFn: () => api.getMyStudentProfile(),
+    enabled: session?.userType === 'STUDENT',
+  });
+
+  useEffect(() => {
+    if (teacherQuery.data) {
+      setQualification(teacherQuery.data.qualification ?? '');
+      setEmail(teacherQuery.data.email ?? '');
+      setPhotoUrl(teacherQuery.data.photoUrl ?? null);
+    }
+  }, [teacherQuery.data]);
+
+  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPhotoError('');
+    try {
+      const resized = await processTeacherPhoto(file);
+      setPhotoUrl(resized);
+      showToast('Photo resized to 512px. Tap Save Profile to apply.', 'info');
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Failed to process photo.');
+    }
+  };
+
+  const handleSaveTeacher = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingTeacher(true);
+    try {
+      await api.updateMyTeacherProfile({ qualification, email, photoUrl });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.myTeacherProfile });
+      void queryClient.invalidateQueries({ queryKey: ['teachers'] });
+      showToast('Profile updated.');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to update profile.', 'error');
+    } finally {
+      setSavingTeacher(false);
+    }
+  };
+
+  return (
+    <AppShell title="My Profile" subtitle="Account settings & PIN security">
+      <div className="space-y-4">
+        {/* ADMIN PROFILE */}
+        {session?.userType === 'ADMIN' && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">{session.name}</h2>
+                <p className="text-sm text-slate-500 tabular-nums">{formatPhoneDisplay(session.phone)}</p>
+              </div>
+              <Badge tone="teal">ADMIN</Badge>
+            </div>
+            <p className="text-xs text-slate-500">
+              Single College Admin account for Theresa College of Nursing POC.
+            </p>
+          </div>
+        )}
+
+        {/* TEACHER PROFILE */}
+        {session?.userType === 'TEACHER' && (
+          <>
+            {teacherQuery.isLoading ? (
+              <LoadingSkeleton rows={2} />
+            ) : teacherQuery.isError ? (
+              <ErrorBanner
+                message={
+                  teacherQuery.error instanceof ApiError
+                    ? teacherQuery.error.message
+                    : 'Failed to load profile.'
+                }
+                onRetry={() => void teacherQuery.refetch()}
+              />
+            ) : teacherQuery.data ? (
+              <form
+                onSubmit={(e) => void handleSaveTeacher(e)}
+                className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"
+              >
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                  <div className="relative flex items-center gap-4">
+                    {photoUrl ? (
+                      <img
+                        src={photoUrl}
+                        alt={teacherQuery.data.name}
+                        className="h-20 w-20 rounded-2xl border border-slate-200 object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-teal-100 text-xl font-bold text-teal-800">
+                        {teacherQuery.data.name
+                          .split(/\s+/)
+                          .slice(0, 2)
+                          .map((w) => w[0]?.toUpperCase())
+                          .join('')}
+                      </div>
+                    )}
+                    <div className="space-y-1.5">
+                      <input
+                        ref={fileRef}
+                        type="file"
+                        accept="image/jpeg,image/png"
+                        onChange={(e) => void handlePhotoChange(e)}
+                        className="hidden"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          leftIcon={<Camera className="h-4 w-4" />}
+                          onClick={() => fileRef.current?.click()}
+                        >
+                          Upload Photo
+                        </Button>
+                        {photoUrl && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            leftIcon={<Trash2 className="h-4 w-4" />}
+                            onClick={() => setPhotoUrl(null)}
+                          >
+                            Remove
+                          </Button>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        JPG or PNG · Max 2 MB · Auto-resized to 512px
+                      </p>
+                      {photoError && <p className="text-xs font-medium text-rose-600">{photoError}</p>}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Read-only identity fields */}
+                <dl className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm sm:grid-cols-3">
+                  <div>
+                    <dt className="text-xs text-slate-500">Name (Read-only)</dt>
+                    <dd className="font-semibold text-slate-900">{teacherQuery.data.name}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500">Phone (Read-only)</dt>
+                    <dd className="font-semibold text-slate-900 tabular-nums">
+                      {formatPhoneDisplay(teacherQuery.data.phone)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500">Role Label</dt>
+                    <dd className="font-semibold text-teal-800">
+                      {teacherQuery.data.roleLabelName || 'Faculty'}
+                    </dd>
+                  </div>
+                </dl>
+
+                <Input
+                  label="Qualification"
+                  value={qualification}
+                  onChange={(e) => setQualification(e.target.value)}
+                  placeholder="e.g. M.Sc. Nursing (Medical-Surgical)"
+                />
+
+                <Input
+                  label="Email Address"
+                  type="email"
+                  leftAddon={<Mail className="h-4 w-4" />}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@theresanursing.edu.in"
+                />
+
+                <div className="flex justify-end">
+                  <Button type="submit" loading={savingTeacher} leftIcon={<Save className="h-4 w-4" />}>
+                    Save Profile
+                  </Button>
+                </div>
+              </form>
+            ) : null}
+          </>
+        )}
+
+        {/* STUDENT READ-ONLY PROFILE */}
+        {session?.userType === 'STUDENT' && (
+          <>
+            {studentQuery.isLoading ? (
+              <LoadingSkeleton rows={2} />
+            ) : studentQuery.isError ? (
+              <ErrorBanner
+                message={
+                  studentQuery.error instanceof ApiError
+                    ? studentQuery.error.message
+                    : 'Failed to load student profile.'
+                }
+                onRetry={() => void studentQuery.refetch()}
+              />
+            ) : studentQuery.data ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900">{studentQuery.data.name}</h2>
+                    <p className="text-sm font-semibold text-teal-700 tabular-nums">
+                      Roll Number: {studentQuery.data.rollNumber}
+                    </p>
+                  </div>
+                  <Badge tone="teal">
+                    {studentQuery.data.program} · Year {studentQuery.data.year}
+                  </Badge>
+                </div>
+
+                <dl className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 text-sm sm:grid-cols-2">
+                  <div>
+                    <dt className="text-xs text-slate-500">Student Phone</dt>
+                    <dd className="mt-0.5 flex items-center gap-1.5 font-semibold text-slate-900 tabular-nums">
+                      <Phone className="h-3.5 w-3.5 text-slate-400" />
+                      {formatPhoneDisplay(studentQuery.data.phone)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500">Parent Phone</dt>
+                    <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
+                      {studentQuery.data.parentPhone
+                        ? formatPhoneDisplay(studentQuery.data.parentPhone)
+                        : 'Not provided'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500">Registration Number</dt>
+                    <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
+                      {studentQuery.data.registrationNumber || 'Not provided'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500">Program &amp; Year</dt>
+                    <dd className="mt-0.5 font-medium text-slate-800">
+                      {studentQuery.data.program} – {studentQuery.data.year}st Year
+                    </dd>
+                  </div>
+                </dl>
+                <p className="text-xs text-slate-400">
+                  Contact your college admin or class coordinator to update profile details.
+                </p>
+              </div>
+            ) : null}
+          </>
+        )}
+
+        {/* Security & Sign Out Actions */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+          <h3 className="text-sm font-bold text-slate-900">Security &amp; Session</h3>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <Button
+              variant="outline"
+              leftIcon={<KeyRound className="h-4 w-4" />}
+              onClick={() => setChangePinOpen(true)}
+            >
+              Change 4-Digit PIN
+            </Button>
+            <Button
+              variant="danger"
+              leftIcon={<LogOut className="h-4 w-4" />}
+              onClick={() => void logout()}
+            >
+              Sign Out
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <ChangePinModal open={changePinOpen} onClose={() => setChangePinOpen(false)} />
+    </AppShell>
+  );
+}

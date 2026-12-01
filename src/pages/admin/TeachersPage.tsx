@@ -1,0 +1,227 @@
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowUpDown, ChevronRight, Plus, Search, Upload, Users } from 'lucide-react';
+import { api, ApiError } from '../../api/client';
+import { queryKeys } from '../../api/hooks';
+import { UploadWizardModal } from '../../components/common/UploadWizardModal';
+import { AppShell } from '../../components/layout/AppShell';
+import { TeacherFormModal } from '../../components/teachers/TeacherFormModal';
+import { Badge, StatusBadge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { EmptyState, ErrorBanner, LoadingSkeleton, Pagination } from '../../components/ui/States';
+import { formatPhoneDisplay } from '../../utils/phone';
+
+export function TeachersPage() {
+  const navigate = useNavigate();
+  const [search, setSearch] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
+  const [sort, setSort] = useState<'name_asc' | 'name_desc'>('name_asc');
+  const [page, setPage] = useState(1);
+  const [addOpen, setAddOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedQ(search.trim());
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [search]);
+
+  const query = useQuery({
+    queryKey: queryKeys.teachers({ q: debouncedQ, sort, page }),
+    queryFn: () => api.getTeachers({ q: debouncedQ, sort, page, pageSize: 25 }),
+  });
+
+  const data = query.data;
+
+  return (
+    <AppShell
+      title="Teachers"
+      subtitle="Faculty & staff accounts"
+      headerRight={
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            leftIcon={<Upload className="h-4 w-4" />}
+            onClick={() => setUploadOpen(true)}
+          >
+            <span className="hidden sm:inline">Bulk Upload</span>
+            <span className="sm:hidden">Upload</span>
+          </Button>
+          <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={() => setAddOpen(true)}>
+            Add
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        {/* Search & Sort Bar */}
+        <div className="flex flex-col gap-2.5 sm:flex-row">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3.5 top-3 h-4.5 w-4.5 text-slate-400" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by teacher name, phone, or role..."
+              className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
+            />
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            leftIcon={<ArrowUpDown className="h-4 w-4" />}
+            onClick={() => setSort((s) => (s === 'name_asc' ? 'name_desc' : 'name_asc'))}
+          >
+            Name {sort === 'name_asc' ? 'A–Z' : 'Z–A'}
+          </Button>
+        </div>
+
+        {query.isLoading ? (
+          <LoadingSkeleton rows={4} />
+        ) : query.isError ? (
+          <ErrorBanner
+            message={query.error instanceof ApiError ? query.error.message : 'Failed to load teachers.'}
+            onRetry={() => void query.refetch()}
+          />
+        ) : !data || data.items.length === 0 ? (
+          <EmptyState
+            icon={<Users className="h-6 w-6" />}
+            title={debouncedQ ? 'No matching teachers' : 'No teachers yet'}
+            description={
+              debouncedQ
+                ? `No teachers match "${debouncedQ}".`
+                : 'Add a teacher manually or upload an Excel sheet.'
+            }
+            action={
+              !debouncedQ ? (
+                <div className="flex gap-2">
+                  <Button variant="outline" onClick={() => setUploadOpen(true)}>
+                    Bulk Upload
+                  </Button>
+                  <Button onClick={() => setAddOpen(true)}>Add Teacher</Button>
+                </div>
+              ) : undefined
+            }
+          />
+        ) : (
+          <>
+            {/* Mobile Cards */}
+            <div className="space-y-2.5 md:hidden">
+              {data.items.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => navigate(`/admin/teachers/${t.id}`)}
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left active:bg-slate-50"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <TeacherAvatar name={t.name} photoUrl={t.photoUrl} />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-slate-900">{t.name}</p>
+                      <p className="text-xs text-slate-500 tabular-nums">{formatPhoneDisplay(t.phone)}</p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <StatusBadge status={t.status} />
+                        {t.roleLabelName && <Badge tone="teal">{t.roleLabelName}</Badge>}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                </button>
+              ))}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white md:block">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Teacher</th>
+                    <th className="px-4 py-3">Phone</th>
+                    <th className="px-4 py-3">Role Label</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.items.map((t) => (
+                    <tr
+                      key={t.id}
+                      onClick={() => navigate(`/admin/teachers/${t.id}`)}
+                      className="cursor-pointer hover:bg-slate-50"
+                    >
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <TeacherAvatar name={t.name} photoUrl={t.photoUrl} />
+                          <div>
+                            <p className="font-semibold text-slate-900">{t.name}</p>
+                            {t.qualification && (
+                              <p className="text-xs text-slate-500">{t.qualification}</p>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 tabular-nums text-slate-700">
+                        {formatPhoneDisplay(t.phone)}
+                      </td>
+                      <td className="px-4 py-3">
+                        {t.roleLabelName ? (
+                          <Badge tone="teal">{t.roleLabelName}</Badge>
+                        ) : (
+                          <span className="text-xs text-slate-400">Unassigned</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge status={t.status} />
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <ChevronRight className="ml-auto h-4 w-4 text-slate-400" />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <Pagination
+              page={data.page}
+              totalPages={data.totalPages}
+              total={data.total}
+              onPageChange={setPage}
+            />
+          </>
+        )}
+      </div>
+
+      <TeacherFormModal open={addOpen} onClose={() => setAddOpen(false)} />
+      <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="TEACHERS" />
+    </AppShell>
+  );
+}
+
+function TeacherAvatar({ name, photoUrl }: { name: string; photoUrl: string | null }) {
+  if (photoUrl) {
+    return (
+      <img
+        src={photoUrl}
+        alt={name}
+        className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover"
+      />
+    );
+  }
+  const initials = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('');
+
+  return (
+    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-teal-100 text-xs font-bold text-teal-800">
+      {initials || 'TR'}
+    </div>
+  );
+}

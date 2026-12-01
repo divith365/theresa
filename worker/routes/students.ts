@@ -1,0 +1,617 @@
+import { parseUploadedSpreadsheet } from '../excel';
+import {
+  isPhoneTaken,
+  isValidIndianPhone,
+  json,
+  normalizeIndianPhone,
+  readJson,
+  recordAdminAction,
+  requireAuth,
+} from '../helpers';
+import { type AccountStatus, type Env, HttpError, uid } from '../types';
+
+interface StudentRow {
+  id: string;
+  user_id: string;
+  roll_number: string;
+  registration_number: string | null;
+  name: string;
+  phone: string;
+  parent_phone: string | null;
+  program: string;
+  year: number;
+  status: AccountStatus;
+  failed_attempts: number;
+  is_active: number;
+  created_at: string;
+  created_by: string | null;
+}
+
+function mapStudent(r: StudentRow) {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    rollNumber: r.roll_number,
+    registrationNumber: r.registration_number,
+    name: r.name,
+    phone: r.phone,
+    parentPhone: r.parent_phone,
+    program: r.program,
+    year: r.year,
+    status: r.status,
+    failedAttempts: r.failed_attempts,
+    isActive: r.is_active === 1,
+    createdAt: r.created_at,
+    createdBy: r.created_by,
+  };
+}
+
+export async function handleStudentRoutes(
+  path: string,
+  method: string,
+  request: Request,
+  env: Env
+): Promise<Response | null> {
+  // Global Search
+  if (path === '/api/v1/search' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const url = new URL(request.url);
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    const page = Math.max(1, Number(url.searchParams.get('page') ?? 1) || 1);
+    const pageSize = 20;
+
+    if (!q) {
+      return json({ items: [], total: 0, page: 1, pageSize, totalPages: 1 });
+    }
+
+    const rows = await env.DB.prepare(
+      `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
+              s.parent_phone, s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.created_at, s.created_by
+       FROM students s
+       JOIN users u ON u.id = s.user_id
+       WHERE u.is_active = 1
+         AND (
+           LOWER(s.name) LIKE ?
+           OR LOWER(s.roll_number) LIKE ?
+           OR LOWER(COALESCE(s.registration_number, '')) LIKE ?
+           OR u.phone LIKE ?
+           OR COALESCE(s.parent_phone, '') LIKE ?
+         )
+       ORDER BY s.roll_number ASC`
+    )
+      .bind(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`)
+      .all<StudentRow>();
+
+    const all = rows.results.map(mapStudent).sort((a, b) =>
+      a.rollNumber.localeCompare(b.rollNumber, undefined, { numeric: true })
+    );
+    const total = all.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    return json({
+      items: all.slice((safePage - 1) * pageSize, safePage * pageSize),
+      total,
+      page: safePage,
+      pageSize,
+      totalPages,
+    });
+  }
+
+  // List & Create Students
+  if (path === '/api/v1/students' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const url = new URL(request.url);
+    const year = Number(url.searchParams.get('year') ?? 1) || 1;
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    const sort = url.searchParams.get('sort') ?? 'roll_asc';
+    const page = Math.max(1, Number(url.searchParams.get('page') ?? 1) || 1);
+    const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get('pageSize') ?? 25) || 25));
+
+    const rows = await env.DB.prepare(
+      `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
+              s.parent_phone, s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.created_at, s.created_by
+       FROM students s
+       JOIN users u ON u.id = s.user_id
+       WHERE u.is_active = 1 AND s.year = ?`
+    )
+      .bind(year)
+      .all<StudentRow>();
+
+    let list = rows.results.map(mapStudent);
+    if (q) {
+      list = list.filter(
+        (s) =>
+          s.name.toLowerCase().includes(q) ||
+          s.rollNumber.toLowerCase().includes(q) ||
+          (s.registrationNumber?.toLowerCase().includes(q) ?? false) ||
+          s.phone.includes(q) ||
+          (s.parentPhone?.includes(q) ?? false)
+      );
+    }
+
+    list.sort((a, b) => {
+      switch (sort) {
+        case 'roll_desc':
+          return b.rollNumber.localeCompare(a.rollNumber, undefined, { numeric: true });
+        case 'name_asc':
+          return a.name.localeCompare(b.name);
+        case 'name_desc':
+          return b.name.localeCompare(a.name);
+        case 'roll_asc':
+        default:
+          return a.rollNumber.localeCompare(b.rollNumber, undefined, { numeric: true });
+      }
+    });
+
+    const total = list.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    return json({
+      items: list.slice((safePage - 1) * pageSize, safePage * pageSize),
+      total,
+      page: safePage,
+      pageSize,
+      totalPages,
+    });
+  }
+
+  if (path === '/api/v1/students' && method === 'POST') {
+    const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const body = await readJson<{
+      rollNumber?: string;
+      registrationNumber?: string;
+      name?: string;
+      phone?: string;
+      parentPhone?: string;
+      year?: number;
+    }>(request);
+
+    const year = body.year ?? 1;
+    if (year !== 1) throw new HttpError(400, 'Only BSc Nursing 1st Year is enabled in the POC.');
+
+    const rollNumber = (body.rollNumber ?? '').trim();
+    const name = (body.name ?? '').trim();
+    const phone = normalizeIndianPhone(body.phone ?? '');
+    const parentPhone = body.parentPhone?.trim() ? normalizeIndianPhone(body.parentPhone) : null;
+    const registrationNumber = body.registrationNumber?.trim() || null;
+
+    if (!rollNumber) throw new HttpError(400, 'Roll number is required.');
+    if (!name) throw new HttpError(400, 'Student name is required.');
+    if (!isValidIndianPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit student mobile number.');
+    if (parentPhone && !isValidIndianPhone(parentPhone)) {
+      throw new HttpError(400, 'Parent phone must be a valid 10-digit Indian mobile number.');
+    }
+    if (await isPhoneTaken(env.DB, phone)) {
+      throw new HttpError(409, `Phone number ${phone} is already registered to another account.`);
+    }
+
+    const dupRoll = await env.DB.prepare(
+      'SELECT s.id FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.year = ? AND LOWER(s.roll_number) = LOWER(?)'
+    )
+      .bind(year, rollNumber)
+      .first();
+    if (dupRoll) {
+      throw new HttpError(409, `Roll number ${rollNumber} already exists in Year ${year}.`);
+    }
+
+    const now = new Date().toISOString();
+    const userId = uid('usr-stu');
+    const studentId = uid('stu');
+
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by) VALUES (?, ?, 'STUDENT', NULL, 'PENDING_PIN', 0, 1, ?, ?)"
+      ).bind(userId, phone, now, actor.id),
+      env.DB.prepare(
+        "INSERT INTO students (id, user_id, roll_number, registration_number, name, parent_phone, program, year, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, 'BSc Nursing', ?, ?, ?)"
+      ).bind(studentId, userId, rollNumber, registrationNumber, name, parentPhone, year, now, actor.id),
+    ]);
+
+    return json(
+      {
+        id: studentId,
+        userId,
+        rollNumber,
+        registrationNumber,
+        name,
+        phone,
+        parentPhone,
+        program: 'BSc Nursing',
+        year,
+        status: 'PENDING_PIN',
+        failedAttempts: 0,
+        isActive: true,
+        createdAt: now,
+        createdBy: actor.id,
+      },
+      201
+    );
+  }
+
+  // Bulk Upload Preview & Confirm
+  if (path === '/api/v1/students/bulk/preview' && method === 'POST') {
+    const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const form = await request.formData();
+    const file = form.get('file');
+    const year = Number(form.get('year') ?? 1) || 1;
+    if (year !== 1) throw new HttpError(400, 'Only BSc Nursing 1st Year is enabled in the POC.');
+    if (!(file instanceof File)) throw new HttpError(400, 'Excel or CSV file is required.');
+
+    const parsed = await parseUploadedSpreadsheet(file);
+
+    const existingRollsRes = await env.DB.prepare(
+      'SELECT LOWER(s.roll_number) AS roll FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.year = ?'
+    )
+      .bind(year)
+      .all<{ roll: string }>();
+    const existingRolls = new Set(existingRollsRes.results.map((r) => r.roll));
+
+    const validRows: Array<{
+      rowNumber: number;
+      rollNumber: string;
+      registrationNumber: string | null;
+      name: string;
+      phone: string;
+      parentPhone: string | null;
+    }> = [];
+    const errors: Array<{ rowNumber: number; field: string; identifier?: string; reason: string }> = [];
+    const seenPhones = new Set<string>();
+    const seenRolls = new Set<string>();
+
+    for (const row of parsed.rows) {
+      const rollNumber = row.values['roll number'] ?? '';
+      const registrationNumber = row.values['registration number'] || null;
+      const name = row.values['name'] ?? '';
+      const rawPhone = row.values['student phone'] ?? '';
+      const rawParentPhone = row.values['parent phone'] ?? '';
+      const phone = normalizeIndianPhone(rawPhone);
+      const parentPhone = rawParentPhone ? normalizeIndianPhone(rawParentPhone) : null;
+
+      if (!rollNumber) {
+        errors.push({ rowNumber: row.rowNumber, field: 'Roll Number', identifier: name, reason: 'Roll Number is required.' });
+        continue;
+      }
+      if (!name) {
+        errors.push({ rowNumber: row.rowNumber, field: 'Name', identifier: rollNumber, reason: 'Name is required.' });
+        continue;
+      }
+      if (!rawPhone || !isValidIndianPhone(phone)) {
+        errors.push({
+          rowNumber: row.rowNumber,
+          field: 'Student Phone',
+          identifier: rollNumber,
+          reason: 'Student Phone must be a valid 10-digit Indian mobile number.',
+        });
+        continue;
+      }
+      if (parentPhone && !isValidIndianPhone(parentPhone)) {
+        errors.push({
+          rowNumber: row.rowNumber,
+          field: 'Parent Phone',
+          identifier: rollNumber,
+          reason: 'Parent Phone must be a valid 10-digit Indian mobile number if provided.',
+        });
+        continue;
+      }
+      if (seenPhones.has(phone)) {
+        errors.push({
+          rowNumber: row.rowNumber,
+          field: 'Student Phone',
+          identifier: phone,
+          reason: 'Duplicate student phone within this file.',
+        });
+        continue;
+      }
+      if (await isPhoneTaken(env.DB, phone)) {
+        errors.push({
+          rowNumber: row.rowNumber,
+          field: 'Student Phone',
+          identifier: phone,
+          reason: 'Phone number already exists in the system (Admin/Teacher/Student).',
+        });
+        continue;
+      }
+
+      const rollKey = rollNumber.toLowerCase();
+      if (seenRolls.has(rollKey)) {
+        errors.push({
+          rowNumber: row.rowNumber,
+          field: 'Roll Number',
+          identifier: rollNumber,
+          reason: 'Duplicate roll number within this file.',
+        });
+        continue;
+      }
+      if (existingRolls.has(rollKey)) {
+        errors.push({
+          rowNumber: row.rowNumber,
+          field: 'Roll Number',
+          identifier: rollNumber,
+          reason: `Roll number ${rollNumber} already exists in Year ${year}.`,
+        });
+        continue;
+      }
+
+      seenPhones.add(phone);
+      seenRolls.add(rollKey);
+      validRows.push({ rowNumber: row.rowNumber, rollNumber, registrationNumber, name, phone, parentPhone });
+    }
+
+    const preview = {
+      previewId: uid('prev-stu'),
+      fileName: file.name,
+      year,
+      totalRows: parsed.rows.length,
+      validRows,
+      errors,
+    };
+
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    await env.DB.prepare('DELETE FROM bulk_previews WHERE expires_at < ?').bind(new Date().toISOString()).run();
+    await env.DB.prepare(
+      "INSERT INTO bulk_previews (id, kind, created_by, payload, expires_at) VALUES (?, 'STUDENTS', ?, ?, ?)"
+    )
+      .bind(preview.previewId, actor.id, JSON.stringify(preview), expiresAt)
+      .run();
+
+    return json(preview);
+  }
+
+  if (path === '/api/v1/students/bulk/confirm' && method === 'POST') {
+    const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const body = await readJson<{ previewId?: string }>(request);
+    if (!body.previewId) throw new HttpError(400, 'previewId is required.');
+
+    const stored = await env.DB.prepare(
+      "SELECT payload, expires_at FROM bulk_previews WHERE id = ? AND kind = 'STUDENTS'"
+    )
+      .bind(body.previewId)
+      .first<{ payload: string; expires_at: string }>();
+
+    if (!stored || stored.expires_at < new Date().toISOString()) {
+      throw new HttpError(404, 'Upload preview expired or invalid. Please upload the file again.');
+    }
+
+    const preview = JSON.parse(stored.payload) as {
+      fileName: string;
+      year: number;
+      totalRows: number;
+      validRows: Array<{
+        rollNumber: string;
+        registrationNumber: string | null;
+        name: string;
+        phone: string;
+        parentPhone: string | null;
+      }>;
+      errors: Array<{ rowNumber: number; field: string; identifier?: string; reason: string }>;
+    };
+
+    const now = new Date().toISOString();
+    const stmts: D1PreparedStatement[] = [];
+    let added = 0;
+
+    for (const row of preview.validRows) {
+      if (await isPhoneTaken(env.DB, row.phone)) continue;
+      const userId = uid('usr-stu');
+      const stuId = uid('stu');
+      stmts.push(
+        env.DB.prepare(
+          "INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by) VALUES (?, ?, 'STUDENT', NULL, 'PENDING_PIN', 0, 1, ?, ?)"
+        ).bind(userId, row.phone, now, actor.id),
+        env.DB.prepare(
+          "INSERT INTO students (id, user_id, roll_number, registration_number, name, parent_phone, program, year, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, 'BSc Nursing', ?, ?, ?)"
+        ).bind(
+          stuId,
+          userId,
+          row.rollNumber,
+          row.registrationNumber,
+          row.name,
+          row.parentPhone,
+          preview.year,
+          now,
+          actor.id
+        )
+      );
+      added += 1;
+    }
+
+    const uploadLogId = uid('upl');
+    stmts.push(
+      env.DB.prepare(
+        "INSERT INTO upload_logs (id, upload_type, uploaded_by, uploaded_at, file_name, year, exam_id, rows_total, rows_added, rows_updated, rows_failed, result_summary) VALUES (?, 'STUDENTS', ?, ?, ?, ?, NULL, ?, ?, 0, ?, ?)"
+      ).bind(
+        uploadLogId,
+        actor.id,
+        now,
+        preview.fileName,
+        preview.year,
+        preview.totalRows,
+        added,
+        preview.errors.length,
+        JSON.stringify(preview.errors)
+      ),
+      env.DB.prepare('DELETE FROM bulk_previews WHERE id = ?').bind(body.previewId)
+    );
+
+    for (let i = 0; i < stmts.length; i += 80) {
+      await env.DB.batch(stmts.slice(i, i + 80));
+    }
+
+    return json({
+      uploadLogId,
+      rowsTotal: preview.totalRows,
+      rowsAdded: added,
+      rowsUpdated: 0,
+      rowsFailed: preview.errors.length,
+      errors: preview.errors,
+    });
+  }
+
+  // Student Detail, Update, Delete
+  const stuMatch = path.match(/^\/api\/v1\/students\/([^/]+)$/);
+  if (stuMatch && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const stuId = decodeURIComponent(stuMatch[1]);
+    const row = await env.DB.prepare(
+      `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
+              s.parent_phone, s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.created_at, s.created_by
+       FROM students s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.id = ? AND u.is_active = 1`
+    )
+      .bind(stuId)
+      .first<StudentRow>();
+
+    if (!row) throw new HttpError(404, 'Student not found.');
+
+    const [subjectsRes, examsRes, marksRes] = await Promise.all([
+      env.DB.prepare(
+        'SELECT id, name, program, year, display_order FROM subjects WHERE year = ? ORDER BY display_order ASC'
+      )
+        .bind(row.year)
+        .all<{ id: string; name: string; program: string; year: number; display_order: number }>(),
+      env.DB.prepare('SELECT id, name, max_marks, display_order FROM exams ORDER BY display_order ASC').all<{
+        id: string;
+        name: string;
+        max_marks: number;
+        display_order: number;
+      }>(),
+      env.DB.prepare(
+        'SELECT subject_id, exam_id, marks_obtained, is_absent FROM marks WHERE student_id = ?'
+      )
+        .bind(row.id)
+        .all<{ subject_id: string; exam_id: string; marks_obtained: number | null; is_absent: number }>(),
+    ]);
+
+    return json({
+      student: mapStudent(row),
+      subjects: subjectsRes.results.map((s) => ({
+        id: s.id,
+        name: s.name,
+        program: s.program,
+        year: s.year,
+        displayOrder: s.display_order,
+      })),
+      exams: examsRes.results.map((e) => ({
+        id: e.id,
+        name: e.name,
+        maxMarks: e.max_marks,
+        displayOrder: e.display_order,
+      })),
+      marks: marksRes.results.map((m) => ({
+        subjectId: m.subject_id,
+        examId: m.exam_id,
+        marksObtained: m.marks_obtained,
+        isAbsent: m.is_absent === 1,
+      })),
+    });
+  }
+
+  if (stuMatch && method === 'PATCH') {
+    await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const stuId = decodeURIComponent(stuMatch[1]);
+    const existing = await env.DB.prepare(
+      `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
+              s.parent_phone, s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.created_at, s.created_by
+       FROM students s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.id = ? AND u.is_active = 1`
+    )
+      .bind(stuId)
+      .first<StudentRow>();
+    if (!existing) throw new HttpError(404, 'Student not found.');
+
+    const body = await readJson<{
+      rollNumber?: string;
+      registrationNumber?: string | null;
+      name?: string;
+      phone?: string;
+      parentPhone?: string | null;
+    }>(request);
+
+    let nextRoll = existing.roll_number;
+    if (body.rollNumber !== undefined) {
+      const r = body.rollNumber.trim();
+      if (!r) throw new HttpError(400, 'Roll number is required.');
+      const dup = await env.DB.prepare(
+        'SELECT s.id FROM students s JOIN users u ON u.id = s.user_id WHERE s.id != ? AND u.is_active = 1 AND s.year = ? AND LOWER(s.roll_number) = LOWER(?)'
+      )
+        .bind(stuId, existing.year, r)
+        .first();
+      if (dup) throw new HttpError(409, `Roll number ${r} already exists in Year ${existing.year}.`);
+      nextRoll = r;
+    }
+
+    let nextName = existing.name;
+    if (body.name !== undefined) {
+      const trimmed = body.name.trim();
+      if (!trimmed) throw new HttpError(400, 'Student name is required.');
+      nextName = trimmed;
+    }
+
+    let nextPhone = existing.phone;
+    if (body.phone !== undefined) {
+      const phone = normalizeIndianPhone(body.phone);
+      if (!isValidIndianPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit student mobile number.');
+      if (await isPhoneTaken(env.DB, phone, existing.user_id)) {
+        throw new HttpError(409, `Phone number ${phone} is already registered to another account.`);
+      }
+      nextPhone = phone;
+    }
+
+    let nextParent = existing.parent_phone;
+    if (body.parentPhone !== undefined) {
+      const pp = body.parentPhone?.trim() ? normalizeIndianPhone(body.parentPhone) : null;
+      if (pp && !isValidIndianPhone(pp)) {
+        throw new HttpError(400, 'Parent phone must be a valid 10-digit Indian mobile number.');
+      }
+      nextParent = pp;
+    }
+
+    const nextReg =
+      body.registrationNumber !== undefined
+        ? body.registrationNumber?.trim() || null
+        : existing.registration_number;
+
+    await env.DB.batch([
+      env.DB.prepare('UPDATE users SET phone = ? WHERE id = ?').bind(nextPhone, existing.user_id),
+      env.DB.prepare(
+        'UPDATE students SET roll_number = ?, registration_number = ?, name = ?, parent_phone = ? WHERE id = ?'
+      ).bind(nextRoll, nextReg, nextName, nextParent, stuId),
+    ]);
+
+    const updated = await env.DB.prepare(
+      `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
+              s.parent_phone, s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.created_at, s.created_by
+       FROM students s JOIN users u ON u.id = s.user_id WHERE s.id = ?`
+    )
+      .bind(stuId)
+      .first<StudentRow>();
+
+    return json(updated ? mapStudent(updated) : null);
+  }
+
+  if (stuMatch && method === 'DELETE') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const stuId = decodeURIComponent(stuMatch[1]);
+    const existing = await env.DB.prepare(
+      'SELECT s.user_id, s.name, s.roll_number FROM students s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND u.is_active = 1'
+    )
+      .bind(stuId)
+      .first<{ user_id: string; name: string; roll_number: string }>();
+
+    if (!existing) throw new HttpError(404, 'Student not found.');
+    await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(existing.user_id).run();
+    await recordAdminAction(env.DB, admin.id, 'STUDENT_DELETED', existing.user_id, existing.name, {
+      rollNumber: existing.roll_number,
+    });
+    return json({ ok: true });
+  }
+
+  return null;
+}

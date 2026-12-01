@@ -1,0 +1,224 @@
+import { useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Edit3, KeyRound, LockOpen, Phone, Trash2, UserCheck } from 'lucide-react';
+import { api, ApiError } from '../../api/client';
+import { queryKeys } from '../../api/hooks';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
+import { AppShell } from '../../components/layout/AppShell';
+import { StudentFormModal } from '../../components/students/StudentFormModal';
+import { StudentMarksMatrix } from '../../components/students/StudentMarksMatrix';
+import { StatusBadge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { ConfirmDialog } from '../../components/ui/Modal';
+import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { formatPhoneDisplay } from '../../utils/phone';
+
+export function StudentDetailPage() {
+  const { id = '' } = useParams();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { session } = useAuth();
+  const { showToast } = useToast();
+
+  const isAdmin = session?.userType === 'ADMIN';
+  const [editOpen, setEditOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'DELETE' | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const query = useQuery({
+    queryKey: queryKeys.student(id),
+    queryFn: () => api.getStudentById(id),
+    enabled: Boolean(id),
+  });
+
+  const data = query.data;
+  const student = data?.student;
+
+  const handleConfirm = async () => {
+    if (!student || !confirmAction) return;
+    setBusy(true);
+    try {
+      if (confirmAction === 'RESET_PIN') {
+        await api.resetUserPin(student.userId);
+        showToast('PIN cleared. Student will set a new 4-digit PIN on next login.');
+      } else if (confirmAction === 'UNLOCK') {
+        await api.unlockUser(student.userId);
+        showToast('Student account unlocked.');
+      } else if (confirmAction === 'DELETE') {
+        await api.deleteStudent(student.id);
+        showToast('Student removed.');
+        void queryClient.invalidateQueries({ queryKey: ['students'] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.adminStats });
+        navigate('/students', { replace: true });
+        return;
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.student(id) });
+      void queryClient.invalidateQueries({ queryKey: ['students'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.lockedUsers });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminStats });
+      setConfirmAction(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Action failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AppShell
+      title={student?.name ?? 'Student Details'}
+      subtitle={student ? `${student.rollNumber} · ${student.program} (Year ${student.year})` : undefined}
+      showBack
+      backTo="/students"
+      headerRight={
+        student ? (
+          <Button
+            size="sm"
+            variant="outline"
+            leftIcon={<Edit3 className="h-4 w-4" />}
+            onClick={() => setEditOpen(true)}
+          >
+            Edit
+          </Button>
+        ) : undefined
+      }
+    >
+      {query.isLoading ? (
+        <LoadingSkeleton rows={3} />
+      ) : query.isError ? (
+        <ErrorBanner
+          message={query.error instanceof ApiError ? query.error.message : 'Student not found.'}
+          onRetry={() => void query.refetch()}
+        />
+      ) : data && student ? (
+        <div className="space-y-5">
+          {/* Student Profile Card */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-bold text-slate-900">{student.name}</h2>
+                  <StatusBadge status={student.status} />
+                </div>
+                <p className="mt-0.5 text-sm font-semibold text-teal-700 tabular-nums">
+                  Roll No: {student.rollNumber}
+                </p>
+              </div>
+              <span className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700">
+                {student.program} · Year {student.year}
+              </span>
+            </div>
+
+            <dl className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 text-sm sm:grid-cols-3">
+              <div>
+                <dt className="text-xs font-medium text-slate-500">Student Phone</dt>
+                <dd className="mt-0.5 flex items-center gap-1.5 font-semibold text-slate-900 tabular-nums">
+                  <Phone className="h-3.5 w-3.5 text-slate-400" />
+                  {formatPhoneDisplay(student.phone)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-slate-500">Parent Phone</dt>
+                <dd className="mt-0.5 flex items-center gap-1.5 font-medium text-slate-800 tabular-nums">
+                  <UserCheck className="h-3.5 w-3.5 text-slate-400" />
+                  {student.parentPhone ? formatPhoneDisplay(student.parentPhone) : 'Not provided'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-slate-500">Registration No.</dt>
+                <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
+                  {student.registrationNumber || 'Not provided'}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          {/* Marks Summary */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Marks Summary (Out of 75)
+              </h3>
+              <button
+                type="button"
+                onClick={() => navigate('/marks')}
+                className="text-xs font-semibold text-teal-700 hover:underline"
+              >
+                Edit in Marks Grid
+              </button>
+            </div>
+            <StudentMarksMatrix subjects={data.subjects} exams={data.exams} marks={data.marks} />
+          </section>
+
+          {/* Admin-Only Account Controls */}
+          {isAdmin && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-5">
+              <h3 className="text-sm font-bold text-slate-900">Admin Account Controls</h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Reset PIN, unlock after 3 failed attempts, or deactivate student record.
+              </p>
+              <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+                {student.status === 'LOCKED' && (
+                  <Button
+                    variant="primary"
+                    leftIcon={<LockOpen className="h-4 w-4" />}
+                    onClick={() => setConfirmAction('UNLOCK')}
+                  >
+                    Unlock Account
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  leftIcon={<KeyRound className="h-4 w-4" />}
+                  onClick={() => setConfirmAction('RESET_PIN')}
+                >
+                  Reset PIN
+                </Button>
+                <Button
+                  variant="danger"
+                  leftIcon={<Trash2 className="h-4 w-4" />}
+                  onClick={() => setConfirmAction('DELETE')}
+                >
+                  Delete Student
+                </Button>
+              </div>
+            </section>
+          )}
+        </div>
+      ) : null}
+
+      <StudentFormModal open={editOpen} onClose={() => setEditOpen(false)} student={student} />
+
+      <ConfirmDialog
+        open={confirmAction !== null}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={() => void handleConfirm()}
+        loading={busy}
+        variant={confirmAction === 'DELETE' ? 'danger' : 'primary'}
+        title={
+          confirmAction === 'RESET_PIN'
+            ? 'Reset Student PIN?'
+            : confirmAction === 'UNLOCK'
+              ? 'Unlock Student Account?'
+              : 'Delete Student?'
+        }
+        description={
+          confirmAction === 'RESET_PIN'
+            ? `Clear ${student?.name}'s existing PIN? They will set a new 4-digit PIN on next login.`
+            : confirmAction === 'UNLOCK'
+              ? `Unlock ${student?.name}'s account and reset failed attempts? Their existing PIN remains unchanged.`
+              : `Remove ${student?.name} (${student?.rollNumber})? This soft-deletes the student and disables login.`
+        }
+        confirmLabel={
+          confirmAction === 'RESET_PIN'
+            ? 'Reset PIN'
+            : confirmAction === 'UNLOCK'
+              ? 'Unlock'
+              : 'Delete Student'
+        }
+      />
+    </AppShell>
+  );
+}
