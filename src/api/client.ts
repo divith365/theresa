@@ -395,6 +395,18 @@ export const api = {
       ? runMock(() => mock.apiGetMyStudentProfile())
       : http<StudentRecord>('/api/v1/me/student-profile'),
 
+  updateMyStudentProfile: (input: {
+    address?: string | null;
+    emergencyContact?: string | null;
+    email?: string | null;
+  }): Promise<StudentRecord> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateMyStudentProfile(input))
+      : http<StudentRecord>('/api/v1/me/student-profile', {
+          method: 'PATCH',
+          body: JSON.stringify(input),
+        }),
+
   getMyStudentMarks: () =>
     USE_MOCK
       ? runMock(() => mock.apiGetMyStudentMarks())

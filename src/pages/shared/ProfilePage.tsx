@@ -29,6 +29,12 @@ export function ProfilePage() {
   const [savingTeacher, setSavingTeacher] = useState(false);
   const [photoError, setPhotoError] = useState('');
 
+  // Student editable contact state
+  const [stuEmail, setStuEmail] = useState('');
+  const [stuEmergencyContact, setStuEmergencyContact] = useState('');
+  const [stuAddress, setStuAddress] = useState('');
+  const [savingStudent, setSavingStudent] = useState(false);
+
   const teacherQuery = useQuery({
     queryKey: queryKeys.myTeacherProfile,
     queryFn: () => api.getMyTeacherProfile(),
@@ -48,6 +54,14 @@ export function ProfilePage() {
       setPhotoUrl(teacherQuery.data.photoUrl ?? null);
     }
   }, [teacherQuery.data]);
+
+  useEffect(() => {
+    if (studentQuery.data) {
+      setStuEmail(studentQuery.data.email ?? '');
+      setStuEmergencyContact(studentQuery.data.emergencyContact ?? '');
+      setStuAddress(studentQuery.data.address ?? '');
+    }
+  }, [studentQuery.data]);
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -77,6 +91,25 @@ export function ProfilePage() {
     }
   };
 
+  const handleSaveStudentContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingStudent(true);
+    try {
+      await api.updateMyStudentProfile({
+        email: stuEmail,
+        emergencyContact: stuEmergencyContact,
+        address: stuAddress,
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.myStudentProfile });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.myStudentMarks });
+      showToast('Contact details updated.');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to update contact details.', 'error');
+    } finally {
+      setSavingStudent(false);
+    }
+  };
+
   return (
     <AppShell title="My Profile" subtitle="Account settings & PIN security">
       <div className="space-y-4">
@@ -91,7 +124,7 @@ export function ProfilePage() {
               <Badge tone="teal">ADMIN</Badge>
             </div>
             <p className="text-xs text-slate-500">
-              Single College Admin account for Theresa College of Nursing POC.
+              Single College Admin account for St. Theresa&apos;s College of Nursing POC.
             </p>
           </div>
         )}
@@ -216,7 +249,7 @@ export function ProfilePage() {
           </>
         )}
 
-        {/* STUDENT READ-ONLY PROFILE */}
+        {/* STUDENT PROFILE */}
         {session?.userType === 'STUDENT' && (
           <>
             {studentQuery.isLoading ? (
@@ -231,52 +264,107 @@ export function ProfilePage() {
                 onRetry={() => void studentQuery.refetch()}
               />
             ) : studentQuery.data ? (
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-lg font-bold text-slate-900">{studentQuery.data.name}</h2>
-                    <p className="text-sm font-semibold text-teal-700 tabular-nums">
-                      Roll Number: {studentQuery.data.rollNumber}
-                    </p>
+              <>
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-lg font-bold text-slate-900">{studentQuery.data.name}</h2>
+                      <p className="text-sm font-semibold text-teal-700 tabular-nums">
+                        Roll Number: {studentQuery.data.rollNumber}
+                      </p>
+                    </div>
+                    <Badge tone="teal">
+                      {studentQuery.data.program} · Year {studentQuery.data.year}
+                    </Badge>
                   </div>
-                  <Badge tone="teal">
-                    {studentQuery.data.program} · Year {studentQuery.data.year}
-                  </Badge>
+
+                  <dl className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 text-sm sm:grid-cols-2">
+                    <div>
+                      <dt className="text-xs text-slate-500">Student Phone</dt>
+                      <dd className="mt-0.5 flex items-center gap-1.5 font-semibold text-slate-900 tabular-nums">
+                        <Phone className="h-3.5 w-3.5 text-slate-400" />
+                        {formatPhoneDisplay(studentQuery.data.phone)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500">Parent Phone</dt>
+                      <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
+                        {studentQuery.data.parentPhone
+                          ? formatPhoneDisplay(studentQuery.data.parentPhone)
+                          : 'Not provided'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500">Registration Number</dt>
+                      <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
+                        {studentQuery.data.registrationNumber || 'Not provided'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500">Program &amp; Year</dt>
+                      <dd className="mt-0.5 font-medium text-slate-800">
+                        {studentQuery.data.program} – {studentQuery.data.year}st Year
+                      </dd>
+                    </div>
+                  </dl>
+                  <p className="text-xs text-slate-400">
+                    Academic details are read-only. Contact your college admin or class coordinator to update roll/phone records.
+                  </p>
                 </div>
 
-                <dl className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 text-sm sm:grid-cols-2">
+                <form
+                  onSubmit={(e) => void handleSaveStudentContact(e)}
+                  className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"
+                >
                   <div>
-                    <dt className="text-xs text-slate-500">Student Phone</dt>
-                    <dd className="mt-0.5 flex items-center gap-1.5 font-semibold text-slate-900 tabular-nums">
-                      <Phone className="h-3.5 w-3.5 text-slate-400" />
-                      {formatPhoneDisplay(studentQuery.data.phone)}
-                    </dd>
+                    <h3 className="text-sm font-bold text-slate-900">Contact &amp; Address Details</h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Keep your email ID, emergency contact, and residential address up to date.
+                    </p>
                   </div>
-                  <div>
-                    <dt className="text-xs text-slate-500">Parent Phone</dt>
-                    <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
-                      {studentQuery.data.parentPhone
-                        ? formatPhoneDisplay(studentQuery.data.parentPhone)
-                        : 'Not provided'}
-                    </dd>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <Input
+                      label="Email ID"
+                      type="email"
+                      leftAddon={<Mail className="h-4 w-4" />}
+                      value={stuEmail}
+                      onChange={(e) => setStuEmail(e.target.value)}
+                      placeholder="student@example.com"
+                    />
+                    <Input
+                      label="Emergency Contact Number"
+                      type="tel"
+                      inputMode="numeric"
+                      leftAddon={<Phone className="h-4 w-4" />}
+                      value={stuEmergencyContact}
+                      onChange={(e) => setStuEmergencyContact(e.target.value)}
+                      placeholder="10-digit mobile"
+                    />
                   </div>
-                  <div>
-                    <dt className="text-xs text-slate-500">Registration Number</dt>
-                    <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
-                      {studentQuery.data.registrationNumber || 'Not provided'}
-                    </dd>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="stu-address" className="block text-sm font-medium text-slate-700">
+                      Residential Address
+                    </label>
+                    <textarea
+                      id="stu-address"
+                      rows={3}
+                      maxLength={300}
+                      value={stuAddress}
+                      onChange={(e) => setStuAddress(e.target.value)}
+                      placeholder="Door no, Street, Locality, City, PIN code"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
+                    />
                   </div>
-                  <div>
-                    <dt className="text-xs text-slate-500">Program &amp; Year</dt>
-                    <dd className="mt-0.5 font-medium text-slate-800">
-                      {studentQuery.data.program} – {studentQuery.data.year}st Year
-                    </dd>
+
+                  <div className="flex justify-end">
+                    <Button type="submit" loading={savingStudent} leftIcon={<Save className="h-4 w-4" />}>
+                      Save Contact Details
+                    </Button>
                   </div>
-                </dl>
-                <p className="text-xs text-slate-400">
-                  Contact your college admin or class coordinator to update profile details.
-                </p>
-              </div>
+                </form>
+              </>
             ) : null}
           </>
         )}

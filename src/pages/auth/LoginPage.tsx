@@ -94,17 +94,17 @@ export function LoginPage() {
     }
   };
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitLogin = async (pinValue: string) => {
+    if (loading) return;
     setError('');
-    if (!/^\d{4}$/.test(pin)) {
+    if (!/^\d{4}$/.test(pinValue)) {
       setError('Enter your 4-digit PIN.');
       return;
     }
 
     setLoading(true);
     try {
-      const session = await api.login(normalizedPhone, pin);
+      const session = await api.login(normalizedPhone, pinValue);
       setSession(session);
       routeAfterLogin(session.userType);
     } catch (err) {
@@ -117,6 +117,19 @@ export function LoginPage() {
       setPin('');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitLogin(pin);
+  };
+
+  const handleEnterPinChange = (nextPin: string) => {
+    setPin(nextPin);
+    if (error) setError('');
+    if (/^\d{4}$/.test(nextPin)) {
+      void submitLogin(nextPin);
     }
   };
 
@@ -248,16 +261,17 @@ export function LoginPage() {
               </div>
 
               <PinInput
-                label="4-Digit PIN"
+                label="4-Digit PIN (auto signs in)"
                 value={pin}
-                onChange={setPin}
+                onChange={handleEnterPinChange}
                 idPrefix="login-pin"
                 autoFocus
+                disabled={loading}
                 error={error}
               />
 
               <Button type="submit" fullWidth loading={loading}>
-                Sign In
+                {loading ? 'Signing In...' : 'Sign In'}
               </Button>
             </form>
           )}

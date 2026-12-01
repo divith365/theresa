@@ -56,6 +56,9 @@ export interface StudentRecord {
   name: string;
   phone: string;
   parentPhone: string | null;
+  address: string | null;
+  emergencyContact: string | null;
+  email: string | null;
   program: string;
   year: number; // 1-4
   status: AccountStatus;

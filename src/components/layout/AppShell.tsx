@@ -3,12 +3,14 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Award,
+  CalendarCheck,
   ClipboardCheck,
   Download,
   FileSpreadsheet,
   GraduationCap,
   History,
   Home,
+  IndianRupee,
   Lock,
   LogOut,
   Menu,
@@ -121,6 +123,8 @@ export function AppShell({
 
   const studentNav: NavItem[] = [
     { to: '/student/marks', label: 'My Marks', icon: Award },
+    { to: '/student/attendance', label: 'Attendance', icon: CalendarCheck },
+    { to: '/student/fee', label: 'Fee', icon: IndianRupee },
     { to: '/profile', label: 'Profile', icon: User },
   ];
 

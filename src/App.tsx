@@ -18,6 +18,7 @@ import { StudentDetailPage } from './pages/shared/StudentDetailPage';
 import { MarksPage } from './pages/shared/MarksPage';
 import { ProfilePage } from './pages/shared/ProfilePage';
 import { StudentMarksPage } from './pages/student/StudentMarksPage';
+import { StudentPendingModulePage } from './pages/student/StudentPendingModulePage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -105,7 +106,11 @@ const router = createBrowserRouter([
   // Student-only routes
   {
     element: <RequireRole allowed={['STUDENT']} />,
-    children: [{ path: '/student/marks', element: <StudentMarksPage /> }],
+    children: [
+      { path: '/student/marks', element: <StudentMarksPage /> },
+      { path: '/student/attendance', element: <StudentPendingModulePage module="attendance" /> },
+      { path: '/student/fee', element: <StudentPendingModulePage module="fee" /> },
+    ],
   },
   // Any authenticated user
   {

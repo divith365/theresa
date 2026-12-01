@@ -157,10 +157,12 @@ export async function handleMeRoutes(
     const authed = await requireAuth(request, env, ['STUDENT']);
     const row = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
-              s.parent_phone, s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.parent_phone, sc.address, sc.emergency_contact, sc.email,
+              s.program, s.year, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
+       LEFT JOIN student_contact_details sc ON sc.student_id = s.id
        WHERE s.user_id = ? AND u.is_active = 1`
     )
       .bind(authed.id)
@@ -172,6 +174,9 @@ export async function handleMeRoutes(
         name: string;
         phone: string;
         parent_phone: string | null;
+        address: string | null;
+        emergency_contact: string | null;
+        email: string | null;
         program: string;
         year: number;
         status: string;
@@ -191,6 +196,9 @@ export async function handleMeRoutes(
       name: row.name,
       phone: row.phone,
       parentPhone: row.parent_phone,
+      address: row.address ?? null,
+      emergencyContact: row.emergency_contact ?? null,
+      email: row.email ?? null,
       program: row.program,
       year: row.year,
       status: row.status,
@@ -201,14 +209,90 @@ export async function handleMeRoutes(
     });
   }
 
+  if (path === '/api/v1/me/student-profile' && method === 'PATCH') {
+    const authed = await requireAuth(request, env, ['STUDENT']);
+    const stu = await env.DB.prepare(
+      'SELECT s.id FROM students s JOIN users u ON u.id = s.user_id WHERE s.user_id = ? AND u.is_active = 1'
+    )
+      .bind(authed.id)
+      .first<{ id: string }>();
+    if (!stu) throw new HttpError(404, 'Student profile not found.');
+
+    const body = await readJson<{
+      address?: string | null;
+      emergencyContact?: string | null;
+      email?: string | null;
+    }>(request);
+
+    const current = await env.DB.prepare(
+      'SELECT address, emergency_contact, email FROM student_contact_details WHERE student_id = ?'
+    )
+      .bind(stu.id)
+      .first<{ address: string | null; emergency_contact: string | null; email: string | null }>();
+
+    let nextEmail = current?.email ?? null;
+    if (body.email !== undefined) {
+      const trimmed = (body.email ?? '').trim();
+      if (trimmed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+        throw new HttpError(400, 'Please enter a valid email address.');
+      }
+      nextEmail = trimmed || null;
+    }
+
+    let nextEmergency = current?.emergency_contact ?? null;
+    if (body.emergencyContact !== undefined) {
+      const rawEc = (body.emergencyContact ?? '').trim();
+      if (rawEc) {
+        const digits = rawEc.replace(/[^\d]/g, '');
+        const norm =
+          digits.length === 12 && digits.startsWith('91')
+            ? digits.slice(2)
+            : digits.length === 11 && digits.startsWith('0')
+              ? digits.slice(1)
+              : digits;
+        if (!/^[6-9]\d{9}$/.test(norm)) {
+          throw new HttpError(400, 'Emergency contact must be a valid 10-digit Indian mobile number.');
+        }
+        nextEmergency = norm;
+      } else {
+        nextEmergency = null;
+      }
+    }
+
+    let nextAddress = current?.address ?? null;
+    if (body.address !== undefined) {
+      const trimmed = (body.address ?? '').trim();
+      if (trimmed.length > 300) {
+        throw new HttpError(400, 'Address must be 300 characters or fewer.');
+      }
+      nextAddress = trimmed || null;
+    }
+
+    await env.DB.prepare(
+      `INSERT INTO student_contact_details (student_id, address, emergency_contact, email, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(student_id) DO UPDATE SET
+         address = excluded.address,
+         emergency_contact = excluded.emergency_contact,
+         email = excluded.email,
+         updated_at = excluded.updated_at`
+    )
+      .bind(stu.id, nextAddress, nextEmergency, nextEmail, new Date().toISOString())
+      .run();
+
+    return handleMeRoutes('/api/v1/me/student-profile', 'GET', request, env);
+  }
+
   if (path === '/api/v1/me/marks' && method === 'GET') {
     const authed = await requireAuth(request, env, ['STUDENT']);
     const stuRow = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
-              s.parent_phone, s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.parent_phone, sc.address, sc.emergency_contact, sc.email,
+              s.program, s.year, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
+       LEFT JOIN student_contact_details sc ON sc.student_id = s.id
        WHERE s.user_id = ? AND u.is_active = 1`
     )
       .bind(authed.id)
@@ -220,6 +304,9 @@ export async function handleMeRoutes(
         name: string;
         phone: string;
         parent_phone: string | null;
+        address: string | null;
+        emergency_contact: string | null;
+        email: string | null;
         program: string;
         year: number;
         status: string;
@@ -259,6 +346,9 @@ export async function handleMeRoutes(
         name: stuRow.name,
         phone: stuRow.phone,
         parentPhone: stuRow.parent_phone,
+        address: stuRow.address ?? null,
+        emergencyContact: stuRow.emergency_contact ?? null,
+        email: stuRow.email ?? null,
         program: stuRow.program,
         year: stuRow.year,
         status: stuRow.status,

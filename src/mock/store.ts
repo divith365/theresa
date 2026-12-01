@@ -1062,6 +1062,9 @@ export async function apiCreateStudent(input: {
     name,
     phone,
     parentPhone,
+    address: null,
+    emergencyContact: null,
+    email: null,
     program: 'BSc Nursing',
     year,
     status: 'PENDING_PIN',
@@ -1308,6 +1311,9 @@ export async function apiConfirmStudentsBulk(previewId: string): Promise<BulkCon
       name: row.name,
       phone: row.phone,
       parentPhone: row.parentPhone,
+      address: null,
+      emergencyContact: null,
+      email: null,
       program: 'BSc Nursing',
       year: preview.year,
       status: 'PENDING_PIN',
@@ -1777,6 +1783,48 @@ export async function apiGetMyStudentProfile(): Promise<StudentRecord> {
   const { db, user } = requireSession(['STUDENT']);
   const student = db.students.find((s) => s.userId === user.id && s.isActive);
   if (!student) throw new ApiError(404, 'Student profile not found.');
+  return student;
+}
+
+export async function apiUpdateMyStudentProfile(input: {
+  address?: string | null;
+  emergencyContact?: string | null;
+  email?: string | null;
+}): Promise<StudentRecord> {
+  const { db, user } = requireSession(['STUDENT']);
+  const student = db.students.find((s) => s.userId === user.id && s.isActive);
+  if (!student) throw new ApiError(404, 'Student profile not found.');
+
+  if (input.email !== undefined) {
+    const trimmed = (input.email ?? '').trim();
+    if (trimmed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      throw new ApiError(400, 'Please enter a valid email address.');
+    }
+    student.email = trimmed || null;
+  }
+
+  if (input.emergencyContact !== undefined) {
+    const raw = (input.emergencyContact ?? '').trim();
+    if (raw) {
+      const norm = normalizeIndianPhone(raw);
+      if (!isValidIndianPhone(norm)) {
+        throw new ApiError(400, 'Emergency contact must be a valid 10-digit Indian mobile number.');
+      }
+      student.emergencyContact = norm;
+    } else {
+      student.emergencyContact = null;
+    }
+  }
+
+  if (input.address !== undefined) {
+    const trimmed = (input.address ?? '').trim();
+    if (trimmed.length > 300) {
+      throw new ApiError(400, 'Address must be 300 characters or fewer.');
+    }
+    student.address = trimmed || null;
+  }
+
+  saveDb(db);
   return student;
 }
 

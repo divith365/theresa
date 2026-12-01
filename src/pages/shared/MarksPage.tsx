@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useBlocker } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ArrowUpDown, RotateCcw, Save, Search, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Download, RotateCcw, Save, Search, Upload } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useExamsAndSubjects } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
@@ -12,6 +12,7 @@ import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/Modal';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { formatMarksValue } from '../../utils/date';
+import { exportMarksGridToExcel } from '../../utils/excel';
 
 type SortKey = 'roll' | 'name' | string; // string = subjectId
 type SortDir = 'asc' | 'desc';
@@ -225,15 +226,36 @@ export function MarksPage() {
       title="Marks Entry"
       subtitle="Tap any cell to enter 0–75 or AB · No totals in POC"
       headerRight={
-        <Button
-          size="sm"
-          variant="outline"
-          leftIcon={<Upload className="h-4 w-4" />}
-          onClick={() => setUploadOpen(true)}
-        >
-          <span className="hidden sm:inline">Upload Excel</span>
-          <span className="sm:hidden">Excel</span>
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!grid || sortedAndFilteredRows.length === 0}
+            leftIcon={<Download className="h-4 w-4" />}
+            onClick={() => {
+              if (!grid) return;
+              void exportMarksGridToExcel({
+                year,
+                examName: grid.exam.name,
+                maxMarks: grid.exam.maxMarks,
+                subjects: grid.subjects,
+                rows: sortedAndFilteredRows,
+              });
+              showToast(`Exported ${grid.exam.name} marks.`);
+            }}
+          >
+            <span className="hidden sm:inline">Export</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            leftIcon={<Upload className="h-4 w-4" />}
+            onClick={() => setUploadOpen(true)}
+          >
+            <span className="hidden sm:inline">Upload Excel</span>
+            <span className="sm:hidden">Excel</span>
+          </Button>
+        </div>
       }
     >
       <div className="space-y-4">

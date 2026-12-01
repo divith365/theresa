@@ -48,6 +48,16 @@ function seededRandom(seed: number): () => number {
 export async function ensureSeeded(env: Env): Promise<void> {
   if (seededInIsolate) return;
 
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS student_contact_details (
+      student_id TEXT PRIMARY KEY REFERENCES students(id),
+      address TEXT,
+      emergency_contact TEXT,
+      email TEXT,
+      updated_at TEXT NOT NULL
+    )`
+  ).run();
+
   const existingAdmin = await env.DB.prepare(
     "SELECT id FROM users WHERE user_type = 'ADMIN' LIMIT 1"
   ).first();

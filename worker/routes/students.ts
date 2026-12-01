@@ -18,6 +18,9 @@ interface StudentRow {
   name: string;
   phone: string;
   parent_phone: string | null;
+  address: string | null;
+  emergency_contact: string | null;
+  email: string | null;
   program: string;
   year: number;
   status: AccountStatus;
@@ -36,6 +39,9 @@ function mapStudent(r: StudentRow) {
     name: r.name,
     phone: r.phone,
     parentPhone: r.parent_phone,
+    address: r.address ?? null,
+    emergencyContact: r.emergency_contact ?? null,
+    email: r.email ?? null,
     program: r.program,
     year: r.year,
     status: r.status,
@@ -66,10 +72,12 @@ export async function handleStudentRoutes(
 
     const rows = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
-              s.parent_phone, s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.parent_phone, sc.address, sc.emergency_contact, sc.email,
+              s.program, s.year, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
+       LEFT JOIN student_contact_details sc ON sc.student_id = s.id
        WHERE u.is_active = 1
          AND (
            LOWER(s.name) LIKE ?
@@ -110,10 +118,12 @@ export async function handleStudentRoutes(
 
     const rows = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
-              s.parent_phone, s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.parent_phone, sc.address, sc.emergency_contact, sc.email,
+              s.program, s.year, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
+       LEFT JOIN student_contact_details sc ON sc.student_id = s.id
        WHERE u.is_active = 1 AND s.year = ?`
     )
       .bind(year)
@@ -218,6 +228,9 @@ export async function handleStudentRoutes(
         name,
         phone,
         parentPhone,
+        address: null,
+        emergencyContact: null,
+        email: null,
         program: 'BSc Nursing',
         year,
         status: 'PENDING_PIN',
@@ -456,10 +469,12 @@ export async function handleStudentRoutes(
     const stuId = decodeURIComponent(stuMatch[1]);
     const row = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
-              s.parent_phone, s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.parent_phone, sc.address, sc.emergency_contact, sc.email,
+              s.program, s.year, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
+       LEFT JOIN student_contact_details sc ON sc.student_id = s.id
        WHERE s.id = ? AND u.is_active = 1`
     )
       .bind(stuId)
@@ -515,10 +530,12 @@ export async function handleStudentRoutes(
     const stuId = decodeURIComponent(stuMatch[1]);
     const existing = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
-              s.parent_phone, s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.parent_phone, sc.address, sc.emergency_contact, sc.email,
+              s.program, s.year, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
+       LEFT JOIN student_contact_details sc ON sc.student_id = s.id
        WHERE s.id = ? AND u.is_active = 1`
     )
       .bind(stuId)
@@ -586,9 +603,13 @@ export async function handleStudentRoutes(
 
     const updated = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
-              s.parent_phone, s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.parent_phone, sc.address, sc.emergency_contact, sc.email,
+              s.program, s.year, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
-       FROM students s JOIN users u ON u.id = s.user_id WHERE s.id = ?`
+       FROM students s
+       JOIN users u ON u.id = s.user_id
+       LEFT JOIN student_contact_details sc ON sc.student_id = s.id
+       WHERE s.id = ?`
     )
       .bind(stuId)
       .first<StudentRow>();

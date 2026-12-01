@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, GraduationCap, Plus, Search, Upload } from 'lucide-react';
+import { ChevronRight, Download, GraduationCap, Plus, Search, Upload } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
+import { useToast } from '../../context/ToastContext';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { AppShell } from '../../components/layout/AppShell';
@@ -11,17 +12,20 @@ import { StudentFormModal } from '../../components/students/StudentFormModal';
 import { StatusBadge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { EmptyState, ErrorBanner, LoadingSkeleton, Pagination } from '../../components/ui/States';
+import { exportStudentsToExcel } from '../../utils/excel';
 import { formatPhoneDisplay } from '../../utils/phone';
 
 type StudentSort = 'roll_asc' | 'roll_desc' | 'name_asc' | 'name_desc';
 
 export function StudentsPage() {
   const navigate = useNavigate();
+  const { showToast } = useToast();
   const [year, setYear] = useState(1);
   const [search, setSearch] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
   const [sort, setSort] = useState<StudentSort>('roll_asc');
   const [page, setPage] = useState(1);
+  const [exporting, setExporting] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -41,20 +45,46 @@ export function StudentsPage() {
 
   const data = query.data;
 
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const first = await api.getStudents({ year, q: debouncedQ, sort, page: 1, pageSize: 100 });
+      const all = [...first.items];
+      for (let p = 2; p <= first.totalPages; p++) {
+        const next = await api.getStudents({ year, q: debouncedQ, sort, page: p, pageSize: 100 });
+        all.push(...next.items);
+      }
+      await exportStudentsToExcel(all, year);
+      showToast(`Exported ${all.length} student record${all.length === 1 ? '' : 's'}.`);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Export failed.', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <AppShell
       title="Students"
       subtitle="BSc Nursing · 1st Year"
       headerRight={
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            loading={exporting}
+            leftIcon={<Download className="h-4 w-4" />}
+            onClick={() => void handleExport()}
+          >
+            <span className="hidden sm:inline">Export</span>
+          </Button>
           <Button
             size="sm"
             variant="outline"
             leftIcon={<Upload className="h-4 w-4" />}
             onClick={() => setUploadOpen(true)}
           >
-            <span className="hidden sm:inline">Bulk Upload</span>
-            <span className="sm:hidden">Upload</span>
+            <span className="hidden sm:inline">Upload</span>
           </Button>
           <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={() => setAddOpen(true)}>
             Add

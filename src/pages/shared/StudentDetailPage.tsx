@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Edit3, KeyRound, LockOpen, Phone, Trash2, UserCheck } from 'lucide-react';
+import { Download, Edit3, KeyRound, LockOpen, Phone, Trash2, UserCheck } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
@@ -9,10 +9,11 @@ import { useToast } from '../../context/ToastContext';
 import { AppShell } from '../../components/layout/AppShell';
 import { StudentFormModal } from '../../components/students/StudentFormModal';
 import { StudentMarksMatrix } from '../../components/students/StudentMarksMatrix';
-import { StatusBadge } from '../../components/ui/Badge';
+import { Badge, StatusBadge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/Modal';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { exportStudentAllExamsToExcel } from '../../utils/excel';
 import { formatPhoneDisplay } from '../../utils/phone';
 
 export function StudentDetailPage() {
@@ -106,9 +107,9 @@ export function StudentDetailPage() {
                   Roll No: {student.rollNumber}
                 </p>
               </div>
-              <span className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700">
+              <Badge tone="teal">
                 {student.program} · Year {student.year}
-              </span>
+              </Badge>
             </div>
 
             <dl className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 text-sm sm:grid-cols-3">
@@ -132,22 +133,57 @@ export function StudentDetailPage() {
                   {student.registrationNumber || 'Not provided'}
                 </dd>
               </div>
+              <div>
+                <dt className="text-xs font-medium text-slate-500">Email ID</dt>
+                <dd className="mt-0.5 font-medium text-slate-800">
+                  {student.email || 'Not provided'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-slate-500">Emergency Contact</dt>
+                <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
+                  {student.emergencyContact ? formatPhoneDisplay(student.emergencyContact) : 'Not provided'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-slate-500">Address</dt>
+                <dd className="mt-0.5 font-medium text-slate-800">
+                  {student.address || 'Not provided'}
+                </dd>
+              </div>
             </dl>
           </div>
 
           {/* Marks Summary */}
           <section className="space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                 Marks Summary (Out of 75)
               </h3>
-              <button
-                type="button"
-                onClick={() => navigate('/marks')}
-                className="text-xs font-semibold text-teal-700 hover:underline"
-              >
-                Edit in Marks Grid
-              </button>
+              <div className="flex items-center gap-3">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  leftIcon={<Download className="h-3.5 w-3.5" />}
+                  onClick={() =>
+                    void exportStudentAllExamsToExcel({
+                      student,
+                      subjects: data.subjects,
+                      exams: data.exams,
+                      marks: data.marks,
+                    })
+                  }
+                >
+                  Export .xlsx
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/marks')}
+                  className="text-xs font-semibold text-teal-700 hover:underline"
+                >
+                  Edit in Marks Grid
+                </button>
+              </div>
             </div>
             <StudentMarksMatrix subjects={data.subjects} exams={data.exams} marks={data.marks} />
           </section>

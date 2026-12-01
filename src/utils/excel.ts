@@ -171,3 +171,159 @@ export async function downloadErrorReport(errors: UploadRowError[], prefix = 'up
   XLSX.utils.book_append_sheet(wb, ws, 'Errors');
   XLSX.writeFile(wb, `${prefix}_error_report.xlsx`, { bookType: 'xlsx' });
 }
+
+export async function exportStudentsToExcel(
+  students: Array<{
+    rollNumber: string;
+    registrationNumber: string | null;
+    name: string;
+    phone: string;
+    parentPhone: string | null;
+    email: string | null;
+    emergencyContact: string | null;
+    address: string | null;
+    program: string;
+    year: number;
+    status: string;
+  }>,
+  year: number
+) {
+  const XLSX = await getXlsx();
+  const headers = [
+    'Roll Number',
+    'Registration Number',
+    'Name',
+    'Student Phone',
+    'Parent Phone',
+    'Email ID',
+    'Emergency Contact',
+    'Address',
+    'Program',
+    'Year',
+    'Status',
+  ];
+  const rows = students.map((s) => [
+    s.rollNumber,
+    s.registrationNumber ?? '',
+    s.name,
+    s.phone,
+    s.parentPhone ?? '',
+    s.email ?? '',
+    s.emergencyContact ?? '',
+    s.address ?? '',
+    s.program,
+    s.year,
+    s.status,
+  ]);
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  ws['!cols'] = [
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 26 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 26 },
+    { wch: 16 },
+    { wch: 36 },
+    { wch: 14 },
+    { wch: 8 },
+    { wch: 14 },
+  ];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, `Students Year ${year}`);
+  XLSX.writeFile(wb, `st_theresa_students_year${year}.xlsx`, { bookType: 'xlsx' });
+}
+
+export async function exportMarksGridToExcel(params: {
+  year: number;
+  examName: string;
+  maxMarks: number;
+  subjects: Array<{ id: string; name: string }>;
+  rows: Array<{
+    rollNumber: string;
+    name: string;
+    cells: Record<string, { marksObtained: number | null; isAbsent: boolean }>;
+  }>;
+}) {
+  const XLSX = await getXlsx();
+  const headers = [
+    'Roll Number',
+    'Student Name',
+    ...params.subjects.map((s) => `${s.name} (/${params.maxMarks})`),
+  ];
+  const body = params.rows.map((r) => [
+    r.rollNumber,
+    r.name,
+    ...params.subjects.map((sub) => {
+      const c = r.cells[sub.id];
+      if (!c) return '';
+      if (c.isAbsent) return 'AB';
+      if (c.marksObtained === null) return '';
+      return c.marksObtained;
+    }),
+  ]);
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...body]);
+  ws['!cols'] = [{ wch: 14 }, { wch: 26 }, ...params.subjects.map(() => ({ wch: 16 }))];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Marks');
+  const safeExam = params.examName.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  XLSX.writeFile(wb, `st_theresa_marks_year${params.year}_${safeExam}.xlsx`, { bookType: 'xlsx' });
+}
+
+export async function exportStudentAllExamsToExcel(params: {
+  student: { rollNumber: string; name: string; program: string; year: number };
+  subjects: Array<{ id: string; name: string }>;
+  exams: Array<{ id: string; name: string; maxMarks: number }>;
+  marks: Array<{ subjectId: string; examId: string; marksObtained: number | null; isAbsent: boolean }>;
+}) {
+  const XLSX = await getXlsx();
+  const byKey = new Map(params.marks.map((m) => [`${m.subjectId}:${m.examId}`, m]));
+  const headers = ['Subject', ...params.exams.map((e) => `${e.name} (/${e.maxMarks})`)];
+  const rows = params.subjects.map((sub) => [
+    sub.name,
+    ...params.exams.map((ex) => {
+      const m = byKey.get(`${sub.id}:${ex.id}`);
+      if (!m) return '';
+      if (m.isAbsent) return 'AB';
+      if (m.marksObtained === null) return '';
+      return m.marksObtained;
+    }),
+  ]);
+  const ws = XLSX.utils.aoa_to_sheet([
+    [`${params.student.rollNumber} - ${params.student.name} (${params.student.program} Year ${params.student.year})`],
+    [],
+    headers,
+    ...rows,
+  ]);
+  ws['!cols'] = [{ wch: 18 }, ...params.exams.map(() => ({ wch: 22 }))];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Student Marks');
+  XLSX.writeFile(wb, `marks_${params.student.rollNumber.toLowerCase()}.xlsx`, { bookType: 'xlsx' });
+}
+
+export async function exportTeachersToExcel(
+  teachers: Array<{
+    name: string;
+    phone: string;
+    roleLabelName: string | null;
+    qualification: string | null;
+    email: string | null;
+    status: string;
+  }>
+) {
+  const XLSX = await getXlsx();
+  const headers = ['Name', 'Phone', 'Role Label', 'Qualification', 'Email', 'Status'];
+  const rows = teachers.map((t) => [
+    t.name,
+    t.phone,
+    t.roleLabelName ?? '',
+    t.qualification ?? '',
+    t.email ?? '',
+    t.status,
+  ]);
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  ws['!cols'] = [{ wch: 26 }, { wch: 14 }, { wch: 20 }, { wch: 30 }, { wch: 28 }, { wch: 14 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Teachers');
+  XLSX.writeFile(wb, 'st_theresa_teachers.xlsx', { bookType: 'xlsx' });
+}
