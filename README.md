@@ -2,6 +2,8 @@
 
 Mobile-first installable PWA and Cloudflare Workers + D1 full-stack application for **St. Theresa's College of Nursing** *(Affiliated to RGUHS, Karnataka & INC · Recognized by KNC · Unit of Salesian Trust · Dr.Rajkumar Road, Rajajinagar, Bangalore-10)*.
 
+**Live Portal**: https://theresa-nursing-portal.mamathafeb21.workers.dev
+
 ## Architecture
 
 - **Frontend**: React 19, TypeScript, Tailwind CSS v4, TanStack Query, React Router v7, `vite-plugin-pwa`, SheetJS (`xlsx`).
