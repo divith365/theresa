@@ -16,6 +16,8 @@ import { TeacherDashboardPage } from './pages/teacher/TeacherDashboardPage';
 import { StudentsPage } from './pages/shared/StudentsPage';
 import { StudentDetailPage } from './pages/shared/StudentDetailPage';
 import { MarksPage } from './pages/shared/MarksPage';
+import { NoticeDetailPage } from './pages/shared/NoticeDetailPage';
+import { NoticesPage } from './pages/shared/NoticesPage';
 import { ProfilePage } from './pages/shared/ProfilePage';
 import { StudentMarksPage } from './pages/student/StudentMarksPage';
 import { StudentPendingModulePage } from './pages/student/StudentPendingModulePage';
@@ -115,7 +117,11 @@ const router = createBrowserRouter([
   // Any authenticated user
   {
     element: <RequireRole allowed={['ADMIN', 'TEACHER', 'STUDENT']} />,
-    children: [{ path: '/profile', element: <ProfilePage /> }],
+    children: [
+      { path: '/notices', element: <NoticesPage /> },
+      { path: '/notices/:id', element: <NoticeDetailPage /> },
+      { path: '/profile', element: <ProfilePage /> },
+    ],
   },
   { path: '*', element: <RootRedirect /> },
 ]);

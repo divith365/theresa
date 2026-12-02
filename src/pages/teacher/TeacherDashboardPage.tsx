@@ -8,6 +8,7 @@ import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { AppShell } from '../../components/layout/AppShell';
+import { LatestNoticesWidget } from '../../components/notices/LatestNoticesWidget';
 import { StudentFormModal } from '../../components/students/StudentFormModal';
 import { Button } from '../../components/ui/Button';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
@@ -44,6 +45,8 @@ export function TeacherDashboardPage() {
         <CollegeBanner compact />
 
         <GlobalSearchBar />
+
+        <LatestNoticesWidget />
 
         {/* Year Student Count Card */}
         {studentsQuery.isLoading ? (

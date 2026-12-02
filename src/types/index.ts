@@ -296,3 +296,65 @@ export interface BulkConfirmResult {
   rowsFailed: number;
   errors: UploadRowError[];
 }
+
+export type NoticeAudienceType = 'EVERYONE' | 'ALL_STUDENTS' | 'ALL_TEACHERS' | 'YEAR';
+export type NoticeAttachmentType = 'IMAGE' | 'PDF';
+
+export interface NoticeRecord {
+  id: string;
+  title: string;
+  message: string;
+  link: string | null;
+  attachmentUrl: string | null;
+  attachmentType: NoticeAttachmentType | null;
+  attachmentName: string | null;
+  audienceType: NoticeAudienceType;
+  audienceYear: number | null;
+  isUrgent: boolean;
+  isPinned: boolean;
+  expiresAt: string | null;
+  isExpired: boolean;
+  createdBy: string;
+  creatorName: string;
+  creatorRole: string | null;
+  createdAt: string;
+  updatedAt: string;
+  isRead: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  canSeeReads: boolean;
+  readCount?: number;
+}
+
+export interface NoticeReaderItem {
+  userId: string;
+  userType: 'STUDENT' | 'TEACHER';
+  name: string;
+  rollNumber: string | null;
+  year: number | null;
+  readAt?: string;
+}
+
+export interface NoticeReadsResponse {
+  noticeId: string;
+  totalTarget: number;
+  readCount: number;
+  unreadCount: number;
+  readBy: Array<NoticeReaderItem & { readAt: string }>;
+  unreadBy: NoticeReaderItem[];
+}
+
+export interface NoticePayload {
+  title: string;
+  message: string;
+  link?: string | null;
+  audienceType: NoticeAudienceType;
+  audienceYear?: number | null;
+  isUrgent?: boolean;
+  isPinned?: boolean;
+  expiresAt?: string | null;
+  file?: File | null;
+  removeAttachment?: boolean;
+  notifyAgain?: boolean;
+}
+

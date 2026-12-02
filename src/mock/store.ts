@@ -13,6 +13,10 @@ import {
   type MarksGridResponse,
   type MarksGridRow,
   type MarksPreviewChange,
+  type NoticeAudienceType,
+  type NoticePayload,
+  type NoticeReadsResponse,
+  type NoticeRecord,
   type PaginatedResult,
   type RoleLabel,
   type StudentBulkPreview,
@@ -1921,3 +1925,298 @@ export async function apiGetAdminActionLogs(): Promise<AdminActionLog[]> {
   const { db } = requireSession(['ADMIN']);
   return [...db.adminActionLogs].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
+
+// Mock Notices & Push (for VITE_USE_MOCK=true)
+const MOCK_NOTICES_KEY = 'theresa_mock_notices_v1';
+
+interface MockNoticeInternal extends NoticeRecord {
+  deletedAt: string | null;
+  readByUsers: Record<string, string>;
+}
+
+function loadMockNotices(): MockNoticeInternal[] {
+  try {
+    const raw = localStorage.getItem(MOCK_NOTICES_KEY);
+    if (raw) return JSON.parse(raw) as MockNoticeInternal[];
+  } catch {
+    // ignore
+  }
+  const now = Date.now();
+  const initial: MockNoticeInternal[] = [
+    {
+      id: 'ntc-1',
+      title: 'RGUHS Theory & Practical Exam Schedule',
+      message:
+        'All BSc Nursing students are informed that the upcoming university examination timetable has been released. Check https://www.rguhs.ac.in for updates.',
+      link: 'https://www.rguhs.ac.in',
+      attachmentUrl: null,
+      attachmentType: null,
+      attachmentName: null,
+      audienceType: 'EVERYONE',
+      audienceYear: null,
+      isUrgent: false,
+      isPinned: true,
+      expiresAt: null,
+      isExpired: false,
+      createdBy: 'usr-admin-1',
+      creatorName: 'College Admin',
+      creatorRole: 'Admin',
+      createdAt: new Date(now - 48 * 3600 * 1000).toISOString(),
+      updatedAt: new Date(now - 48 * 3600 * 1000).toISOString(),
+      isRead: false,
+      canEdit: true,
+      canDelete: true,
+      canSeeReads: true,
+      deletedAt: null,
+      readByUsers: { 'usr-admin-1': new Date(now - 48 * 3600 * 1000).toISOString() },
+    },
+  ];
+  localStorage.setItem(MOCK_NOTICES_KEY, JSON.stringify(initial));
+  return initial;
+}
+
+function saveMockNotices(list: MockNoticeInternal[]): void {
+  localStorage.setItem(MOCK_NOTICES_KEY, JSON.stringify(list));
+}
+
+function isMockNoticeVisible(
+  n: MockNoticeInternal,
+  session: AuthSession,
+  db: MockDatabaseState,
+  allowExpiredAdmin: boolean
+): boolean {
+  if (n.deletedAt) return false;
+  const expired = Boolean(n.expiresAt && new Date(n.expiresAt).getTime() <= Date.now());
+  if (expired && !(session.userType === 'ADMIN' && allowExpiredAdmin)) return false;
+  if (session.userType === 'ADMIN') return true;
+  if (session.userType === 'TEACHER') {
+    return (
+      n.audienceType === 'EVERYONE' ||
+      n.audienceType === 'ALL_TEACHERS' ||
+      n.createdBy === session.userId
+    );
+  }
+  const stu = db.students.find((s) => s.userId === session.userId);
+  return (
+    n.audienceType === 'EVERYONE' ||
+    n.audienceType === 'ALL_STUDENTS' ||
+    (n.audienceType === 'YEAR' && Boolean(stu && stu.year === n.audienceYear))
+  );
+}
+
+export async function apiGetNotices(params?: {
+  page?: number;
+  pageSize?: number;
+  filter?: 'all' | 'mine';
+}): Promise<PaginatedResult<NoticeRecord>> {
+  const { db, session } = requireSession();
+  const page = Math.max(1, params?.page ?? 1);
+  const pageSize = Math.min(50, Math.max(1, params?.pageSize ?? 20));
+  const list = loadMockNotices()
+    .filter((n) => isMockNoticeVisible(n, session, db, true))
+    .filter((n) => (params?.filter === 'mine' ? n.createdBy === session.userId : true))
+    .sort((a, b) => {
+      if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+      if (a.isUrgent !== b.isUrgent) return a.isUrgent ? -1 : 1;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+  const total = list.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const items: NoticeRecord[] = list
+    .slice((safePage - 1) * pageSize, safePage * pageSize)
+    .map((n) => {
+      const canManage = session.userType === 'ADMIN' || n.createdBy === session.userId;
+      return {
+        ...n,
+        isExpired: Boolean(n.expiresAt && new Date(n.expiresAt).getTime() <= Date.now()),
+        isRead: Boolean(n.readByUsers[session.userId]),
+        canEdit: canManage,
+        canDelete: canManage,
+        canSeeReads: canManage,
+        readCount: canManage ? Object.keys(n.readByUsers).length : undefined,
+      };
+    });
+
+  return { items, total, page: safePage, pageSize, totalPages };
+}
+
+export async function apiGetNoticeById(id: string): Promise<NoticeRecord> {
+  const { db, session } = requireSession();
+  const list = loadMockNotices();
+  const n = list.find((item) => item.id === id);
+  if (!n || n.deletedAt) throw new ApiError(404, 'Notice not found.');
+  if (!isMockNoticeVisible(n, session, db, true)) {
+    throw new ApiError(403, 'You do not have permission to view this notice.');
+  }
+  if (!n.readByUsers[session.userId]) {
+    n.readByUsers[session.userId] = new Date().toISOString();
+    saveMockNotices(list);
+  }
+  const canManage = session.userType === 'ADMIN' || n.createdBy === session.userId;
+  return {
+    ...n,
+    isExpired: Boolean(n.expiresAt && new Date(n.expiresAt).getTime() <= Date.now()),
+    isRead: true,
+    canEdit: canManage,
+    canDelete: canManage,
+    canSeeReads: canManage,
+    readCount: canManage ? Object.keys(n.readByUsers).length : undefined,
+  };
+}
+
+export async function apiCreateNotice(payload: NoticePayload): Promise<NoticeRecord> {
+  const { db, session } = requireSession(['ADMIN', 'TEACHER']);
+  if (session.userType === 'TEACHER' && payload.audienceType !== 'ALL_STUDENTS' && payload.audienceType !== 'YEAR') {
+    throw new ApiError(403, 'Teachers can only post notices to All Students or a specific year.');
+  }
+  const now = new Date().toISOString();
+  const list = loadMockNotices();
+  const created: MockNoticeInternal = {
+    id: uid('ntc'),
+    title: payload.title.trim(),
+    message: payload.message.trim(),
+    link: payload.link?.trim() || null,
+    attachmentUrl: null,
+    attachmentType: null,
+    attachmentName: null,
+    audienceType: payload.audienceType,
+    audienceYear: payload.audienceType === 'YEAR' ? (payload.audienceYear ?? 1) : null,
+    isUrgent: Boolean(payload.isUrgent),
+    isPinned: session.userType === 'ADMIN' ? Boolean(payload.isPinned) : false,
+    expiresAt: payload.expiresAt || null,
+    isExpired: false,
+    createdBy: session.userId,
+    creatorName: session.name,
+    creatorRole: session.userType === 'ADMIN' ? 'Admin' : 'Faculty',
+    createdAt: now,
+    updatedAt: now,
+    isRead: true,
+    canEdit: true,
+    canDelete: true,
+    canSeeReads: true,
+    readCount: 1,
+    deletedAt: null,
+    readByUsers: { [session.userId]: now },
+  };
+  list.unshift(created);
+  saveMockNotices(list);
+  db.adminActionLogs.unshift({
+    id: uid('aal'),
+    adminId: session.userId,
+    adminName: session.name,
+    action: 'NOTICE_POSTED',
+    targetUserId: null,
+    targetName: created.title,
+    createdAt: now,
+    details: { noticeId: created.id },
+  });
+  saveDb(db);
+  return created;
+}
+
+export async function apiUpdateNotice(id: string, payload: Partial<NoticePayload>): Promise<NoticeRecord> {
+  const { db, session } = requireSession(['ADMIN', 'TEACHER']);
+  const list = loadMockNotices();
+  const n = list.find((item) => item.id === id);
+  if (!n || n.deletedAt) throw new ApiError(404, 'Notice not found.');
+  if (session.userType !== 'ADMIN' && n.createdBy !== session.userId) {
+    throw new ApiError(403, 'You can only edit notices you posted.');
+  }
+  if (payload.title !== undefined) n.title = payload.title.trim();
+  if (payload.message !== undefined) n.message = payload.message.trim();
+  if (payload.link !== undefined) n.link = payload.link?.trim() || null;
+  if (payload.audienceType !== undefined) n.audienceType = payload.audienceType;
+  if (payload.audienceYear !== undefined) n.audienceYear = payload.audienceYear ?? null;
+  if (payload.isUrgent !== undefined) n.isUrgent = Boolean(payload.isUrgent);
+  if (payload.isPinned !== undefined && session.userType === 'ADMIN') n.isPinned = Boolean(payload.isPinned);
+  if (payload.expiresAt !== undefined) n.expiresAt = payload.expiresAt || null;
+  n.updatedAt = new Date().toISOString();
+  saveMockNotices(list);
+  db.adminActionLogs.unshift({
+    id: uid('aal'),
+    adminId: session.userId,
+    adminName: session.name,
+    action: 'NOTICE_EDITED',
+    targetUserId: null,
+    targetName: n.title,
+    createdAt: n.updatedAt,
+    details: { noticeId: n.id },
+  });
+  saveDb(db);
+  return n;
+}
+
+export async function apiDeleteNotice(id: string): Promise<void> {
+  const { db, session } = requireSession(['ADMIN', 'TEACHER']);
+  const list = loadMockNotices();
+  const n = list.find((item) => item.id === id);
+  if (!n || n.deletedAt) throw new ApiError(404, 'Notice not found.');
+  if (session.userType !== 'ADMIN' && n.createdBy !== session.userId) {
+    throw new ApiError(403, 'You can only delete notices you posted.');
+  }
+  n.deletedAt = new Date().toISOString();
+  saveMockNotices(list);
+  db.adminActionLogs.unshift({
+    id: uid('aal'),
+    adminId: session.userId,
+    adminName: session.name,
+    action: 'NOTICE_DELETED',
+    targetUserId: null,
+    targetName: n.title,
+    createdAt: n.deletedAt,
+    details: { noticeId: n.id },
+  });
+  saveDb(db);
+}
+
+export async function apiGetNoticeReads(id: string): Promise<NoticeReadsResponse> {
+  const { db, session } = requireSession(['ADMIN', 'TEACHER']);
+  const n = loadMockNotices().find((item) => item.id === id);
+  if (!n || n.deletedAt) throw new ApiError(404, 'Notice not found.');
+  if (session.userType !== 'ADMIN' && n.createdBy !== session.userId) {
+    throw new ApiError(403, 'Forbidden');
+  }
+  const activeStudents = db.students.map((s) => ({
+    userId: s.userId,
+    userType: 'STUDENT' as const,
+    name: s.name,
+    rollNumber: s.rollNumber,
+    year: s.year,
+  }));
+  const readBy = activeStudents
+    .filter((s) => Boolean(n.readByUsers[s.userId]))
+    .map((s) => ({ ...s, readAt: n.readByUsers[s.userId] }));
+  const unreadBy = activeStudents.filter((s) => !n.readByUsers[s.userId]);
+  return {
+    noticeId: id,
+    totalTarget: activeStudents.length,
+    readCount: readBy.length,
+    unreadCount: unreadBy.length,
+    readBy,
+    unreadBy,
+  };
+}
+
+export async function apiGetUnreadNoticeCount(): Promise<{ unreadCount: number }> {
+  const { db, session } = requireSession();
+  const unreadCount = loadMockNotices().filter(
+    (n) => isMockNoticeVisible(n, session, db, false) && !n.readByUsers[session.userId]
+  ).length;
+  return { unreadCount };
+}
+
+export async function apiGetNoticeAudienceCount(
+  audienceType: NoticeAudienceType,
+  audienceYear?: number | null
+): Promise<{ count: number; audienceType: NoticeAudienceType; audienceYear: number | null }> {
+  const { db } = requireSession(['ADMIN', 'TEACHER']);
+  let count = 0;
+  if (audienceType === 'EVERYONE') count = db.students.length + db.teachers.length;
+  else if (audienceType === 'ALL_TEACHERS') count = db.teachers.length;
+  else if (audienceType === 'ALL_STUDENTS') count = db.students.length;
+  else count = db.students.filter((s) => s.year === audienceYear).length;
+  return { count, audienceType, audienceYear: audienceYear ?? null };
+}
+

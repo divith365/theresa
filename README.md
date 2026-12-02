@@ -38,16 +38,21 @@ npx wrangler dev
    ```bash
    npx wrangler d1 create theresa-nursing-db
    ```
-2. Apply schema migrations to remote D1:
+2. Create R2 bucket for notice attachments:
+   ```bash
+   npx wrangler r2 bucket create theresa-nursing-attachments
+   ```
+3. Apply schema migrations to remote D1:
    ```bash
    npx wrangler d1 migrations apply theresa-nursing-db --remote
    ```
-3. Set production secrets:
+4. Set production secrets:
    ```bash
    npx wrangler secret put JWT_SECRET
    npx wrangler secret put ADMIN_PIN
+   npx wrangler secret put VAPID_PRIVATE_KEY
    ```
-4. Build and deploy:
+5. Build and deploy:
    ```bash
    npm run deploy
    ```

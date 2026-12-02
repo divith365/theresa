@@ -7,6 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { ChangePinModal } from '../../components/common/ChangePinModal';
 import { AppShell } from '../../components/layout/AppShell';
+import { PushSettingsCard } from '../../components/notices/PushSettingsCard';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
@@ -169,7 +170,7 @@ export function ProfilePage() {
                       <input
                         ref={fileRef}
                         type="file"
-                        accept="image/jpeg,image/png"
+                        accept="image/jpeg,image/png,image/webp"
                         onChange={(e) => void handlePhotoChange(e)}
                         className="hidden"
                       />
@@ -196,7 +197,7 @@ export function ProfilePage() {
                         )}
                       </div>
                       <p className="text-[11px] text-slate-400">
-                        JPG or PNG · Max 2 MB · Auto-resized to 512px
+                        JPG, PNG, or WebP · Max 2 MB · Auto-compressed to WebP (512px)
                       </p>
                       {photoError && <p className="text-xs font-medium text-rose-600">{photoError}</p>}
                     </div>
@@ -368,6 +369,9 @@ export function ProfilePage() {
             ) : null}
           </>
         )}
+
+        {/* Push Notifications */}
+        <PushSettingsCard />
 
         {/* Security & Sign Out Actions */}
         <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">

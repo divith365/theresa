@@ -48,15 +48,60 @@ function seededRandom(seed: number): () => number {
 export async function ensureSeeded(env: Env): Promise<void> {
   if (seededInIsolate) return;
 
-  await env.DB.prepare(
-    `CREATE TABLE IF NOT EXISTS student_contact_details (
-      student_id TEXT PRIMARY KEY REFERENCES students(id),
-      address TEXT,
-      emergency_contact TEXT,
-      email TEXT,
-      updated_at TEXT NOT NULL
-    )`
-  ).run();
+  await env.DB.batch([
+    env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS student_contact_details (
+        student_id TEXT PRIMARY KEY REFERENCES students(id),
+        address TEXT,
+        emergency_contact TEXT,
+        email TEXT,
+        updated_at TEXT NOT NULL
+      )`
+    ),
+    env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS notices (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        link TEXT,
+        attachment_url TEXT,
+        attachment_type TEXT CHECK (attachment_type IN ('IMAGE', 'PDF') OR attachment_type IS NULL),
+        attachment_name TEXT,
+        attachment_r2_key TEXT,
+        audience_type TEXT NOT NULL CHECK (audience_type IN ('EVERYONE', 'ALL_STUDENTS', 'ALL_TEACHERS', 'YEAR')),
+        audience_year INTEGER CHECK (audience_year BETWEEN 1 AND 4 OR audience_year IS NULL),
+        is_urgent INTEGER NOT NULL DEFAULT 0,
+        is_pinned INTEGER NOT NULL DEFAULT 0,
+        expires_at TEXT,
+        created_by TEXT NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )`
+    ),
+    env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS notice_reads (
+        id TEXT PRIMARY KEY,
+        notice_id TEXT NOT NULL REFERENCES notices(id),
+        user_id TEXT NOT NULL REFERENCES users(id),
+        read_at TEXT NOT NULL,
+        UNIQUE(notice_id, user_id)
+      )`
+    ),
+    env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS push_subscriptions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        endpoint TEXT NOT NULL UNIQUE,
+        p256dh_key TEXT NOT NULL,
+        auth_key TEXT NOT NULL,
+        user_agent TEXT,
+        created_at TEXT NOT NULL,
+        last_success_at TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1
+      )`
+    ),
+  ]);
 
   const existingAdmin = await env.DB.prepare(
     "SELECT id FROM users WHERE user_type = 'ADMIN' LIMIT 1"
@@ -273,7 +318,14 @@ export async function ensureSeeded(env: Env): Promise<void> {
       ).bind(hoursAgo(3)),
       env.DB.prepare(
         "INSERT OR IGNORE INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details) VALUES ('aal-1', 'usr-admin-1', 'TEACHER_CREATED', 'usr-tch-1', 'Prof. Theresa Mary J', ?, '{\"roleLabel\":\"Class Coordinator\"}')"
-      ).bind(daysAgo(14))
+      ).bind(daysAgo(14)),
+      // 8. Sample Notices
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO notices (id, title, message, link, attachment_url, attachment_type, attachment_name, attachment_r2_key, audience_type, audience_year, is_urgent, is_pinned, expires_at, created_by, created_at, updated_at, deleted_at) VALUES ('ntc-1', 'RGUHS Theory & Practical Exam Schedule', 'All BSc Nursing students are informed that the upcoming university examination timetable has been released. Please verify your registration numbers with the class coordinator before Friday.', 'https://www.rguhs.ac.in', NULL, NULL, NULL, NULL, 'EVERYONE', NULL, 0, 1, NULL, 'usr-admin-1', ?, ?, NULL)"
+      ).bind(daysAgo(2), daysAgo(2)),
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO notices (id, title, message, link, attachment_url, attachment_type, attachment_name, attachment_r2_key, audience_type, audience_year, is_urgent, is_pinned, expires_at, created_by, created_at, updated_at, deleted_at) VALUES ('ntc-2', '1st Year Anatomy Lab Record Submission', 'Submit completed Anatomy & Physiology practical records in Lab 2 by tomorrow 4:00 PM. Attendance is mandatory for signature verification.', NULL, NULL, NULL, NULL, NULL, 'YEAR', 1, 1, 0, NULL, 'usr-tch-4', ?, ?, NULL)"
+      ).bind(hoursAgo(5), hoursAgo(5))
     );
   }
 

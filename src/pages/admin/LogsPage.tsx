@@ -323,7 +323,7 @@ export function LogsPage() {
             {adminActionsQuery.isLoading ? (
               <LoadingSkeleton rows={3} />
             ) : !adminActionsQuery.data?.length ? (
-              <EmptyState title="No admin actions logged" description="PIN resets, unlocks, and role changes appear here." />
+              <EmptyState title="No admin actions logged" description="PIN resets, unlocks, role changes, and notice actions appear here." />
             ) : (
               <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
                 {adminActionsQuery.data.map((a) => (

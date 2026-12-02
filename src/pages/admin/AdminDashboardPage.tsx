@@ -19,6 +19,7 @@ import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { AppShell } from '../../components/layout/AppShell';
+import { LatestNoticesWidget } from '../../components/notices/LatestNoticesWidget';
 import { StudentFormModal } from '../../components/students/StudentFormModal';
 import { TeacherFormModal } from '../../components/teachers/TeacherFormModal';
 import { Badge } from '../../components/ui/Badge';
@@ -52,6 +53,8 @@ export function AdminDashboardPage() {
 
         {/* Global Search */}
         <GlobalSearchBar />
+
+        <LatestNoticesWidget />
 
         {/* Locked Accounts Alert Chip */}
         {stats && stats.lockedCount > 0 && (

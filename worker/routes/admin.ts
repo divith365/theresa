@@ -729,8 +729,11 @@ export async function handleAdminRoutes(
   if (path === '/api/v1/admin/logs/actions' && method === 'GET') {
     await requireAuth(request, env, ['ADMIN']);
     const rows = await env.DB.prepare(
-      `SELECT a.id, a.admin_id, a.action, a.target_user_id, a.target_name, a.created_at, a.details
+      `SELECT a.id, a.admin_id, a.action, a.target_user_id, a.target_name, a.created_at, a.details,
+              CASE WHEN u.user_type = 'ADMIN' THEN 'College Admin' ELSE COALESCE(t.name, 'College Admin') END AS actor_name
        FROM admin_action_logs a
+       LEFT JOIN users u ON u.id = a.admin_id
+       LEFT JOIN teachers t ON t.user_id = a.admin_id
        ORDER BY a.created_at DESC
        LIMIT 200`
     ).all<{
@@ -741,13 +744,14 @@ export async function handleAdminRoutes(
       target_name: string | null;
       created_at: string;
       details: string;
+      actor_name: string;
     }>();
 
     return json(
       rows.results.map((r) => ({
         id: r.id,
         adminId: r.admin_id,
-        adminName: 'College Admin',
+        adminName: r.actor_name,
         action: r.action,
         targetUserId: r.target_user_id,
         targetName: r.target_name,

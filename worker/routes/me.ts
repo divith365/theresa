@@ -111,9 +111,9 @@ export async function handleMeRoutes(
       await env.DB.prepare('DELETE FROM teacher_photos WHERE teacher_id = ?').bind(teacher.id).run();
       nextPhotoUrl = null;
     } else if (typeof body.photoUrl === 'string' && body.photoUrl.startsWith('data:image/')) {
-      const match = body.photoUrl.match(/^data:(image\/(?:jpeg|jpg|png));base64,(.+)$/i);
+      const match = body.photoUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,(.+)$/i);
       if (!match) {
-        throw new HttpError(400, 'Invalid image format. Only JPG and PNG are allowed.');
+        throw new HttpError(400, 'Invalid image format. Only JPG, PNG, and WebP are allowed.');
       }
       const contentType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
       const base64 = match[2];

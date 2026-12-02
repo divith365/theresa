@@ -3,6 +3,7 @@ import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { AppShell } from '../../components/layout/AppShell';
+import { LatestNoticesWidget } from '../../components/notices/LatestNoticesWidget';
 import { StudentMarksMatrix } from '../../components/students/StudentMarksMatrix';
 import { Badge } from '../../components/ui/Badge';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
@@ -22,6 +23,7 @@ export function StudentMarksPage() {
     >
       <div className="space-y-4">
         <CollegeBanner compact />
+        <LatestNoticesWidget />
       {query.isLoading ? (
         <LoadingSkeleton rows={3} />
       ) : query.isError ? (

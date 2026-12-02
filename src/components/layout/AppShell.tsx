@@ -3,6 +3,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Award,
+  Bell,
   CalendarCheck,
   ClipboardCheck,
   Download,
@@ -21,7 +22,9 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { useUnreadNoticeCount } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
+import { IosInstallBanner, PushNotificationPrompt } from '../notices/PushNotificationPrompt';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -52,6 +55,7 @@ export function AppShell({
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [dismissInstall, setDismissInstall] = useState(false);
+  const { unreadCount } = useUnreadNoticeCount(Boolean(session));
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -69,6 +73,18 @@ export function AppShell({
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
     };
   }, []);
+
+  // Listen for notificationclick navigation messages from service worker
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'NAVIGATE' && typeof event.data.url === 'string') {
+        navigate(event.data.url);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [navigate]);
 
   // Close More sheet on route change
   useEffect(() => {
@@ -96,6 +112,7 @@ export function AppShell({
     label: string;
     icon: typeof Home;
     end?: boolean;
+    badgeCount?: number;
   }
 
   const adminNav: NavItem[] = [
@@ -106,6 +123,7 @@ export function AppShell({
   ];
 
   const adminMoreNav: NavItem[] = [
+    { to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount },
     { to: '/admin/locked', label: 'Locked Accounts', icon: Lock },
     { to: '/admin/roles', label: 'Teacher Roles', icon: Tags },
     { to: '/admin/logs?tab=uploads', label: 'Upload Logs', icon: FileSpreadsheet },
@@ -116,6 +134,7 @@ export function AppShell({
 
   const teacherNav: NavItem[] = [
     { to: '/teacher', label: 'Home', icon: Home, end: true },
+    { to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount },
     { to: '/students', label: 'Students', icon: GraduationCap },
     { to: '/marks', label: 'Marks', icon: ClipboardCheck },
     { to: '/profile', label: 'Profile', icon: User },
@@ -123,6 +142,7 @@ export function AppShell({
 
   const studentNav: NavItem[] = [
     { to: '/student/marks', label: 'My Marks', icon: Award },
+    { to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount },
     { to: '/student/attendance', label: 'Attendance', icon: CalendarCheck },
     { to: '/student/fee', label: 'Fee', icon: IndianRupee },
     { to: '/profile', label: 'Profile', icon: User },
@@ -155,15 +175,22 @@ export function AppShell({
                 to={item.to}
                 end={item.end}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                  `flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
                     isActive
                       ? 'bg-teal-50 text-teal-800 font-semibold'
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`
                 }
               >
-                <Icon className="h-4.5 w-4.5 shrink-0" />
-                <span>{item.label}</span>
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="h-4.5 w-4.5 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badgeCount !== undefined && item.badgeCount > 0 && (
+                  <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                    {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                  </span>
+                )}
               </NavLink>
             );
           })}
@@ -185,14 +212,21 @@ export function AppShell({
                     <NavLink
                       key={item.to}
                       to={item.to}
-                      className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                      className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
                         isActive
                           ? 'bg-teal-50 text-teal-800 font-semibold'
                           : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                       }`}
                     >
-                      <Icon className="h-4.5 w-4.5 shrink-0" />
-                      <span>{item.label}</span>
+                      <span className="flex items-center gap-3 min-w-0">
+                        <Icon className="h-4.5 w-4.5 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.badgeCount !== undefined && item.badgeCount > 0 && (
+                        <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                          {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                        </span>
+                      )}
                     </NavLink>
                   );
                 })}
@@ -254,6 +288,8 @@ export function AppShell({
             </div>
           )}
 
+          <IosInstallBanner />
+
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <div className="flex min-w-0 items-center gap-2.5">
               {showBack && (
@@ -295,12 +331,19 @@ export function AppShell({
                 to={item.to}
                 end={item.end}
                 className={({ isActive }) =>
-                  `flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[11px] font-medium transition-colors ${
+                  `relative flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[11px] font-medium transition-colors ${
                     isActive ? 'text-teal-700 font-semibold' : 'text-slate-500'
                   }`
                 }
               >
-                <Icon className="h-5 w-5" />
+                <span className="relative">
+                  <Icon className="h-5 w-5" />
+                  {item.badgeCount !== undefined && item.badgeCount > 0 && (
+                    <span className="absolute -right-2.5 -top-1.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold leading-4 text-white tabular-nums">
+                      {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                    </span>
+                  )}
+                </span>
                 <span className="truncate">{item.label}</span>
               </NavLink>
             );
@@ -310,11 +353,18 @@ export function AppShell({
             <button
               type="button"
               onClick={() => setMoreOpen(true)}
-              className={`flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[11px] font-medium ${
+              className={`relative flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[11px] font-medium ${
                 moreOpen ? 'text-teal-700 font-semibold' : 'text-slate-500'
               }`}
             >
-              <Menu className="h-5 w-5" />
+              <span className="relative">
+                <Menu className="h-5 w-5" />
+                {unreadCount > 0 && (
+                  <span className="absolute -right-2.5 -top-1.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold leading-4 text-white tabular-nums">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
+              </span>
               <span>More</span>
             </button>
           )}
@@ -351,10 +401,17 @@ export function AppShell({
                       setMoreOpen(false);
                       navigate(item.to);
                     }}
-                    className="flex min-h-[52px] items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-xs font-semibold text-slate-800 active:bg-slate-100"
+                    className="flex min-h-[52px] items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-xs font-semibold text-slate-800 active:bg-slate-100"
                   >
-                    <Icon className="h-4.5 w-4.5 shrink-0 text-teal-700" />
-                    <span className="leading-tight">{item.label}</span>
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Icon className="h-4.5 w-4.5 shrink-0 text-teal-700" />
+                      <span className="leading-tight truncate">{item.label}</span>
+                    </span>
+                    {item.badgeCount !== undefined && item.badgeCount > 0 && (
+                      <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                        {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -373,6 +430,8 @@ export function AppShell({
           </div>
         </div>
       )}
+
+      <PushNotificationPrompt />
     </div>
   );
 }

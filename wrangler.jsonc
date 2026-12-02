@@ -17,9 +17,17 @@
       "migrations_dir": "migrations"
     }
   ],
+  "r2_buckets": [
+    {
+      "binding": "ATTACHMENTS",
+      "bucket_name": "theresa-nursing-attachments"
+    }
+  ],
   "vars": {
     "ADMIN_PHONE": "9000000001",
     "ADMIN_PIN": "1234",
-    "SEED_SAMPLE_DATA": "true"
+    "SEED_SAMPLE_DATA": "true",
+    "VAPID_SUBJECT": "mailto:admin@theresanursing.edu.in",
+    "VAPID_PUBLIC_KEY": "BAcXfx0Vi5t-KWsjh5IuCn54P7waRY0NZKbmpopBwfLdGXuPTPHwl9LIgEKqUQf_11cXu8mqEOxnvB-y0GxfisM"
   }
 }

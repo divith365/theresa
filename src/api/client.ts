@@ -10,6 +10,10 @@ import type {
   MarksBulkPreview,
   MarksChangeLog,
   MarksGridResponse,
+  NoticeAudienceType,
+  NoticePayload,
+  NoticeReadsResponse,
+  NoticeRecord,
   PaginatedResult,
   RoleLabel,
   StudentBulkPreview,
@@ -448,4 +452,129 @@ export const api = {
     USE_MOCK
       ? runMock(() => mock.apiGetAdminActionLogs())
       : http<AdminActionLog[]>('/api/v1/admin/logs/actions'),
+
+  // Notices
+  getNotices: (params?: {
+    page?: number;
+    pageSize?: number;
+    filter?: 'all' | 'mine';
+  }): Promise<PaginatedResult<NoticeRecord>> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetNotices(params));
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    if (params?.filter) qs.set('filter', params.filter);
+    return http<PaginatedResult<NoticeRecord>>(`/api/v1/notices?${qs.toString()}`);
+  },
+
+  getNoticeById: (id: string): Promise<NoticeRecord> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetNoticeById(id))
+      : http<NoticeRecord>(`/api/v1/notices/${encodeURIComponent(id)}`),
+
+  getUnreadNoticeCount: (): Promise<{ unreadCount: number }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetUnreadNoticeCount())
+      : http<{ unreadCount: number }>('/api/v1/notices/unread-count'),
+
+  getNoticeAudienceCount: (
+    audienceType: NoticeAudienceType,
+    audienceYear?: number | null
+  ): Promise<{ count: number; audienceType: NoticeAudienceType; audienceYear: number | null }> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetNoticeAudienceCount(audienceType, audienceYear));
+    const qs = new URLSearchParams({ audienceType });
+    if (audienceYear) qs.set('audienceYear', String(audienceYear));
+    return http<{ count: number; audienceType: NoticeAudienceType; audienceYear: number | null }>(
+      `/api/v1/notices/audience-count?${qs.toString()}`
+    );
+  },
+
+  createNotice: (payload: NoticePayload): Promise<NoticeRecord> => {
+    if (USE_MOCK) return runMock(() => mock.apiCreateNotice(payload));
+    if (payload.file) {
+      const form = new FormData();
+      form.append('title', payload.title);
+      form.append('message', payload.message);
+      form.append('audienceType', payload.audienceType);
+      if (payload.audienceYear) form.append('audienceYear', String(payload.audienceYear));
+      if (payload.link) form.append('link', payload.link);
+      form.append('isUrgent', String(Boolean(payload.isUrgent)));
+      form.append('isPinned', String(Boolean(payload.isPinned)));
+      if (payload.expiresAt) form.append('expiresAt', payload.expiresAt);
+      form.append('file', payload.file);
+      return http<NoticeRecord>('/api/v1/notices', { method: 'POST', body: form });
+    }
+    return http<NoticeRecord>('/api/v1/notices', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: payload.title,
+        message: payload.message,
+        link: payload.link ?? null,
+        audienceType: payload.audienceType,
+        audienceYear: payload.audienceYear ?? null,
+        isUrgent: Boolean(payload.isUrgent),
+        isPinned: Boolean(payload.isPinned),
+        expiresAt: payload.expiresAt ?? null,
+      }),
+    });
+  },
+
+  updateNotice: (id: string, payload: Partial<NoticePayload>): Promise<NoticeRecord> => {
+    if (USE_MOCK) return runMock(() => mock.apiUpdateNotice(id, payload));
+    if (payload.file) {
+      const form = new FormData();
+      if (payload.title !== undefined) form.append('title', payload.title);
+      if (payload.message !== undefined) form.append('message', payload.message);
+      if (payload.audienceType !== undefined) form.append('audienceType', payload.audienceType);
+      if (payload.audienceYear !== undefined) {
+        form.append('audienceYear', payload.audienceYear ? String(payload.audienceYear) : '');
+      }
+      if (payload.link !== undefined) form.append('link', payload.link ?? '');
+      if (payload.isUrgent !== undefined) form.append('isUrgent', String(Boolean(payload.isUrgent)));
+      if (payload.isPinned !== undefined) form.append('isPinned', String(Boolean(payload.isPinned)));
+      if (payload.expiresAt !== undefined) form.append('expiresAt', payload.expiresAt ?? '');
+      if (payload.notifyAgain !== undefined) form.append('notifyAgain', String(Boolean(payload.notifyAgain)));
+      form.append('file', payload.file);
+      return http<NoticeRecord>(`/api/v1/notices/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: form,
+      });
+    }
+    return http<NoticeRecord>(`/api/v1/notices/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteNotice: (id: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiDeleteNotice(id))
+      : http<void>(`/api/v1/notices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getNoticeReads: (id: string): Promise<NoticeReadsResponse> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetNoticeReads(id))
+      : http<NoticeReadsResponse>(`/api/v1/notices/${encodeURIComponent(id)}/reads`),
+
+  // Push notifications
+  getPushPublicKey: (): Promise<{ publicKey: string }> =>
+    USE_MOCK
+      ? Promise.resolve({ publicKey: '' })
+      : http<{ publicKey: string }>('/api/v1/push/public-key'),
+
+  subscribePush: (sub: { endpoint: string; keys: { p256dh: string; auth: string } }): Promise<{ ok: boolean }> =>
+    USE_MOCK
+      ? Promise.resolve({ ok: true })
+      : http<{ ok: boolean }>('/api/v1/push/subscribe', {
+          method: 'POST',
+          body: JSON.stringify(sub),
+        }),
+
+  unsubscribePush: (endpoint: string): Promise<{ ok: boolean }> =>
+    USE_MOCK
+      ? Promise.resolve({ ok: true })
+      : http<{ ok: boolean }>('/api/v1/push/unsubscribe', {
+          method: 'POST',
+          body: JSON.stringify({ endpoint }),
+        }),
 };

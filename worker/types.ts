@@ -1,13 +1,19 @@
 export type UserType = 'ADMIN' | 'TEACHER' | 'STUDENT';
 export type AccountStatus = 'PENDING_PIN' | 'ACTIVE' | 'LOCKED';
+export type AudienceType = 'EVERYONE' | 'ALL_STUDENTS' | 'ALL_TEACHERS' | 'YEAR';
+export type AttachmentType = 'IMAGE' | 'PDF';
 
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  ATTACHMENTS?: R2Bucket;
   JWT_SECRET?: string;
   ADMIN_PHONE?: string;
   ADMIN_PIN?: string;
   SEED_SAMPLE_DATA?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
 }
 
 export interface JwtClaims {

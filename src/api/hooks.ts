@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from './client';
 
@@ -19,6 +20,10 @@ export const queryKeys = {
   marksChangeLogs: (filters?: Record<string, unknown>) => ['logs', 'marks-changes', filters ?? {}] as const,
   loginLogs: (filters?: Record<string, unknown>) => ['logs', 'logins', filters ?? {}] as const,
   adminActionLogs: ['logs', 'admin-actions'] as const,
+  notices: (params?: Record<string, unknown>) => ['notices', 'list', params ?? {}] as const,
+  notice: (id: string) => ['notices', 'detail', id] as const,
+  noticeReads: (id: string) => ['notices', 'reads', id] as const,
+  unreadNoticeCount: ['notices', 'unread-count'] as const,
 };
 
 export function useExamsAndSubjects(year = 1) {
@@ -27,4 +32,34 @@ export function useExamsAndSubjects(year = 1) {
     queryFn: () => api.getExamsAndSubjects(year),
     staleTime: 5 * 60 * 1000,
   });
+}
+
+export function useUnreadNoticeCount(enabled = true) {
+  const query = useQuery({
+    queryKey: queryKeys.unreadNoticeCount,
+    queryFn: () => api.getUnreadNoticeCount(),
+    enabled,
+    refetchInterval: 60 * 1000,
+    staleTime: 15 * 1000,
+  });
+
+  const unreadCount = query.data?.unreadCount ?? 0;
+
+  useEffect(() => {
+    const nav = navigator as Navigator & {
+      setAppBadge?: (count?: number) => Promise<void>;
+      clearAppBadge?: () => Promise<void>;
+    };
+    if (!enabled) {
+      nav.clearAppBadge?.().catch(() => {});
+      return;
+    }
+    if (unreadCount > 0) {
+      nav.setAppBadge?.(unreadCount).catch(() => {});
+    } else {
+      nav.clearAppBadge?.().catch(() => {});
+    }
+  }, [enabled, unreadCount]);
+
+  return { ...query, unreadCount };
 }

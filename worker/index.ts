@@ -3,12 +3,14 @@ import { handleAdminRoutes } from './routes/admin';
 import { handleAuthRoutes } from './routes/auth';
 import { handleMarksRoutes } from './routes/marks';
 import { handleMeRoutes } from './routes/me';
+import { handleNoticeRoutes } from './routes/notices';
+import { handlePushRoutes } from './routes/push';
 import { handleStudentRoutes } from './routes/students';
 import { ensureSeeded } from './seed';
 import { type Env, HttpError } from './types';
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -21,7 +23,9 @@ export default {
           (await handleAdminRoutes(path, request.method, request, env)) ??
           (await handleStudentRoutes(path, request.method, request, env)) ??
           (await handleMarksRoutes(path, request.method, request, env)) ??
-          (await handleMeRoutes(path, request.method, request, env));
+          (await handleMeRoutes(path, request.method, request, env)) ??
+          (await handleNoticeRoutes(path, request.method, request, env, ctx)) ??
+          (await handlePushRoutes(path, request.method, request, env));
 
         if (res) return res;
         return json({ error: 'API endpoint not found.' }, 404);
