@@ -1,7 +1,7 @@
 export function CollegeBanner({ compact = false }: { compact?: boolean }) {
   if (compact) {
     return (
-      <div className="relative overflow-hidden rounded-2xl border border-teal-200/80 bg-gradient-to-r from-teal-900 via-teal-800 to-teal-700 px-4 py-3 text-white shadow-xs">
+      <div className="relative overflow-hidden rounded-2xl border border-teal-200/80 bg-gradient-to-r from-teal-900 via-teal-800 to-teal-700 px-3.5 py-2.5 text-white shadow-xs">
         <img
           src="/images/campus-gate.webp"
           alt=""
@@ -12,17 +12,14 @@ export function CollegeBanner({ compact = false }: { compact?: boolean }) {
           <img
             src="/images/college-logo.jpg"
             alt="St. Theresa's College of Nursing crest"
-            className="h-12 w-12 shrink-0 rounded-full border-2 border-white/80 bg-white object-cover shadow-xs"
+            className="h-10 w-10 shrink-0 rounded-full border-2 border-white/80 bg-white object-cover shadow-xs"
           />
           <div className="min-w-0">
-            <h2 className="text-sm font-bold leading-snug text-white sm:text-base">
+            <h2 className="truncate text-sm font-bold leading-snug text-white sm:text-base">
               St. Theresa&apos;s College of Nursing
             </h2>
-            <p className="mt-0.5 text-[11px] leading-snug text-teal-100">
-              Affiliated to Rajiv Gandhi University of Health Sciences, Karnataka &amp; Indian Nursing Council · Recognized by Karnataka Nursing Council
-            </p>
-            <p className="mt-0.5 text-[11px] font-medium text-teal-50/95">
-              (Unit of Salesian Trust) · Dr.Rajkumar Road, Rajajinagar, Bangalore-10
+            <p className="truncate text-[11px] font-medium text-teal-100">
+              Dr. Rajkumar Road, Bangalore-10
             </p>
           </div>
         </div>
@@ -50,14 +47,7 @@ export function CollegeBanner({ compact = false }: { compact?: boolean }) {
           <h1 className="mt-2 text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
             St. Theresa&apos;s College of Nursing
           </h1>
-          <div className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-slate-600">
-            <p className="font-medium text-slate-700">
-              Affiliated to Rajiv Gandhi University of Health Sciences, Karnataka and Indian Nursing Council
-            </p>
-            <p>Recognized by Karnataka Nursing Council</p>
-            <p className="font-semibold text-teal-800">(Unit of Salesian Trust)</p>
-            <p className="text-slate-500">Dr.Rajkumar Road, Rajajinagar, Bangalore-10</p>
-          </div>
+          <p className="mt-0.5 text-xs text-slate-500">Dr. Rajkumar Road, Bangalore-10</p>
         </div>
       </div>
     </div>

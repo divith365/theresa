@@ -196,7 +196,7 @@ export function AppShell({
           />
           <div className="min-w-0">
             <p className="truncate text-sm font-bold text-slate-900">St. Theresa&apos;s Nursing</p>
-            <p className="truncate text-[11px] text-slate-500">Rajajinagar, Bangalore-10</p>
+            <p className="truncate text-[11px] text-slate-500">Dr. Rajkumar Road, Bangalore-10</p>
           </div>
         </div>
 
