@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, BellOff, CheckSquare, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys, useModuleSettings } from '../../api/hooks';
+import { isNotificationsEnabledForRole, queryKeys, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
 import { NoticeCard } from '../../components/notices/NoticeCard';
 import { NoticeFormModal } from '../../components/notices/NoticeFormModal';
@@ -25,7 +25,10 @@ export function NoticesPage() {
   const canPost = isAdmin || session?.userType === 'TEACHER';
 
   const modulesQuery = useModuleSettings();
-  const notificationsEnabled = modulesQuery.data?.notificationsEnabled ?? true;
+  const notificationsEnabled = isNotificationsEnabledForRole(
+    modulesQuery.data,
+    session?.userType
+  );
 
   const [filter, setFilter] = useState<'all' | 'mine' | 'expired'>('all');
   const [page, setPage] = useState(1);

@@ -17,7 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys, useModuleSettings } from '../../api/hooks';
+import { isNotificationsEnabledForRole, queryKeys, useModuleSettings } from '../../api/hooks';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
@@ -41,7 +41,7 @@ export function AdminDashboardPage() {
   const modulesQuery = useModuleSettings();
   const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
   const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
-  const notificationsEnabled = modulesQuery.data?.notificationsEnabled ?? true;
+  const notificationsEnabled = isNotificationsEnabledForRole(modulesQuery.data, 'ADMIN');
 
   const statsQuery = useQuery({
     queryKey: queryKeys.adminStats,

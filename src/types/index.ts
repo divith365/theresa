@@ -423,7 +423,10 @@ export interface ModuleSettings {
   attendanceEnabled: boolean;
   leaveEnabled: boolean;
   allowWfh: boolean;
-  notificationsEnabled: boolean;
+  teacherNotificationsEnabled: boolean;
+  studentAttendanceEnabled: boolean;
+  studentFeeEnabled: boolean;
+  studentNotificationsEnabled: boolean;
 }
 
 export type AttendanceMode = 'CAMPUS' | 'WFH';

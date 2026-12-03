@@ -2060,8 +2060,15 @@ function isMockNoticeVisible(
   );
 }
 
-function assertMockNotificationsEnabled(): void {
-  if (!loadMockModuleSettings().notificationsEnabled) {
+function isMockNotificationsEnabledForRole(userType: UserType): boolean {
+  const settings = loadMockModuleSettings();
+  if (userType === 'TEACHER') return settings.teacherNotificationsEnabled;
+  if (userType === 'STUDENT') return settings.studentNotificationsEnabled;
+  return settings.teacherNotificationsEnabled || settings.studentNotificationsEnabled;
+}
+
+function assertMockNotificationsEnabled(userType: UserType): void {
+  if (!isMockNotificationsEnabledForRole(userType)) {
     throw new ApiError(403, 'Notifications & notices module is currently disabled by admin.');
   }
 }
@@ -2072,7 +2079,7 @@ export async function apiGetNotices(params?: {
   filter?: 'all' | 'mine' | 'expired';
 }): Promise<PaginatedResult<NoticeRecord>> {
   const { db, session } = requireSession();
-  assertMockNotificationsEnabled();
+  assertMockNotificationsEnabled(session.userType);
   const page = Math.max(1, params?.page ?? 1);
   const pageSize = Math.min(50, Math.max(1, params?.pageSize ?? 20));
   const nowMs = Date.now();
@@ -2115,7 +2122,7 @@ export async function apiGetNotices(params?: {
 
 export async function apiGetNoticeById(id: string): Promise<NoticeRecord> {
   const { db, session } = requireSession();
-  assertMockNotificationsEnabled();
+  assertMockNotificationsEnabled(session.userType);
   const list = loadMockNotices();
   const n = list.find((item) => item.id === id);
   if (!n || n.deletedAt) throw new ApiError(404, 'Notice not found.');
@@ -2140,7 +2147,7 @@ export async function apiGetNoticeById(id: string): Promise<NoticeRecord> {
 
 export async function apiCreateNotice(payload: NoticePayload): Promise<NoticeRecord> {
   const { db, session } = requireSession(['ADMIN', 'TEACHER']);
-  assertMockNotificationsEnabled();
+  assertMockNotificationsEnabled(session.userType);
   if (session.userType === 'TEACHER' && payload.audienceType !== 'ALL_STUDENTS' && payload.audienceType !== 'YEAR') {
     throw new ApiError(403, 'Teachers can only post notices to All Students or a specific year.');
   }
@@ -2191,7 +2198,7 @@ export async function apiCreateNotice(payload: NoticePayload): Promise<NoticeRec
 
 export async function apiUpdateNotice(id: string, payload: Partial<NoticePayload>): Promise<NoticeRecord> {
   const { db, session } = requireSession(['ADMIN', 'TEACHER']);
-  assertMockNotificationsEnabled();
+  assertMockNotificationsEnabled(session.userType);
   const list = loadMockNotices();
   const n = list.find((item) => item.id === id);
   if (!n || n.deletedAt) throw new ApiError(404, 'Notice not found.');
@@ -2224,7 +2231,7 @@ export async function apiUpdateNotice(id: string, payload: Partial<NoticePayload
 
 export async function apiDeleteNotice(id: string): Promise<void> {
   const { db, session } = requireSession(['ADMIN', 'TEACHER']);
-  assertMockNotificationsEnabled();
+  assertMockNotificationsEnabled(session.userType);
   const list = loadMockNotices();
   const n = list.find((item) => item.id === id);
   if (!n || n.deletedAt) throw new ApiError(404, 'Notice not found.');
@@ -2251,7 +2258,7 @@ export async function apiBulkDeleteNotices(
   ids?: string[]
 ): Promise<{ deletedCount: number }> {
   const { db, session } = requireSession(['ADMIN']);
-  assertMockNotificationsEnabled();
+  assertMockNotificationsEnabled(session.userType);
   const list = loadMockNotices();
   const now = new Date().toISOString();
   const nowMs = Date.now();
@@ -2293,7 +2300,7 @@ export async function apiBulkDeleteNotices(
 
 export async function apiGetNoticeReads(id: string): Promise<NoticeReadsResponse> {
   const { db, session } = requireSession(['ADMIN', 'TEACHER']);
-  assertMockNotificationsEnabled();
+  assertMockNotificationsEnabled(session.userType);
   const n = loadMockNotices().find((item) => item.id === id);
   if (!n || n.deletedAt) throw new ApiError(404, 'Notice not found.');
   if (session.userType !== 'ADMIN' && n.createdBy !== session.userId) {
@@ -2322,7 +2329,7 @@ export async function apiGetNoticeReads(id: string): Promise<NoticeReadsResponse
 
 export async function apiGetUnreadNoticeCount(): Promise<{ unreadCount: number }> {
   const { db, session } = requireSession();
-  if (!loadMockModuleSettings().notificationsEnabled) {
+  if (!isMockNotificationsEnabledForRole(session.userType)) {
     return { unreadCount: 0 };
   }
   const unreadCount = loadMockNotices().filter(
@@ -2335,8 +2342,8 @@ export async function apiGetNoticeAudienceCount(
   audienceType: NoticeAudienceType,
   audienceYear?: number | null
 ): Promise<{ count: number; audienceType: NoticeAudienceType; audienceYear: number | null }> {
-  const { db } = requireSession(['ADMIN', 'TEACHER']);
-  assertMockNotificationsEnabled();
+  const { db, session } = requireSession(['ADMIN', 'TEACHER']);
+  assertMockNotificationsEnabled(session.userType);
   let count = 0;
   if (audienceType === 'EVERYONE') count = db.students.length + db.teachers.length;
   else if (audienceType === 'ALL_TEACHERS') count = db.teachers.length;
@@ -2690,18 +2697,30 @@ function loadMockModuleSettings(): ModuleSettings {
   try {
     const raw = localStorage.getItem(MOCK_MODULE_SETTINGS_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<ModuleSettings>;
+      const parsed = JSON.parse(raw) as Partial<ModuleSettings> & { notificationsEnabled?: boolean };
+      const legacyNotif = parsed.notificationsEnabled ?? true;
       return {
         attendanceEnabled: parsed.attendanceEnabled ?? true,
         leaveEnabled: parsed.leaveEnabled ?? true,
         allowWfh: parsed.allowWfh ?? true,
-        notificationsEnabled: parsed.notificationsEnabled ?? true,
+        teacherNotificationsEnabled: parsed.teacherNotificationsEnabled ?? legacyNotif,
+        studentAttendanceEnabled: parsed.studentAttendanceEnabled ?? true,
+        studentFeeEnabled: parsed.studentFeeEnabled ?? true,
+        studentNotificationsEnabled: parsed.studentNotificationsEnabled ?? legacyNotif,
       };
     }
   } catch {
     // ignore
   }
-  return { attendanceEnabled: true, leaveEnabled: true, allowWfh: true, notificationsEnabled: true };
+  return {
+    attendanceEnabled: true,
+    leaveEnabled: true,
+    allowWfh: true,
+    teacherNotificationsEnabled: true,
+    studentAttendanceEnabled: true,
+    studentFeeEnabled: true,
+    studentNotificationsEnabled: true,
+  };
 }
 
 function loadMockAttLocations(): AttendanceLocation[] {
@@ -2773,7 +2792,12 @@ export async function apiUpdateModuleSettings(
     attendanceEnabled: patch.attendanceEnabled ?? cur.attendanceEnabled,
     leaveEnabled: patch.leaveEnabled ?? cur.leaveEnabled,
     allowWfh: patch.allowWfh ?? cur.allowWfh,
-    notificationsEnabled: patch.notificationsEnabled ?? cur.notificationsEnabled,
+    teacherNotificationsEnabled:
+      patch.teacherNotificationsEnabled ?? cur.teacherNotificationsEnabled,
+    studentAttendanceEnabled: patch.studentAttendanceEnabled ?? cur.studentAttendanceEnabled,
+    studentFeeEnabled: patch.studentFeeEnabled ?? cur.studentFeeEnabled,
+    studentNotificationsEnabled:
+      patch.studentNotificationsEnabled ?? cur.studentNotificationsEnabled,
   };
   localStorage.setItem(MOCK_MODULE_SETTINGS_KEY, JSON.stringify(next));
   return next;

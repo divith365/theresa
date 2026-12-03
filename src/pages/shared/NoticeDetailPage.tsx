@@ -13,7 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys, useModuleSettings } from '../../api/hooks';
+import { isNotificationsEnabledForRole, queryKeys, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
 import { NoticeFormModal } from '../../components/notices/NoticeFormModal';
 import { NoticeReadsModal } from '../../components/notices/NoticeReadsModal';
@@ -21,6 +21,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/Modal';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { formatIST } from '../../utils/date';
 import { formatAudienceLabel, splitPlainTextWithLinks } from '../../utils/notices';
@@ -29,10 +30,14 @@ export function NoticeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { session } = useAuth();
   const { showToast } = useToast();
 
   const modulesQuery = useModuleSettings();
-  const notificationsEnabled = modulesQuery.data?.notificationsEnabled ?? true;
+  const notificationsEnabled = isNotificationsEnabledForRole(
+    modulesQuery.data,
+    session?.userType
+  );
 
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);

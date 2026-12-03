@@ -1,17 +1,24 @@
-import { HttpError } from './types';
+import { HttpError, type UserType } from './types';
 
 export interface AppModuleSettings {
   attendanceEnabled: boolean;
   leaveEnabled: boolean;
   allowWfh: boolean;
-  notificationsEnabled: boolean;
+  teacherNotificationsEnabled: boolean;
+  studentAttendanceEnabled: boolean;
+  studentFeeEnabled: boolean;
+  studentNotificationsEnabled: boolean;
 }
 
 export const SETTING_KEYS = {
   ATTENDANCE_ENABLED: 'teacher_attendance_enabled',
   LEAVE_ENABLED: 'teacher_leave_enabled',
   ALLOW_WFH: 'attendance_allow_wfh',
-  NOTIFICATIONS_ENABLED: 'notifications_enabled',
+  LEGACY_NOTIFICATIONS_ENABLED: 'notifications_enabled',
+  TEACHER_NOTIFICATIONS_ENABLED: 'teacher_notifications_enabled',
+  STUDENT_ATTENDANCE_ENABLED: 'student_attendance_enabled',
+  STUDENT_FEE_ENABLED: 'student_fee_enabled',
+  STUDENT_NOTIFICATIONS_ENABLED: 'student_notifications_enabled',
   WEEKLY_OFF_DAYS: 'weekly_off_days',
 } as const;
 
@@ -32,12 +39,16 @@ export async function getWeeklyOffDays(db: D1Database): Promise<number[]> {
 
 export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSettings> {
   const rows = await db
-    .prepare('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?, ?)')
+    .prepare('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(
       SETTING_KEYS.ATTENDANCE_ENABLED,
       SETTING_KEYS.LEAVE_ENABLED,
       SETTING_KEYS.ALLOW_WFH,
-      SETTING_KEYS.NOTIFICATIONS_ENABLED
+      SETTING_KEYS.LEGACY_NOTIFICATIONS_ENABLED,
+      SETTING_KEYS.TEACHER_NOTIFICATIONS_ENABLED,
+      SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED,
+      SETTING_KEYS.STUDENT_FEE_ENABLED,
+      SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED
     )
     .all<{ key: string; value: string }>();
 
@@ -48,11 +59,22 @@ export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSet
     return val === 'true' || val === '1';
   };
 
+  const legacyNotifications = readBool(SETTING_KEYS.LEGACY_NOTIFICATIONS_ENABLED, true);
+
   return {
     attendanceEnabled: readBool(SETTING_KEYS.ATTENDANCE_ENABLED, true),
     leaveEnabled: readBool(SETTING_KEYS.LEAVE_ENABLED, true),
     allowWfh: readBool(SETTING_KEYS.ALLOW_WFH, true),
-    notificationsEnabled: readBool(SETTING_KEYS.NOTIFICATIONS_ENABLED, true),
+    teacherNotificationsEnabled: readBool(
+      SETTING_KEYS.TEACHER_NOTIFICATIONS_ENABLED,
+      legacyNotifications
+    ),
+    studentAttendanceEnabled: readBool(SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED, true),
+    studentFeeEnabled: readBool(SETTING_KEYS.STUDENT_FEE_ENABLED, true),
+    studentNotificationsEnabled: readBool(
+      SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED,
+      legacyNotifications
+    ),
   };
 }
 
@@ -88,8 +110,20 @@ export function assertAttendanceEnabled(settings: AppModuleSettings): void {
   }
 }
 
-export function assertNotificationsEnabled(settings: AppModuleSettings): void {
-  if (!settings.notificationsEnabled) {
+export function isNotificationsEnabledForRole(
+  settings: AppModuleSettings,
+  userType: UserType
+): boolean {
+  if (userType === 'TEACHER') return settings.teacherNotificationsEnabled;
+  if (userType === 'STUDENT') return settings.studentNotificationsEnabled;
+  return settings.teacherNotificationsEnabled || settings.studentNotificationsEnabled;
+}
+
+export function assertNotificationsEnabledForRole(
+  settings: AppModuleSettings,
+  userType: UserType
+): void {
+  if (!isNotificationsEnabledForRole(settings, userType)) {
     throw new HttpError(403, 'Notifications & notices module is currently disabled by admin.');
   }
 }

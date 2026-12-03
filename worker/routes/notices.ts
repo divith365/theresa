@@ -1,6 +1,10 @@
 import { json, readJson, recordAdminAction, requireAuth } from '../helpers';
 import { sendNoticePushNotifications } from '../push';
-import { assertNotificationsEnabled, getAppModuleSettings } from '../settings';
+import {
+  assertNotificationsEnabledForRole,
+  getAppModuleSettings,
+  isNotificationsEnabledForRole,
+} from '../settings';
 import {
   type AttachmentType,
   type AudienceType,
@@ -398,7 +402,7 @@ export async function handleNoticeRoutes(
   if (path === '/api/v1/notices/unread-count' && method === 'GET') {
     const user = await requireAuth(request, env);
     const settings = await getAppModuleSettings(env.DB);
-    if (!settings.notificationsEnabled) {
+    if (!isNotificationsEnabledForRole(settings, user.userType)) {
       return json({ unreadCount: 0 });
     }
     const nowIso = new Date().toISOString();
@@ -454,7 +458,8 @@ export async function handleNoticeRoutes(
     return json({ unreadCount: row?.c ?? 0 });
   }
 
-  assertNotificationsEnabled(await getAppModuleSettings(env.DB));
+  const noticeUser = await requireAuth(request, env);
+  assertNotificationsEnabledForRole(await getAppModuleSettings(env.DB), noticeUser.userType);
 
   // Audience count preview for confirmation summary
   if (path === '/api/v1/notices/audience-count' && method === 'GET') {

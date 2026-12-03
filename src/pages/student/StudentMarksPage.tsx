@@ -13,7 +13,7 @@ export function StudentMarksPage() {
   const [noticesOpen, setNoticesOpen] = useState(false);
 
   const modulesQuery = useModuleSettings();
-  const notificationsEnabled = modulesQuery.data?.notificationsEnabled ?? true;
+  const notificationsEnabled = modulesQuery.data?.studentNotificationsEnabled ?? true;
 
   const query = useQuery({
     queryKey: queryKeys.myStudentMarks,

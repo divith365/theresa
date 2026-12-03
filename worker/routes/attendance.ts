@@ -215,47 +215,33 @@ export async function handleAttendanceRoutes(
     return json(settings);
   }
 
-  // Admin: update module feature settings (enable/disable Attendance, Leave, WFH, Notifications)
+  // Admin: update module feature settings (separate Teacher & Student toggles)
   if (path === '/api/v1/admin/settings/modules' && method === 'PATCH') {
     const admin = await requireAuth(request, env, ['ADMIN']);
     const body = await readJson<{
       attendanceEnabled?: boolean;
       leaveEnabled?: boolean;
       allowWfh?: boolean;
-      notificationsEnabled?: boolean;
+      teacherNotificationsEnabled?: boolean;
+      studentAttendanceEnabled?: boolean;
+      studentFeeEnabled?: boolean;
+      studentNotificationsEnabled?: boolean;
     }>(request);
 
-    if (typeof body.attendanceEnabled === 'boolean') {
-      await upsertAppSetting(
-        env.DB,
-        SETTING_KEYS.ATTENDANCE_ENABLED,
-        String(body.attendanceEnabled),
-        admin.id
-      );
-    }
-    if (typeof body.leaveEnabled === 'boolean') {
-      await upsertAppSetting(
-        env.DB,
-        SETTING_KEYS.LEAVE_ENABLED,
-        String(body.leaveEnabled),
-        admin.id
-      );
-    }
-    if (typeof body.allowWfh === 'boolean') {
-      await upsertAppSetting(
-        env.DB,
-        SETTING_KEYS.ALLOW_WFH,
-        String(body.allowWfh),
-        admin.id
-      );
-    }
-    if (typeof body.notificationsEnabled === 'boolean') {
-      await upsertAppSetting(
-        env.DB,
-        SETTING_KEYS.NOTIFICATIONS_ENABLED,
-        String(body.notificationsEnabled),
-        admin.id
-      );
+    const patches: Array<[keyof typeof body, string]> = [
+      ['attendanceEnabled', SETTING_KEYS.ATTENDANCE_ENABLED],
+      ['leaveEnabled', SETTING_KEYS.LEAVE_ENABLED],
+      ['allowWfh', SETTING_KEYS.ALLOW_WFH],
+      ['teacherNotificationsEnabled', SETTING_KEYS.TEACHER_NOTIFICATIONS_ENABLED],
+      ['studentAttendanceEnabled', SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED],
+      ['studentFeeEnabled', SETTING_KEYS.STUDENT_FEE_ENABLED],
+      ['studentNotificationsEnabled', SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED],
+    ];
+
+    for (const [prop, settingKey] of patches) {
+      if (typeof body[prop] === 'boolean') {
+        await upsertAppSetting(env.DB, settingKey, String(body[prop]), admin.id);
+      }
     }
 
     const updated = await getAppModuleSettings(env.DB);

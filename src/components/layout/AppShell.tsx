@@ -23,7 +23,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { useModuleSettings, useUnreadNoticeCount } from '../../api/hooks';
+import { isNotificationsEnabledForRole, useModuleSettings, useUnreadNoticeCount } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
 import { IosInstallBanner, PushNotificationPrompt } from '../notices/PushNotificationPrompt';
 
@@ -59,7 +59,12 @@ export function AppShell({
   const moduleSettingsQuery = useModuleSettings(Boolean(session));
   const attendanceEnabled = moduleSettingsQuery.data?.attendanceEnabled ?? true;
   const leaveEnabled = moduleSettingsQuery.data?.leaveEnabled ?? true;
-  const notificationsEnabled = moduleSettingsQuery.data?.notificationsEnabled ?? true;
+  const studentAttendanceEnabled = moduleSettingsQuery.data?.studentAttendanceEnabled ?? true;
+  const studentFeeEnabled = moduleSettingsQuery.data?.studentFeeEnabled ?? true;
+  const notificationsEnabled = isNotificationsEnabledForRole(
+    moduleSettingsQuery.data,
+    session?.userType
+  );
   const { unreadCount } = useUnreadNoticeCount(Boolean(session) && notificationsEnabled);
 
   useEffect(() => {
@@ -165,8 +170,12 @@ export function AppShell({
     ...(notificationsEnabled
       ? [{ to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount }]
       : []),
-    { to: '/student/attendance', label: 'Attendance', icon: CalendarCheck },
-    { to: '/student/fee', label: 'Fee', icon: IndianRupee },
+    ...(studentAttendanceEnabled
+      ? [{ to: '/student/attendance', label: 'Attendance', icon: CalendarCheck }]
+      : []),
+    ...(studentFeeEnabled
+      ? [{ to: '/student/fee', label: 'Fee', icon: IndianRupee }]
+      : []),
     { to: '/profile', label: 'Profile', icon: User },
   ];
 

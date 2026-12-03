@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from './client';
+import type { ModuleSettings, UserType } from '../types';
 
 export const queryKeys = {
   adminStats: ['admin', 'stats'] as const,
@@ -51,6 +52,16 @@ export function useModuleSettings(enabled = true) {
     enabled,
     staleTime: 60 * 1000,
   });
+}
+
+export function isNotificationsEnabledForRole(
+  settings: ModuleSettings | undefined,
+  userType?: UserType
+): boolean {
+  if (!settings) return true;
+  if (userType === 'TEACHER') return settings.teacherNotificationsEnabled;
+  if (userType === 'STUDENT') return settings.studentNotificationsEnabled;
+  return settings.teacherNotificationsEnabled || settings.studentNotificationsEnabled;
 }
 
 export function useUnreadNoticeCount(enabled = true) {

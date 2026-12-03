@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bell, BellOff } from 'lucide-react';
-import { useModuleSettings } from '../../api/hooks';
+import { isNotificationsEnabledForRole, useModuleSettings } from '../../api/hooks';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import {
   disablePushNotifications,
@@ -14,9 +15,13 @@ import {
 import { Badge } from '../ui/Badge';
 
 export function PushSettingsCard() {
+  const { session } = useAuth();
   const { showToast } = useToast();
   const modulesQuery = useModuleSettings();
-  const notificationsEnabled = modulesQuery.data?.notificationsEnabled ?? true;
+  const notificationsEnabled = isNotificationsEnabledForRole(
+    modulesQuery.data,
+    session?.userType
+  );
 
   const [supported] = useState(() => isPushSupported());
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(() =>

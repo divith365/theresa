@@ -287,6 +287,17 @@ export async function sendNoticePushNotifications(env: Env, notice: NoticePushIn
     return;
   }
 
+  const settings = await import('./settings').then((m) => m.getAppModuleSettings(env.DB));
+  if (!settings.teacherNotificationsEnabled && !settings.studentNotificationsEnabled) {
+    return;
+  }
+
+  const disabledTypes: string[] = [];
+  if (!settings.teacherNotificationsEnabled) disabledTypes.push("'TEACHER'");
+  if (!settings.studentNotificationsEnabled) disabledTypes.push("'STUDENT'");
+  const roleFilterSql =
+    disabledTypes.length > 0 ? ` AND u.user_type NOT IN (${disabledTypes.join(', ')})` : '';
+
   let sql = '';
   const bindings: unknown[] = [];
 
@@ -294,9 +305,10 @@ export async function sendNoticePushNotifications(env: Env, notice: NoticePushIn
     sql = `SELECT ps.id, ps.endpoint, ps.p256dh_key, ps.auth_key
            FROM push_subscriptions ps
            JOIN users u ON u.id = ps.user_id
-           WHERE ps.is_active = 1 AND u.is_active = 1 AND u.status != 'LOCKED' AND ps.user_id != ?`;
+           WHERE ps.is_active = 1 AND u.is_active = 1 AND u.status != 'LOCKED' AND ps.user_id != ?${roleFilterSql}`;
     bindings.push(notice.createdBy);
   } else if (notice.audienceType === 'ALL_TEACHERS') {
+    if (!settings.teacherNotificationsEnabled) return;
     sql = `SELECT ps.id, ps.endpoint, ps.p256dh_key, ps.auth_key
            FROM push_subscriptions ps
            JOIN users u ON u.id = ps.user_id
@@ -304,12 +316,14 @@ export async function sendNoticePushNotifications(env: Env, notice: NoticePushIn
              AND u.user_type = 'TEACHER' AND ps.user_id != ?`;
     bindings.push(notice.createdBy);
   } else if (notice.audienceType === 'ALL_STUDENTS') {
+    if (!settings.studentNotificationsEnabled) return;
     sql = `SELECT ps.id, ps.endpoint, ps.p256dh_key, ps.auth_key
            FROM push_subscriptions ps
            JOIN users u ON u.id = ps.user_id
            WHERE ps.is_active = 1 AND u.is_active = 1 AND u.status != 'LOCKED'
              AND u.user_type = 'STUDENT'`;
   } else {
+    if (!settings.studentNotificationsEnabled) return;
     sql = `SELECT ps.id, ps.endpoint, ps.p256dh_key, ps.auth_key
            FROM push_subscriptions ps
            JOIN users u ON u.id = ps.user_id
