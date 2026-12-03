@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Award,
   CheckCircle2,
+  Download,
   Eye,
   FileText,
   Hourglass,
@@ -18,7 +19,12 @@ import {
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
-import { ReceiptPreviewModal, type PreviewableReceipt } from '../../components/fees/ReceiptPreviewModal';
+import {
+  buildReceiptDownloadName,
+  getReceiptDownloadUrl,
+  ReceiptPreviewModal,
+  type PreviewableReceipt,
+} from '../../components/fees/ReceiptPreviewModal';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -320,7 +326,20 @@ export function StudentFeePage() {
               />
             ) : (
               <div className="space-y-3">
-                {visibleItems.map((r) => (
+                {visibleItems.map((r) => {
+                  const downloadName = buildReceiptDownloadName({
+                    rollNumber: data.student.rollNumber,
+                    studentName: data.student.name,
+                    studentYear: data.student.year,
+                    feeType: r.feeType,
+                    hostelMonth: r.hostelMonth,
+                    receivedDate: r.receivedDate,
+                    paymentDate: r.paymentDate,
+                    createdAt: r.createdAt,
+                    receiptName: r.receiptName,
+                    receiptType: r.receiptType,
+                  });
+                  return (
                   <div
                     key={r.id}
                     className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3"
@@ -352,12 +371,22 @@ export function StudentFeePage() {
                               receiptUrl: r.receiptUrl,
                               receiptType: r.receiptType,
                               receiptName: r.receiptName,
+                              downloadName,
                               subtitle: `${r.feeType === 'COLLEGE' ? 'College Fee' : `Hostel Fee (${formatMonthYYYYMM(r.hostelMonth)})`}`,
                             })
                           }
                         >
                           View
                         </Button>
+                        <a
+                          href={getReceiptDownloadUrl(r.receiptUrl)}
+                          download={downloadName}
+                          aria-label={`Download receipt ${downloadName}`}
+                          className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Download</span>
+                        </a>
                         {r.status !== 'RECEIVED' && (
                           <button
                             type="button"
@@ -401,7 +430,8 @@ export function StudentFeePage() {
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </>

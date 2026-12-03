@@ -3809,8 +3809,11 @@ export async function apiDownloadFeeReceiptsZip(filters: AdminFeeFilterParams): 
       ? Uint8Array.from(atob(base64Part), (c) => c.charCodeAt(0))
       : new TextEncoder().encode(`Receipt ${r.receiptName}`);
     const ext = r.receiptType === 'PDF' ? '.pdf' : '.webp';
+    const cleanName = r.studentName.replace(/[^\w\-]+/g, '_');
+    const tag = r.feeType === 'HOSTEL' && r.hostelMonth ? `HOSTEL-${r.hostelMonth}` : r.feeType;
+    const dateTag = r.receivedDate || r.paymentDate || r.createdAt.slice(0, 10);
     entries.push({
-      name: `BSc${r.studentYear}_${r.rollNumber}_${r.feeType}_${i + 1}${ext}`,
+      name: `${r.rollNumber}-${cleanName}-BSc${r.studentYear}-${tag}-${dateTag}-${i + 1}${ext}`,
       data: bytes,
     });
   }

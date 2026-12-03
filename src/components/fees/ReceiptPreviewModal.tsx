@@ -1,11 +1,12 @@
 import { Download, ExternalLink, FileText } from 'lucide-react';
-import type { NoticeAttachmentType } from '../../types';
+import type { FeeType, NoticeAttachmentType } from '../../types';
 import { Modal } from '../ui/Modal';
 
 export interface PreviewableReceipt {
   receiptUrl: string;
   receiptType: NoticeAttachmentType;
   receiptName: string;
+  downloadName?: string;
   subtitle?: string;
 }
 
@@ -14,9 +15,32 @@ interface ReceiptPreviewModalProps {
   onClose: () => void;
 }
 
-function getDownloadUrl(url: string): string {
+export function getReceiptDownloadUrl(url: string): string {
   if (url.startsWith('data:')) return url;
   return `${url}${url.includes('?') ? '&' : '?'}download=1`;
+}
+
+export function buildReceiptDownloadName(info: {
+  rollNumber: string;
+  studentName: string;
+  studentYear: number;
+  feeType: FeeType;
+  hostelMonth?: string | null;
+  receivedDate?: string | null;
+  paymentDate?: string | null;
+  createdAt: string;
+  receiptName: string;
+  receiptType: NoticeAttachmentType;
+}): string {
+  const extMatch = info.receiptName.match(/(\.[a-zA-Z0-9]+)$/);
+  const ext = extMatch ? extMatch[1].toLowerCase() : info.receiptType === 'PDF' ? '.pdf' : '.webp';
+  const cleanId = info.rollNumber.replace(/[^\w\-]+/g, '_');
+  const cleanName = info.studentName.replace(/[^\w\-]+/g, '_');
+  const cleanClass = `BSc${info.studentYear}`;
+  const feeTag =
+    info.feeType === 'HOSTEL' && info.hostelMonth ? `HOSTEL-${info.hostelMonth}` : info.feeType;
+  const dateTag = info.receivedDate || info.paymentDate || info.createdAt.slice(0, 10);
+  return `${cleanId}-${cleanName}-${cleanClass}-${feeTag}-${dateTag}${ext}`;
 }
 
 export function ReceiptPreviewModal({ receipt, onClose }: ReceiptPreviewModalProps) {
@@ -72,8 +96,8 @@ export function ReceiptPreviewModal({ receipt, onClose }: ReceiptPreviewModalPro
               </a>
             )}
             <a
-              href={getDownloadUrl(receipt.receiptUrl)}
-              download={receipt.receiptName}
+              href={getReceiptDownloadUrl(receipt.receiptUrl)}
+              download={receipt.downloadName || receipt.receiptName}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800"
             >
               <Download className="h-3.5 w-3.5" />

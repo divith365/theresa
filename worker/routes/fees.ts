@@ -127,6 +127,31 @@ function csvCell(val: string | number | null | undefined): string {
   return s;
 }
 
+function buildReceiptDownloadName(info: {
+  rollNumber: string;
+  studentName: string;
+  studentYear: number;
+  feeType: FeeType;
+  hostelMonth: string | null;
+  receivedDate: string | null;
+  paymentDate: string | null;
+  createdAt: string;
+  receiptName: string;
+  receiptType: AttachmentType;
+}): string {
+  const extMatch = info.receiptName.match(/(\.[a-zA-Z0-9]+)$/);
+  const ext = extMatch ? extMatch[1].toLowerCase() : info.receiptType === 'PDF' ? '.pdf' : '.webp';
+  const cleanId = sanitizeFilename(info.rollNumber).replace(/\s+/g, '_');
+  const cleanName = sanitizeFilename(info.studentName).replace(/\s+/g, '_');
+  const cleanClass = `BSc${info.studentYear}`;
+  const feeTag =
+    info.feeType === 'HOSTEL' && info.hostelMonth
+      ? `HOSTEL-${info.hostelMonth}`
+      : info.feeType;
+  const dateTag = info.receivedDate || info.paymentDate || info.createdAt.slice(0, 10);
+  return `${cleanId}-${cleanName}-${cleanClass}-${feeTag}-${dateTag}${ext}`;
+}
+
 interface ReceiptFilterParams {
   feeType: FeeType;
   year: number | null;
@@ -445,15 +470,28 @@ export async function handleFeeRoutes(
     }
     const id = decodeURIComponent(receiptFileMatch[1]);
     const row = await env.DB.prepare(
-      'SELECT id, user_id, receipt_r2_key, receipt_type, receipt_name FROM student_fee_receipts WHERE id = ?'
+      `SELECT r.id, r.user_id, r.fee_type, r.hostel_month, r.payment_date, r.received_date, r.created_at,
+              r.receipt_r2_key, r.receipt_type, r.receipt_name,
+              s.roll_number, s.name AS student_name, s.year AS student_year
+       FROM student_fee_receipts r
+       JOIN students s ON s.id = r.student_id
+       WHERE r.id = ?`
     )
       .bind(id)
       .first<{
         id: string;
         user_id: string;
+        fee_type: FeeType;
+        hostel_month: string | null;
+        payment_date: string | null;
+        received_date: string | null;
+        created_at: string;
         receipt_r2_key: string;
         receipt_type: AttachmentType;
         receipt_name: string;
+        roll_number: string;
+        student_name: string;
+        student_year: number;
       }>();
 
     if (!row) throw new HttpError(404, 'Receipt not found.');
@@ -470,7 +508,19 @@ export async function handleFeeRoutes(
     const url = new URL(request.url);
     const forceDownload = url.searchParams.get('download') === '1';
     const fallbackMime = row.receipt_type === 'PDF' ? 'application/pdf' : 'image/webp';
-    return serveR2ObjectResponse(obj, row.receipt_name, fallbackMime, forceDownload);
+    const downloadFilename = buildReceiptDownloadName({
+      rollNumber: row.roll_number,
+      studentName: row.student_name,
+      studentYear: row.student_year,
+      feeType: row.fee_type,
+      hostelMonth: row.hostel_month,
+      receivedDate: row.received_date,
+      paymentDate: row.payment_date,
+      createdAt: row.created_at,
+      receiptName: row.receipt_name,
+      receiptType: row.receipt_type,
+    });
+    return serveR2ObjectResponse(obj, downloadFilename, fallbackMime, forceDownload);
   }
 
   // Admin: download filtered receipts + CSV summary as ZIP
@@ -523,15 +573,26 @@ export async function handleFeeRoutes(
       if (!obj) continue;
       const bytes = await readR2ObjectBytes(obj);
 
-      const extMatch = r.receipt_name.match(/(\.[a-zA-Z0-9]+)$/);
-      const ext = extMatch ? extMatch[1].toLowerCase() : r.receipt_type === 'PDF' ? '.pdf' : '.webp';
-      const safeStu = sanitizeFilename(`${r.roll_number}_${r.student_name}`).replace(/\s+/g, '_');
-      const tag = r.fee_type === 'HOSTEL' && r.hostel_month ? `HOSTEL_${r.hostel_month}` : r.fee_type;
-      const dateTag = r.received_date || r.payment_date || r.created_at.slice(0, 10);
-      let fileName = `BSc${r.student_year}_${safeStu}_${tag}_${dateTag}${ext}`;
+      const baseName = buildReceiptDownloadName({
+        rollNumber: r.roll_number,
+        studentName: r.student_name,
+        studentYear: r.student_year,
+        feeType: r.fee_type,
+        hostelMonth: r.hostel_month,
+        receivedDate: r.received_date,
+        paymentDate: r.payment_date,
+        createdAt: r.created_at,
+        receiptName: r.receipt_name,
+        receiptType: r.receipt_type,
+      });
+      const dotIdx = baseName.lastIndexOf('.');
+      const stem = dotIdx > 0 ? baseName.slice(0, dotIdx) : baseName;
+      const ext = dotIdx > 0 ? baseName.slice(dotIdx) : '';
+
+      let fileName = baseName;
       let suffix = 2;
       while (usedNames.has(fileName)) {
-        fileName = `BSc${r.student_year}_${safeStu}_${tag}_${dateTag}_${suffix}${ext}`;
+        fileName = `${stem}-${suffix}${ext}`;
         suffix += 1;
       }
       usedNames.add(fileName);

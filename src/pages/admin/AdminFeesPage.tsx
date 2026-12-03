@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
+  Download,
   Edit3,
   Eye,
   FolderArchive,
@@ -15,7 +16,12 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
-import { ReceiptPreviewModal, type PreviewableReceipt } from '../../components/fees/ReceiptPreviewModal';
+import {
+  buildReceiptDownloadName,
+  getReceiptDownloadUrl,
+  ReceiptPreviewModal,
+  type PreviewableReceipt,
+} from '../../components/fees/ReceiptPreviewModal';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -303,7 +309,7 @@ export function AdminFeesPage() {
           leftIcon={<FolderArchive className="h-4 w-4" />}
           onClick={() => void handleDownloadZip()}
         >
-          Download ZIP
+          Download Bulk ZIP ({items.length})
         </Button>
       }
     >
@@ -534,7 +540,20 @@ export function AdminFeesPage() {
             />
           ) : (
             <div className="space-y-3">
-              {items.map((r) => (
+              {items.map((r) => {
+                const downloadName = buildReceiptDownloadName({
+                  rollNumber: r.rollNumber,
+                  studentName: r.studentName,
+                  studentYear: r.studentYear,
+                  feeType: r.feeType,
+                  hostelMonth: r.hostelMonth,
+                  receivedDate: r.receivedDate,
+                  paymentDate: r.paymentDate,
+                  createdAt: r.createdAt,
+                  receiptName: r.receiptName,
+                  receiptType: r.receiptType,
+                });
+                return (
                 <div
                   key={r.id}
                   className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3"
@@ -570,6 +589,7 @@ export function AdminFeesPage() {
                             receiptUrl: r.receiptUrl,
                             receiptType: r.receiptType,
                             receiptName: r.receiptName,
+                            downloadName,
                             subtitle: `${r.rollNumber} ${r.studentName} · ${
                               r.feeType === 'COLLEGE'
                                 ? 'College Fee'
@@ -580,6 +600,16 @@ export function AdminFeesPage() {
                       >
                         View
                       </Button>
+
+                      <a
+                        href={getReceiptDownloadUrl(r.receiptUrl)}
+                        download={downloadName}
+                        aria-label={`Download ${downloadName}`}
+                        className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Download</span>
+                      </a>
 
                       <Button
                         size="sm"
@@ -647,7 +677,8 @@ export function AdminFeesPage() {
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )
         ) : balances.length === 0 ? (
