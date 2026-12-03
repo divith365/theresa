@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Eye, FileText, Image as ImageIcon, Link2, Pin } from 'lucide-react';
+import { Eye, FileText, Image as ImageIcon, Link2, Pin, Trash2 } from 'lucide-react';
 import type { NoticeRecord } from '../../types';
 import { formatISTShort } from '../../utils/date';
 import { formatAudienceLabel } from '../../utils/notices';
@@ -9,10 +9,13 @@ interface NoticeCardProps {
   notice: NoticeRecord;
   compact?: boolean;
   onOpenReads?: (notice: NoticeRecord) => void;
+  onDelete?: (notice: NoticeRecord) => void;
 }
 
-export function NoticeCard({ notice, compact = false, onOpenReads }: NoticeCardProps) {
+export function NoticeCard({ notice, compact = false, onOpenReads, onDelete }: NoticeCardProps) {
   const firstLine = notice.message.split(/\r?\n/)[0]?.trim() ?? '';
+  const showReadsAction = Boolean(notice.canSeeReads && onOpenReads);
+  const showDeleteAction = Boolean(notice.canDelete && onDelete);
 
   return (
     <div
@@ -108,22 +111,39 @@ export function NoticeCard({ notice, compact = false, onOpenReads }: NoticeCardP
         </div>
       </Link>
 
-      {notice.canSeeReads && onOpenReads && (
-        <div className="flex items-center justify-end border-t border-slate-100 px-4 py-2">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onOpenReads(notice);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-teal-700 hover:bg-teal-50"
-          >
-            <Eye className="h-3.5 w-3.5" />
-            <span>
-              {notice.readCount ?? 0} {(notice.readCount ?? 0) === 1 ? 'read' : 'reads'} · View list
-            </span>
-          </button>
+      {(showReadsAction || showDeleteAction) && (
+        <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-4 py-2">
+          {showReadsAction && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenReads?.(notice);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-teal-700 hover:bg-teal-50"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              <span>
+                {notice.readCount ?? 0} {(notice.readCount ?? 0) === 1 ? 'read' : 'reads'} · View list
+              </span>
+            </button>
+          )}
+          {showDeleteAction && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onDelete?.(notice);
+              }}
+              aria-label={`Delete notice ${notice.title}`}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Delete</span>
+            </button>
+          )}
         </div>
       )}
     </div>

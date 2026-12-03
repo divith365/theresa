@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ClipboardCheck, GraduationCap, Plus, Upload } from 'lucide-react';
+import { CalendarOff, ClipboardCheck, GraduationCap, Plus, Upload } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { AppShell } from '../../components/layout/AppShell';
-import { LatestNoticesWidget } from '../../components/notices/LatestNoticesWidget';
+import { LatestNoticesWidget, NoticeBellButton } from '../../components/notices/LatestNoticesWidget';
 import { StudentFormModal } from '../../components/students/StudentFormModal';
 import { Button } from '../../components/ui/Button';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
@@ -21,6 +21,7 @@ export function TeacherDashboardPage() {
   const [addStudentOpen, setAddStudentOpen] = useState(false);
   const [uploadStudentsOpen, setUploadStudentsOpen] = useState(false);
   const [uploadMarksOpen, setUploadMarksOpen] = useState(false);
+  const [noticesOpen, setNoticesOpen] = useState(false);
 
   const studentsQuery = useQuery({
     queryKey: queryKeys.students({ year: 1, page: 1 }),
@@ -32,6 +33,20 @@ export function TeacherDashboardPage() {
     queryFn: () => api.getMyTeacherProfile(),
   });
 
+  const myLeavesQuery = useQuery({
+    queryKey: queryKeys.myLeaves,
+    queryFn: () => api.getMyLeaves(),
+  });
+
+  const todayLeavesQuery = useQuery({
+    queryKey: queryKeys.todayLeaves,
+    queryFn: () => api.getTodayLeaves(),
+  });
+
+  const otherOnLeaveToday = (todayLeavesQuery.data?.items ?? []).filter(
+    (item) => item.userId !== session?.userId
+  );
+
   return (
     <AppShell
       title={`Welcome, ${session?.name ?? 'Faculty'}`}
@@ -40,13 +55,16 @@ export function TeacherDashboardPage() {
           ? `${teacherProfileQuery.data.roleLabelName} · BSc Nursing`
           : 'Faculty · BSc Nursing'
       }
+      headerRight={
+        <NoticeBellButton open={noticesOpen} onToggle={() => setNoticesOpen((v) => !v)} />
+      }
     >
       <div className="space-y-5">
+        {noticesOpen && <LatestNoticesWidget onClose={() => setNoticesOpen(false)} />}
+
         <CollegeBanner compact />
 
         <GlobalSearchBar />
-
-        <LatestNoticesWidget />
 
         {/* Year Student Count Card */}
         {studentsQuery.isLoading ? (
@@ -81,6 +99,33 @@ export function TeacherDashboardPage() {
           </button>
         )}
 
+        {/* Leave Balance & Colleagues on Leave Today */}
+        <button
+          type="button"
+          onClick={() => navigate('/teacher/leave')}
+          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left transition-colors hover:bg-slate-50"
+        >
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              My Leave Balance
+            </p>
+            <p className="text-lg font-bold text-slate-900 tabular-nums">
+              {myLeavesQuery.data?.balance.availableDays ?? '—'} days available
+              {myLeavesQuery.data?.balance
+                ? ` · ${myLeavesQuery.data.balance.approvedUsedDays}/${myLeavesQuery.data.balance.allocatedDays} used`
+                : ''}
+            </p>
+            <p className="truncate text-xs text-slate-500">
+              {otherOnLeaveToday.length > 0
+                ? `On leave today: ${otherOnLeaveToday.map((t) => t.teacherName).join(', ')}`
+                : 'No other teachers on leave today · Tap to apply'}
+            </p>
+          </div>
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+            <CalendarOff className="h-5 w-5" />
+          </div>
+        </button>
+
         {/* Quick Actions */}
         <section className="space-y-2.5">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -94,6 +139,14 @@ export function TeacherDashboardPage() {
               onClick={() => navigate('/marks')}
             >
               Open Marks Grid
+            </Button>
+            <Button
+              variant="outline"
+              fullWidth
+              leftIcon={<CalendarOff className="h-4 w-4" />}
+              onClick={() => navigate('/teacher/leave')}
+            >
+              Apply / View Leave
             </Button>
             <Button
               variant="outline"

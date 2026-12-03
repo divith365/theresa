@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  CalendarOff,
   Clock,
   FileSpreadsheet,
   GraduationCap,
@@ -19,7 +20,7 @@ import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { AppShell } from '../../components/layout/AppShell';
-import { LatestNoticesWidget } from '../../components/notices/LatestNoticesWidget';
+import { LatestNoticesWidget, NoticeBellButton } from '../../components/notices/LatestNoticesWidget';
 import { StudentFormModal } from '../../components/students/StudentFormModal';
 import { TeacherFormModal } from '../../components/teachers/TeacherFormModal';
 import { Badge } from '../../components/ui/Badge';
@@ -32,6 +33,7 @@ export function AdminDashboardPage() {
   const [addStudentOpen, setAddStudentOpen] = useState(false);
   const [addTeacherOpen, setAddTeacherOpen] = useState(false);
   const [uploadMarksOpen, setUploadMarksOpen] = useState(false);
+  const [noticesOpen, setNoticesOpen] = useState(false);
 
   const statsQuery = useQuery({
     queryKey: queryKeys.adminStats,
@@ -43,18 +45,48 @@ export function AdminDashboardPage() {
     queryFn: () => api.getUploadLogs(),
   });
 
+  const pendingLeavesQuery = useQuery({
+    queryKey: queryKeys.adminLeaves('PENDING'),
+    queryFn: () => api.getAdminLeaves('PENDING'),
+  });
+
   const stats = statsQuery.data;
   const recentUploads = (recentUploadsQuery.data ?? []).slice(0, 5);
+  const pendingLeavesCount = pendingLeavesQuery.data?.length ?? 0;
 
   return (
-    <AppShell title="Admin Dashboard" subtitle="BSc Nursing · 1st Year POC">
+    <AppShell
+      title="Admin Dashboard"
+      subtitle="BSc Nursing · 1st Year POC"
+      headerRight={
+        <NoticeBellButton open={noticesOpen} onToggle={() => setNoticesOpen((v) => !v)} />
+      }
+    >
       <div className="space-y-5">
+        {noticesOpen && <LatestNoticesWidget onClose={() => setNoticesOpen(false)} />}
+
         <CollegeBanner compact />
 
         {/* Global Search */}
         <GlobalSearchBar />
 
-        <LatestNoticesWidget />
+        {/* Pending Teacher Leaves Alert Chip */}
+        {pendingLeavesCount > 0 && (
+          <button
+            type="button"
+            onClick={() => navigate('/admin/leaves')}
+            className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-left transition-colors hover:bg-amber-100"
+          >
+            <div className="flex items-center gap-2.5 text-amber-900">
+              <CalendarOff className="h-5 w-5 shrink-0" />
+              <span className="text-sm font-semibold">
+                {pendingLeavesCount} pending teacher leave request
+                {pendingLeavesCount === 1 ? '' : 's'} awaiting approval
+              </span>
+            </div>
+            <span className="shrink-0 text-xs font-bold text-amber-800 underline">Review</span>
+          </button>
+        )}
 
         {/* Locked Accounts Alert Chip */}
         {stats && stats.lockedCount > 0 && (
@@ -78,7 +110,7 @@ export function AdminDashboardPage() {
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
             Quick Actions
           </h2>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             <Button
               variant="primary"
               fullWidth
@@ -102,6 +134,14 @@ export function AdminDashboardPage() {
               onClick={() => setUploadMarksOpen(true)}
             >
               Upload Marks
+            </Button>
+            <Button
+              variant="outline"
+              fullWidth
+              leftIcon={<CalendarOff className="h-4 w-4" />}
+              onClick={() => navigate('/admin/leaves')}
+            >
+              Teacher Leaves
             </Button>
           </div>
         </section>

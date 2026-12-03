@@ -5,6 +5,7 @@ import {
   Award,
   Bell,
   CalendarCheck,
+  CalendarOff,
   ClipboardCheck,
   Download,
   FileSpreadsheet,
@@ -124,6 +125,7 @@ export function AppShell({
 
   const adminMoreNav: NavItem[] = [
     { to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount },
+    { to: '/admin/leaves', label: 'Teacher Leaves', icon: CalendarOff },
     { to: '/admin/locked', label: 'Locked Accounts', icon: Lock },
     { to: '/admin/roles', label: 'Teacher Roles', icon: Tags },
     { to: '/admin/logs?tab=uploads', label: 'Upload Logs', icon: FileSpreadsheet },
@@ -135,6 +137,7 @@ export function AppShell({
   const teacherNav: NavItem[] = [
     { to: '/teacher', label: 'Home', icon: Home, end: true },
     { to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount },
+    { to: '/teacher/leave', label: 'Leave', icon: CalendarOff },
     { to: '/students', label: 'Students', icon: GraduationCap },
     { to: '/marks', label: 'Marks', icon: ClipboardCheck },
     { to: '/profile', label: 'Profile', icon: User },

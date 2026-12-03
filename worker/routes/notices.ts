@@ -796,6 +796,69 @@ export async function handleNoticeRoutes(
     });
   }
 
+  // Admin: bulk delete notices (expired or all)
+  if (path === '/api/v1/notices/bulk-delete' && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{ scope?: string }>(request);
+    const scope = body.scope === 'expired' ? 'expired' : body.scope === 'all' ? 'all' : null;
+    if (!scope) {
+      throw new HttpError(400, "Scope must be 'expired' or 'all'.");
+    }
+
+    const nowIso = new Date().toISOString();
+    const targetRows =
+      scope === 'expired'
+        ? await env.DB.prepare(
+            `SELECT id, attachment_r2_key FROM notices
+             WHERE deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?`
+          )
+            .bind(nowIso)
+            .all<{ id: string; attachment_r2_key: string | null }>()
+        : await env.DB.prepare(
+            `SELECT id, attachment_r2_key FROM notices WHERE deleted_at IS NULL`
+          ).all<{ id: string; attachment_r2_key: string | null }>();
+
+    const deletedCount = targetRows.results.length;
+    if (deletedCount === 0) {
+      return json({ ok: true, deletedCount: 0 });
+    }
+
+    if (scope === 'expired') {
+      await env.DB.prepare(
+        `UPDATE notices SET deleted_at = ?, updated_at = ?
+         WHERE deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?`
+      )
+        .bind(nowIso, nowIso, nowIso)
+        .run();
+    } else {
+      await env.DB.prepare(
+        `UPDATE notices SET deleted_at = ?, updated_at = ? WHERE deleted_at IS NULL`
+      )
+        .bind(nowIso, nowIso)
+        .run();
+    }
+
+    if (env.ATTACHMENTS) {
+      await Promise.allSettled(
+        targetRows.results
+          .map((r) => r.attachment_r2_key)
+          .filter((key): key is string => Boolean(key))
+          .map((key) => env.ATTACHMENTS!.delete(key))
+      );
+    }
+
+    await recordAdminAction(
+      env.DB,
+      admin.id,
+      'NOTICES_BULK_DELETED',
+      null,
+      scope === 'expired' ? 'Expired notices' : 'All notices',
+      { scope, deletedCount }
+    );
+
+    return json({ ok: true, deletedCount });
+  }
+
   // Single notice GET / PATCH / DELETE
   const singleMatch = path.match(/^\/api\/v1\/notices\/([^/]+)$/);
   if (singleMatch) {
@@ -970,6 +1033,10 @@ export async function handleNoticeRoutes(
       await env.DB.prepare('UPDATE notices SET deleted_at = ?, updated_at = ? WHERE id = ?')
         .bind(now, now, noticeId)
         .run();
+
+      if (existing.attachment_r2_key && env.ATTACHMENTS) {
+        await env.ATTACHMENTS.delete(existing.attachment_r2_key).catch(() => {});
+      }
 
       await recordAdminAction(env.DB, user.id, 'NOTICE_DELETED', null, existing.title, {
         noticeId,

@@ -1,14 +1,17 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { AppShell } from '../../components/layout/AppShell';
-import { LatestNoticesWidget } from '../../components/notices/LatestNoticesWidget';
+import { LatestNoticesWidget, NoticeBellButton } from '../../components/notices/LatestNoticesWidget';
 import { StudentMarksMatrix } from '../../components/students/StudentMarksMatrix';
 import { Badge } from '../../components/ui/Badge';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 
 export function StudentMarksPage() {
+  const [noticesOpen, setNoticesOpen] = useState(false);
+
   const query = useQuery({
     queryKey: queryKeys.myStudentMarks,
     queryFn: () => api.getMyStudentMarks(),
@@ -20,10 +23,13 @@ export function StudentMarksPage() {
     <AppShell
       title="My Marks"
       subtitle={data ? `${data.student.rollNumber} · ${data.student.program} (Year ${data.student.year})` : 'BSc Nursing · 1st Year'}
+      headerRight={
+        <NoticeBellButton open={noticesOpen} onToggle={() => setNoticesOpen((v) => !v)} />
+      }
     >
       <div className="space-y-4">
+        {noticesOpen && <LatestNoticesWidget onClose={() => setNoticesOpen(false)} />}
         <CollegeBanner compact />
-        <LatestNoticesWidget />
       {query.isLoading ? (
         <LoadingSkeleton rows={3} />
       ) : query.isError ? (

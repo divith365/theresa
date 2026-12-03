@@ -1,10 +1,12 @@
 import * as mock from '../mock/store';
 import type {
   AdminActionLog,
+  AdminLeaveRecord,
   AdminStats,
   AuthSession,
   BulkConfirmResult,
   Exam,
+  LeaveBalance,
   LockedUserItem,
   LoginLog,
   MarksBulkPreview,
@@ -21,7 +23,10 @@ import type {
   StudentRecord,
   Subject,
   TeacherBulkPreview,
+  TeacherLeaveAllocation,
+  TeacherLeaveRecord,
   TeacherProfile,
+  TodayLeaveResponse,
   UploadLog,
 } from '../types';
 
@@ -551,6 +556,14 @@ export const api = {
       ? runMock(() => mock.apiDeleteNotice(id))
       : http<void>(`/api/v1/notices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
+  bulkDeleteNotices: (scope: 'expired' | 'all'): Promise<{ deletedCount: number }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiBulkDeleteNotices(scope))
+      : http<{ deletedCount: number }>('/api/v1/notices/bulk-delete', {
+          method: 'POST',
+          body: JSON.stringify({ scope }),
+        }),
+
   getNoticeReads: (id: string): Promise<NoticeReadsResponse> =>
     USE_MOCK
       ? runMock(() => mock.apiGetNoticeReads(id))
@@ -576,5 +589,74 @@ export const api = {
       : http<{ ok: boolean }>('/api/v1/push/unsubscribe', {
           method: 'POST',
           body: JSON.stringify({ endpoint }),
+        }),
+
+  // Teacher Leaves (Teacher & Admin only)
+  getTodayLeaves: (): Promise<TodayLeaveResponse> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetTodayLeaves())
+      : http<TodayLeaveResponse>('/api/v1/leaves/today'),
+
+  getMyLeaves: (): Promise<{ balance: LeaveBalance; items: TeacherLeaveRecord[] }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetMyLeaves())
+      : http<{ balance: LeaveBalance; items: TeacherLeaveRecord[] }>('/api/v1/me/leaves'),
+
+  applyLeave: (input: {
+    startDate: string;
+    endDate: string;
+    reason?: string;
+  }): Promise<TeacherLeaveRecord> =>
+    USE_MOCK
+      ? runMock(() => mock.apiApplyLeave(input))
+      : http<TeacherLeaveRecord>('/api/v1/me/leaves', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }),
+
+  cancelLeave: (id: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiCancelLeave(id))
+      : http<void>(`/api/v1/me/leaves/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+
+  getAdminLeaves: (status?: string): Promise<AdminLeaveRecord[]> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetAdminLeaves(status));
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return http<AdminLeaveRecord[]>(`/api/v1/admin/leaves${qs}`);
+  },
+
+  getAdminLeaveAllocations: (): Promise<TeacherLeaveAllocation[]> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetAdminLeaveAllocations())
+      : http<TeacherLeaveAllocation[]>('/api/v1/admin/leave-allocations'),
+
+  updateTeacherLeaveAllocation: (
+    teacherId: string,
+    allocatedDays: number
+  ): Promise<{ teacherId: string } & LeaveBalance> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateTeacherLeaveAllocation(teacherId, allocatedDays))
+      : http<{ teacherId: string } & LeaveBalance>(
+          `/api/v1/admin/leave-allocations/${encodeURIComponent(teacherId)}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ allocatedDays }),
+          }
+        ),
+
+  approveLeave: (id: string, reason?: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiApproveLeave(id, reason))
+      : http<void>(`/api/v1/admin/leaves/${encodeURIComponent(id)}/approve`, {
+          method: 'POST',
+          body: JSON.stringify({ reason: reason ?? null }),
+        }),
+
+  declineLeave: (id: string, reason?: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiDeclineLeave(id, reason))
+      : http<void>(`/api/v1/admin/leaves/${encodeURIComponent(id)}/decline`, {
+          method: 'POST',
+          body: JSON.stringify({ reason: reason ?? null }),
         }),
 };

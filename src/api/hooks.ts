@@ -24,6 +24,10 @@ export const queryKeys = {
   notice: (id: string) => ['notices', 'detail', id] as const,
   noticeReads: (id: string) => ['notices', 'reads', id] as const,
   unreadNoticeCount: ['notices', 'unread-count'] as const,
+  myLeaves: ['leaves', 'me'] as const,
+  todayLeaves: ['leaves', 'today'] as const,
+  adminLeaves: (status?: string) => ['leaves', 'admin', status ?? 'ALL'] as const,
+  adminLeaveAllocations: ['leaves', 'admin', 'allocations'] as const,
 };
 
 export function useExamsAndSubjects(year = 1) {

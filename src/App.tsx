@@ -7,12 +7,14 @@ import type { UserType } from './types';
 
 import { LoginPage } from './pages/auth/LoginPage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
+import { AdminLeavesPage } from './pages/admin/AdminLeavesPage';
 import { TeachersPage } from './pages/admin/TeachersPage';
 import { TeacherDetailPage } from './pages/admin/TeacherDetailPage';
 import { RolesPage } from './pages/admin/RolesPage';
 import { LockedAccountsPage } from './pages/admin/LockedAccountsPage';
 import { LogsPage } from './pages/admin/LogsPage';
 import { TeacherDashboardPage } from './pages/teacher/TeacherDashboardPage';
+import { TeacherLeavePage } from './pages/teacher/TeacherLeavePage';
 import { StudentsPage } from './pages/shared/StudentsPage';
 import { StudentDetailPage } from './pages/shared/StudentDetailPage';
 import { MarksPage } from './pages/shared/MarksPage';
@@ -89,12 +91,16 @@ const router = createBrowserRouter([
       { path: '/admin/roles', element: <RolesPage /> },
       { path: '/admin/locked', element: <LockedAccountsPage /> },
       { path: '/admin/logs', element: <LogsPage /> },
+      { path: '/admin/leaves', element: <AdminLeavesPage /> },
     ],
   },
-  // Teacher-only home
+  // Teacher-only routes
   {
     element: <RequireRole allowed={['TEACHER']} />,
-    children: [{ path: '/teacher', element: <TeacherDashboardPage /> }],
+    children: [
+      { path: '/teacher', element: <TeacherDashboardPage /> },
+      { path: '/teacher/leave', element: <TeacherLeavePage /> },
+    ],
   },
   // Shared Admin + Teacher routes
   {

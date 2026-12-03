@@ -358,3 +358,65 @@ export interface NoticePayload {
   notifyAgain?: boolean;
 }
 
+export type LeaveStatus = 'PENDING' | 'APPROVED' | 'DECLINED' | 'CANCELLED';
+
+export interface LeaveBalance {
+  allocatedDays: number;
+  approvedUsedDays: number;
+  pendingDays: number;
+  availableDays: number;
+}
+
+export interface TeacherLeaveRecord {
+  id: string;
+  startDate: string;
+  endDate: string;
+  daysCount: number;
+  reason: string | null;
+  status: LeaveStatus;
+  adminReason: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminLeaveRecord extends TeacherLeaveRecord {
+  teacherId: string;
+  userId: string;
+  teacherName: string;
+  teacherPhone: string;
+  roleLabelName: string | null;
+  allocatedDays: number;
+  approvedUsedDays: number;
+  availableDays: number;
+}
+
+export interface TeacherLeaveAllocation {
+  teacherId: string;
+  userId: string;
+  name: string;
+  phone: string;
+  roleLabelName: string | null;
+  allocatedDays: number;
+  approvedUsedDays: number;
+  pendingDays: number;
+  availableDays: number;
+}
+
+export interface TodayLeaveItem {
+  leaveId: string;
+  teacherId: string;
+  userId: string;
+  teacherName: string;
+  roleLabelName: string | null;
+  startDate: string;
+  endDate: string;
+  daysCount: number;
+}
+
+export interface TodayLeaveResponse {
+  today: string;
+  items: TodayLeaveItem[];
+}
+
+

@@ -1,10 +1,12 @@
 import {
   type AccountStatus,
   type AdminActionLog,
+  type AdminLeaveRecord,
   type AdminStats,
   type AuthSession,
   type BulkConfirmResult,
   type Exam,
+  type LeaveBalance,
   type LockedUserItem,
   type LoginLog,
   type LoginResult,
@@ -26,7 +28,10 @@ import {
   type Subject,
   type TeacherBulkPreview,
   type TeacherBulkPreviewRow,
+  type TeacherLeaveAllocation,
+  type TeacherLeaveRecord,
   type TeacherProfile,
+  type TodayLeaveResponse,
   type UploadLog,
   type UploadRowError,
   type UserRecord,
@@ -2171,6 +2176,37 @@ export async function apiDeleteNotice(id: string): Promise<void> {
   saveDb(db);
 }
 
+export async function apiBulkDeleteNotices(scope: 'expired' | 'all'): Promise<{ deletedCount: number }> {
+  const { db, session } = requireSession(['ADMIN']);
+  const list = loadMockNotices();
+  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  let deletedCount = 0;
+  for (const n of list) {
+    if (n.deletedAt) continue;
+    const isExpired = Boolean(n.expiresAt && new Date(n.expiresAt).getTime() <= nowMs);
+    if (scope === 'all' || (scope === 'expired' && isExpired)) {
+      n.deletedAt = now;
+      deletedCount += 1;
+    }
+  }
+  if (deletedCount > 0) {
+    saveMockNotices(list);
+    db.adminActionLogs.unshift({
+      id: uid('aal'),
+      adminId: session.userId,
+      adminName: session.name,
+      action: 'NOTICES_BULK_DELETED',
+      targetUserId: null,
+      targetName: scope === 'expired' ? 'Expired notices' : 'All notices',
+      createdAt: now,
+      details: { scope, deletedCount },
+    });
+    saveDb(db);
+  }
+  return { deletedCount };
+}
+
 export async function apiGetNoticeReads(id: string): Promise<NoticeReadsResponse> {
   const { db, session } = requireSession(['ADMIN', 'TEACHER']);
   const n = loadMockNotices().find((item) => item.id === id);
@@ -2218,5 +2254,268 @@ export async function apiGetNoticeAudienceCount(
   else if (audienceType === 'ALL_STUDENTS') count = db.students.length;
   else count = db.students.filter((s) => s.year === audienceYear).length;
   return { count, audienceType, audienceYear: audienceYear ?? null };
+}
+
+// Mock Teacher Leaves (for VITE_USE_MOCK=true)
+const MOCK_LEAVES_KEY = 'theresa_mock_leaves_v1';
+const MOCK_LEAVE_ALLOC_KEY = 'theresa_mock_leave_alloc_v1';
+
+interface MockLeaveItem extends TeacherLeaveRecord {
+  teacherId: string;
+  userId: string;
+}
+
+function loadMockLeaveAllocs(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(MOCK_LEAVE_ALLOC_KEY);
+    if (raw) return JSON.parse(raw) as Record<string, number>;
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+function loadMockLeaves(): MockLeaveItem[] {
+  try {
+    const raw = localStorage.getItem(MOCK_LEAVES_KEY);
+    if (raw) return JSON.parse(raw) as MockLeaveItem[];
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export async function apiGetTodayLeaves(): Promise<TodayLeaveResponse> {
+  const { db } = requireSession(['TEACHER', 'ADMIN']);
+  const today = getISTDateKey(new Date().toISOString());
+  const items = loadMockLeaves()
+    .filter((l) => l.status === 'APPROVED' && l.startDate <= today && l.endDate >= today)
+    .map((l) => {
+      const t = db.teachers.find((x) => x.id === l.teacherId);
+      const role = db.roleLabels.find((r) => r.id === t?.roleLabelId);
+      return {
+        leaveId: l.id,
+        teacherId: l.teacherId,
+        userId: l.userId,
+        teacherName: t?.name ?? 'Teacher',
+        roleLabelName: role?.name ?? null,
+        startDate: l.startDate,
+        endDate: l.endDate,
+        daysCount: l.daysCount,
+      };
+    });
+  return { today, items };
+}
+
+export async function apiGetMyLeaves(): Promise<{
+  balance: LeaveBalance;
+  items: TeacherLeaveRecord[];
+}> {
+  const { db, session } = requireSession(['TEACHER']);
+  const t = db.teachers.find((x) => x.userId === session.userId);
+  if (!t) throw new ApiError(404, 'Teacher not found.');
+  const allocs = loadMockLeaveAllocs();
+  const allocatedDays = allocs[t.id] ?? 12;
+  const mine = loadMockLeaves().filter((l) => l.teacherId === t.id);
+  const approvedUsedDays = mine
+    .filter((l) => l.status === 'APPROVED')
+    .reduce((s, l) => s + l.daysCount, 0);
+  const pendingDays = mine
+    .filter((l) => l.status === 'PENDING')
+    .reduce((s, l) => s + l.daysCount, 0);
+  return {
+    balance: {
+      allocatedDays,
+      approvedUsedDays,
+      pendingDays,
+      availableDays: Math.max(0, allocatedDays - approvedUsedDays),
+    },
+    items: mine,
+  };
+}
+
+export async function apiApplyLeave(input: {
+  startDate: string;
+  endDate: string;
+  reason?: string;
+}): Promise<TeacherLeaveRecord> {
+  const { db, session } = requireSession(['TEACHER']);
+  const t = db.teachers.find((x) => x.userId === session.userId);
+  if (!t) throw new ApiError(404, 'Teacher not found.');
+  const daysCount =
+    Math.floor((Date.parse(input.endDate) - Date.parse(input.startDate)) / 86400000) + 1;
+  if (Number.isNaN(daysCount) || daysCount <= 0) {
+    throw new ApiError(400, 'End date cannot be earlier than start date.');
+  }
+  if (daysCount > 60) {
+    throw new ApiError(400, 'A single leave request cannot exceed 60 days.');
+  }
+  const allocs = loadMockLeaveAllocs();
+  const allocatedDays = allocs[t.id] ?? 12;
+  const list = loadMockLeaves();
+  const approvedUsedDays = list
+    .filter((l) => l.teacherId === t.id && l.status === 'APPROVED')
+    .reduce((s, l) => s + l.daysCount, 0);
+  const availableDays = Math.max(0, allocatedDays - approvedUsedDays);
+  if (daysCount > availableDays) {
+    throw new ApiError(
+      400,
+      `Insufficient leave balance (${availableDays} day(s) available, ${daysCount} requested).`
+    );
+  }
+  const overlap = list.find(
+    (l) =>
+      l.teacherId === t.id &&
+      (l.status === 'PENDING' || l.status === 'APPROVED') &&
+      !(l.endDate < input.startDate || l.startDate > input.endDate)
+  );
+  if (overlap) {
+    throw new ApiError(
+      409,
+      `You already have a pending or approved leave covering ${overlap.startDate} to ${overlap.endDate}.`
+    );
+  }
+  const now = new Date().toISOString();
+  const created: MockLeaveItem = {
+    id: uid('tlv'),
+    teacherId: t.id,
+    userId: session.userId,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    daysCount,
+    reason: input.reason?.trim() || null,
+    status: 'PENDING',
+    adminReason: null,
+    reviewedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  list.unshift(created);
+  localStorage.setItem(MOCK_LEAVES_KEY, JSON.stringify(list));
+  return created;
+}
+
+export async function apiCancelLeave(id: string): Promise<void> {
+  const { session } = requireSession(['TEACHER']);
+  const list = loadMockLeaves();
+  const item = list.find((l) => l.id === id && l.userId === session.userId);
+  if (!item || item.status !== 'PENDING') throw new ApiError(400, 'Cannot cancel.');
+  item.status = 'CANCELLED';
+  item.updatedAt = new Date().toISOString();
+  localStorage.setItem(MOCK_LEAVES_KEY, JSON.stringify(list));
+}
+
+export async function apiGetAdminLeaves(status = 'ALL'): Promise<AdminLeaveRecord[]> {
+  const { db } = requireSession(['ADMIN']);
+  const allocs = loadMockLeaveAllocs();
+  const list = loadMockLeaves();
+  return list
+    .filter((l) => (status === 'ALL' ? true : l.status === status))
+    .map((l) => {
+      const t = db.teachers.find((x) => x.id === l.teacherId);
+      const u = db.users.find((x) => x.id === l.userId);
+      const role = db.roleLabels.find((r) => r.id === t?.roleLabelId);
+      const allocatedDays = allocs[l.teacherId] ?? 12;
+      const approvedUsedDays = list
+        .filter((x) => x.teacherId === l.teacherId && x.status === 'APPROVED')
+        .reduce((s, x) => s + x.daysCount, 0);
+      return {
+        ...l,
+        teacherName: t?.name ?? 'Teacher',
+        teacherPhone: u?.phone ?? '',
+        roleLabelName: role?.name ?? null,
+        allocatedDays,
+        approvedUsedDays,
+        availableDays: Math.max(0, allocatedDays - approvedUsedDays),
+      };
+    });
+}
+
+export async function apiGetAdminLeaveAllocations(): Promise<TeacherLeaveAllocation[]> {
+  const { db } = requireSession(['ADMIN']);
+  const allocs = loadMockLeaveAllocs();
+  const list = loadMockLeaves();
+  return db.teachers.map((t) => {
+    const u = db.users.find((x) => x.id === t.userId);
+    const role = db.roleLabels.find((r) => r.id === t.roleLabelId);
+    const allocatedDays = allocs[t.id] ?? 12;
+    const approvedUsedDays = list
+      .filter((x) => x.teacherId === t.id && x.status === 'APPROVED')
+      .reduce((s, x) => s + x.daysCount, 0);
+    const pendingDays = list
+      .filter((x) => x.teacherId === t.id && x.status === 'PENDING')
+      .reduce((s, x) => s + x.daysCount, 0);
+    return {
+      teacherId: t.id,
+      userId: t.userId,
+      name: t.name,
+      phone: u?.phone ?? '',
+      roleLabelName: role?.name ?? null,
+      allocatedDays,
+      approvedUsedDays,
+      pendingDays,
+      availableDays: Math.max(0, allocatedDays - approvedUsedDays),
+    };
+  });
+}
+
+export async function apiUpdateTeacherLeaveAllocation(
+  teacherId: string,
+  allocatedDays: number
+): Promise<{ teacherId: string } & LeaveBalance> {
+  requireSession(['ADMIN']);
+  const allocs = loadMockLeaveAllocs();
+  allocs[teacherId] = allocatedDays;
+  localStorage.setItem(MOCK_LEAVE_ALLOC_KEY, JSON.stringify(allocs));
+  const list = loadMockLeaves().filter((l) => l.teacherId === teacherId);
+  const approvedUsedDays = list
+    .filter((l) => l.status === 'APPROVED')
+    .reduce((s, l) => s + l.daysCount, 0);
+  const pendingDays = list
+    .filter((l) => l.status === 'PENDING')
+    .reduce((s, l) => s + l.daysCount, 0);
+  return {
+    teacherId,
+    allocatedDays,
+    approvedUsedDays,
+    pendingDays,
+    availableDays: Math.max(0, allocatedDays - approvedUsedDays),
+  };
+}
+
+export async function apiApproveLeave(id: string, reason?: string): Promise<void> {
+  requireSession(['ADMIN']);
+  const list = loadMockLeaves();
+  const item = list.find((l) => l.id === id);
+  if (!item || item.status !== 'PENDING') throw new ApiError(400, 'Cannot approve.');
+  const allocs = loadMockLeaveAllocs();
+  const allocatedDays = allocs[item.teacherId] ?? 12;
+  const approvedUsedDays = list
+    .filter((l) => l.teacherId === item.teacherId && l.status === 'APPROVED')
+    .reduce((s, l) => s + l.daysCount, 0);
+  const availableDays = Math.max(0, allocatedDays - approvedUsedDays);
+  if (item.daysCount > availableDays) {
+    throw new ApiError(
+      409,
+      `Insufficient leave balance (${availableDays} available, ${item.daysCount} requested).`
+    );
+  }
+  item.status = 'APPROVED';
+  item.adminReason = reason?.trim() || null;
+  item.reviewedAt = new Date().toISOString();
+  item.updatedAt = item.reviewedAt;
+  localStorage.setItem(MOCK_LEAVES_KEY, JSON.stringify(list));
+}
+
+export async function apiDeclineLeave(id: string, reason?: string): Promise<void> {
+  requireSession(['ADMIN']);
+  const list = loadMockLeaves();
+  const item = list.find((l) => l.id === id);
+  if (!item || item.status !== 'PENDING') throw new ApiError(400, 'Cannot decline.');
+  item.status = 'DECLINED';
+  item.adminReason = reason?.trim() || null;
+  item.reviewedAt = new Date().toISOString();
+  item.updatedAt = item.reviewedAt;
+  localStorage.setItem(MOCK_LEAVES_KEY, JSON.stringify(list));
 }
 

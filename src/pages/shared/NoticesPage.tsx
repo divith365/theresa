@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, Plus, RefreshCw } from 'lucide-react';
+import { Bell, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
@@ -8,20 +8,27 @@ import { NoticeCard } from '../../components/notices/NoticeCard';
 import { NoticeFormModal } from '../../components/notices/NoticeFormModal';
 import { NoticeReadsModal } from '../../components/notices/NoticeReadsModal';
 import { Button } from '../../components/ui/Button';
+import { ConfirmDialog } from '../../components/ui/Modal';
 import { EmptyState, ErrorBanner, LoadingSkeleton, Pagination } from '../../components/ui/States';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import type { NoticeRecord } from '../../types';
 
 export function NoticesPage() {
   const { session } = useAuth();
+  const { showToast } = useToast();
   const queryClient = useQueryClient();
 
-  const canPost = session?.userType === 'ADMIN' || session?.userType === 'TEACHER';
+  const isAdmin = session?.userType === 'ADMIN';
+  const canPost = isAdmin || session?.userType === 'TEACHER';
 
   const [filter, setFilter] = useState<'all' | 'mine'>('all');
   const [page, setPage] = useState(1);
   const [composeOpen, setComposeOpen] = useState(false);
   const [readsTarget, setReadsTarget] = useState<NoticeRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<NoticeRecord | null>(null);
+  const [bulkScope, setBulkScope] = useState<'expired' | 'all' | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Pull-to-refresh touch state
   const touchStartY = useRef<number | null>(null);
@@ -37,6 +44,48 @@ export function NoticesPage() {
       noticesQuery.refetch(),
       queryClient.invalidateQueries({ queryKey: queryKeys.unreadNoticeCount }),
     ]);
+  };
+
+  const handleDeleteSingle = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await api.deleteNotice(deleteTarget.id);
+      void queryClient.invalidateQueries({ queryKey: ['notices'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast('Notice deleted.');
+      setDeleteTarget(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to delete notice.', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (!bulkScope) return;
+    setDeleting(true);
+    try {
+      const res = await api.bulkDeleteNotices(bulkScope);
+      void queryClient.invalidateQueries({ queryKey: ['notices'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      if (res.deletedCount === 0) {
+        showToast(
+          bulkScope === 'expired' ? 'No expired notices to delete.' : 'No notices to delete.',
+          'info'
+        );
+      } else {
+        showToast(
+          `Deleted ${res.deletedCount} ${bulkScope === 'expired' ? 'expired ' : ''}notice${res.deletedCount === 1 ? '' : 's'}.`
+        );
+      }
+      setPage(1);
+      setBulkScope(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to delete notices.', 'error');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const onTouchStart = (e: React.TouchEvent) => {
@@ -103,9 +152,9 @@ export function NoticesPage() {
           </div>
         )}
 
-        {/* Filter bar for Admin / Teacher */}
+        {/* Filter bar & Admin cleanup controls */}
         {canPost && (
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
               <button
                 type="button"
@@ -132,6 +181,27 @@ export function NoticesPage() {
                 My Notices
               </button>
             </div>
+
+            {isAdmin && data && data.total > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBulkScope('expired')}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5 text-slate-500" />
+                  Clear Expired
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkScope('all')}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete All
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -163,6 +233,7 @@ export function NoticesPage() {
                 key={notice.id}
                 notice={notice}
                 onOpenReads={(n) => setReadsTarget(n)}
+                onDelete={notice.canDelete ? (n) => setDeleteTarget(n) : undefined}
               />
             ))}
 
@@ -196,6 +267,34 @@ export function NoticesPage() {
         noticeId={readsTarget?.id ?? null}
         noticeTitle={readsTarget?.title}
         onClose={() => setReadsTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => void handleDeleteSingle()}
+        title="Delete Notice"
+        description={
+          deleteTarget
+            ? `Delete "${deleteTarget.title}"? It will no longer be visible to students or teachers.`
+            : ''
+        }
+        confirmLabel="Delete Notice"
+        loading={deleting}
+      />
+
+      <ConfirmDialog
+        open={bulkScope !== null}
+        onClose={() => setBulkScope(null)}
+        onConfirm={() => void handleBulkDelete()}
+        title={bulkScope === 'expired' ? 'Clear Expired Notices' : 'Delete All Notices'}
+        description={
+          bulkScope === 'expired'
+            ? 'Delete all expired notices permanently from the notice board?'
+            : 'Delete all active and expired notices? Students and teachers will no longer see any existing notices.'
+        }
+        confirmLabel={bulkScope === 'expired' ? 'Clear Expired' : 'Delete All'}
+        loading={deleting}
       />
     </AppShell>
   );
