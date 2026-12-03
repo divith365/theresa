@@ -1,6 +1,15 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, CalendarOff, Plus, ShieldOff, Users, XCircle } from 'lucide-react';
+import {
+  CalendarDays,
+  CalendarOff,
+  ChevronDown,
+  ChevronUp,
+  Plus,
+  ShieldOff,
+  Users,
+  XCircle,
+} from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
@@ -11,7 +20,13 @@ import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/St
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import type { LeaveStatus, TeacherLeaveRecord } from '../../types';
-import { formatISTShort, getISTDateKey } from '../../utils/date';
+import {
+  calculateLeaveDays,
+  formatHolidayDate,
+  formatISTShort,
+  getISTDateKey,
+  WEEKDAY_OPTIONS,
+} from '../../utils/date';
 
 function LeaveStatusBadge({ status }: { status: LeaveStatus }) {
   if (status === 'APPROVED') return <Badge tone="emerald">Approved</Badge>;
@@ -20,20 +35,13 @@ function LeaveStatusBadge({ status }: { status: LeaveStatus }) {
   return <Badge tone="slate">Cancelled</Badge>;
 }
 
-function calcDaysBetween(start: string, end: string): number {
-  if (!start || !end) return 0;
-  const s = Date.parse(`${start}T00:00:00Z`);
-  const e = Date.parse(`${end}T00:00:00Z`);
-  if (Number.isNaN(s) || Number.isNaN(e) || e < s) return 0;
-  return Math.floor((e - s) / 86_400_000) + 1;
-}
-
 export function TeacherLeavePage() {
   const { session } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
   const todayIST = getISTDateKey(new Date().toISOString());
+  const currentYear = Number(todayIST.slice(0, 4)) || new Date().getFullYear();
 
   const [applyOpen, setApplyOpen] = useState(false);
   const [startDate, setStartDate] = useState(todayIST);
@@ -41,6 +49,9 @@ export function TeacherLeavePage() {
   const [reason, setReason] = useState('');
   const [applyError, setApplyError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const [holidaysExpanded, setHolidaysExpanded] = useState(false);
+  const [holidayYear, setHolidayYear] = useState<number>(currentYear);
 
   const [cancelTarget, setCancelTarget] = useState<TeacherLeaveRecord | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -60,13 +71,59 @@ export function TeacherLeavePage() {
     enabled: leaveEnabled,
   });
 
+  const holidaysQuery = useQuery({
+    queryKey: queryKeys.leaveHolidays(holidayYear),
+    queryFn: () => api.getLeaveHolidays(holidayYear),
+    enabled: leaveEnabled,
+  });
+
+  const startYear = startDate ? Number(startDate.slice(0, 4)) : holidayYear;
+  const endYear = endDate ? Number(endDate.slice(0, 4)) : holidayYear;
+
+  const extraStartHolidaysQuery = useQuery({
+    queryKey: queryKeys.leaveHolidays(startYear),
+    queryFn: () => api.getLeaveHolidays(startYear),
+    enabled: leaveEnabled && applyOpen && startYear !== holidayYear && !Number.isNaN(startYear),
+  });
+
+  const extraEndHolidaysQuery = useQuery({
+    queryKey: queryKeys.leaveHolidays(endYear),
+    queryFn: () => api.getLeaveHolidays(endYear),
+    enabled:
+      leaveEnabled &&
+      applyOpen &&
+      endYear !== holidayYear &&
+      endYear !== startYear &&
+      !Number.isNaN(endYear),
+  });
+
   const balance = myLeavesQuery.data?.balance;
   const items = myLeavesQuery.data?.items ?? [];
   const otherTeachersOnLeaveToday = (todayLeavesQuery.data?.items ?? []).filter(
     (item) => item.userId !== session?.userId
   );
 
-  const requestedDays = calcDaysBetween(startDate, endDate);
+  const weeklyOffDays = holidaysQuery.data?.weeklyOffDays ?? [0];
+  const holidayItems = holidaysQuery.data?.items ?? [];
+
+  const allKnownHolidayDates = useMemo(() => {
+    const dates = new Set<string>();
+    for (const h of holidayItems) dates.add(h.holidayDate);
+    for (const h of extraStartHolidaysQuery.data?.items ?? []) dates.add(h.holidayDate);
+    for (const h of extraEndHolidaysQuery.data?.items ?? []) dates.add(h.holidayDate);
+    return dates;
+  }, [holidayItems, extraStartHolidaysQuery.data?.items, extraEndHolidaysQuery.data?.items]);
+
+  const leaveDayStats = calculateLeaveDays(startDate, endDate, weeklyOffDays, allKnownHolidayDates);
+  const requestedDays = leaveDayStats.chargeableDays;
+
+  const weeklyOffLabel =
+    weeklyOffDays.length === 0
+      ? 'None'
+      : weeklyOffDays
+          .map((d) => WEEKDAY_OPTIONS.find((w) => w.day === d)?.label ?? '')
+          .filter(Boolean)
+          .join(', ');
 
   const openApplyModal = () => {
     setStartDate(todayIST);
@@ -83,8 +140,18 @@ export function TeacherLeavePage() {
       setApplyError('Please choose both start and end dates.');
       return;
     }
-    if (requestedDays <= 0) {
+    if (leaveDayStats.calendarDays <= 0) {
       setApplyError('End date cannot be earlier than start date.');
+      return;
+    }
+    if (leaveDayStats.calendarDays > 90) {
+      setApplyError('A single leave request cannot span more than 90 calendar days.');
+      return;
+    }
+    if (requestedDays <= 0) {
+      setApplyError(
+        'Selected dates fall entirely on weekly off days or published holidays (0 working days).'
+      );
       return;
     }
     if (balance && requestedDays > balance.availableDays) {
@@ -208,6 +275,87 @@ export function TeacherLeavePage() {
             </Button>
           </section>
         ) : null}
+
+        {/* Expandable Yearly Holiday List */}
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <button
+            type="button"
+            aria-expanded={holidaysExpanded}
+            onClick={() => setHolidaysExpanded((prev) => !prev)}
+            className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-slate-50"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <CalendarDays className="h-4 w-4 shrink-0 text-teal-700" />
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900">
+                  Yearly Holiday List ({holidayYear})
+                </p>
+                <p className="truncate text-xs text-slate-500">
+                  {holidayItems.length} published {holidayItems.length === 1 ? 'holiday' : 'holidays'} · Weekly Off:{' '}
+                  {weeklyOffLabel}
+                </p>
+              </div>
+            </div>
+            {holidaysExpanded ? (
+              <ChevronUp className="h-4 w-4 shrink-0 text-slate-500" />
+            ) : (
+              <ChevronDown className="h-4 w-4 shrink-0 text-slate-500" />
+            )}
+          </button>
+
+          {holidaysExpanded && (
+            <div className="border-t border-slate-100 px-4 py-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-500">
+                  Weekly Off (<span className="font-semibold text-slate-700">{weeklyOffLabel}</span>) &
+                  holidays below are excluded from leave day counts.
+                </p>
+                <select
+                  aria-label="Select holiday list year"
+                  value={holidayYear}
+                  onChange={(e) => setHolidayYear(Number(e.target.value))}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:outline-none"
+                >
+                  {[currentYear - 1, currentYear, currentYear + 1, currentYear + 2].map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {holidaysQuery.isLoading ? (
+                <LoadingSkeleton rows={2} />
+              ) : holidaysQuery.isError ? (
+                <ErrorBanner
+                  message={holidaysQuery.error?.message ?? 'Failed to load holiday list.'}
+                  onRetry={() => void holidaysQuery.refetch()}
+                />
+              ) : holidayItems.length === 0 ? (
+                <p className="rounded-xl bg-slate-50 px-3.5 py-3 text-xs text-slate-500">
+                  No holidays have been published by the admin for {holidayYear}.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">
+                  {holidayItems.map((h) => (
+                    <div
+                      key={h.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-900">{h.name}</p>
+                        <p className="text-xs text-slate-500">{formatHolidayDate(h.holidayDate)}</p>
+                      </div>
+                      <Badge tone={h.category === 'GOVT' ? 'amber' : 'teal'}>
+                        {h.category === 'GOVT' ? 'Govt Holiday' : 'College Holiday'}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
 
         {/* Other Teachers on Leave Today */}
         <section className="space-y-2">
@@ -370,15 +518,28 @@ export function TeacherLeavePage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs font-medium text-teal-900">
-            Duration:{' '}
-            <span className="font-bold">
-              {requestedDays} {requestedDays === 1 ? 'day' : 'days'}
-            </span>
-            {balance && requestedDays > 0 && (
-              <span className="ml-2 text-teal-700">
-                (Balance after approval: {Math.max(0, balance.availableDays - requestedDays)} days)
+          <div className="rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs font-medium text-teal-900 space-y-1">
+            <div>
+              Leave Days Counted:{' '}
+              <span className="font-bold">
+                {requestedDays} {requestedDays === 1 ? 'day' : 'days'}
               </span>
+              {balance && requestedDays > 0 && (
+                <span className="ml-2 text-teal-700">
+                  (Balance after approval: {Math.max(0, balance.availableDays - requestedDays)} days)
+                </span>
+              )}
+            </div>
+            {leaveDayStats.calendarDays > 0 && leaveDayStats.excludedDays > 0 && (
+              <p className="text-[11px] text-teal-700">
+                {leaveDayStats.calendarDays} calendar days total · {leaveDayStats.excludedDays} weekly off /
+                holiday day{leaveDayStats.excludedDays === 1 ? '' : 's'} excluded
+              </p>
+            )}
+            {leaveDayStats.calendarDays > 0 && requestedDays === 0 && (
+              <p className="text-[11px] font-semibold text-amber-800">
+                All selected dates fall on weekly off days or published holidays (0 working days).
+              </p>
             )}
           </div>
 

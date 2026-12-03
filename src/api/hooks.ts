@@ -28,6 +28,7 @@ export const queryKeys = {
   todayLeaves: ['leaves', 'today'] as const,
   adminLeaves: (status?: string) => ['leaves', 'admin', status ?? 'ALL'] as const,
   adminLeaveAllocations: ['leaves', 'admin', 'allocations'] as const,
+  leaveHolidays: (year?: number) => ['leaves', 'holidays', year ?? 'current'] as const,
   moduleSettings: ['settings', 'modules'] as const,
   myAttendance: ['attendance', 'me'] as const,
   adminAttendance: (date?: string) => ['attendance', 'admin', date ?? 'today'] as const,

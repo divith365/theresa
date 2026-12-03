@@ -7,12 +7,15 @@ import {
   type AdminStats,
   type AttendanceLocation,
   type AttendanceMode,
+  type CollegeHoliday,
   type ModuleSettings,
   type TeacherAttendanceRecord,
   type TeacherAttendanceState,
   type AuthSession,
   type BulkConfirmResult,
   type Exam,
+  type HolidayCategory,
+  type HolidayListResponse,
   type LeaveBalance,
   type LockedUserItem,
   type LoginLog,
@@ -48,7 +51,7 @@ import {
 import { createInitialDatabaseState, mockHashPin, type MockDatabaseState, verifyMockPin } from './seed';
 import { isValidIndianPhone, normalizeIndianPhone } from '../utils/phone';
 import { parseSpreadsheetFile } from '../utils/excel';
-import { getISTDateKey } from '../utils/date';
+import { calculateLeaveDays, getISTDateKey } from '../utils/date';
 
 const STORAGE_KEY = 'theresa_nursing_poc_db_v1';
 const SESSION_KEY = 'theresa_nursing_poc_session_v1';
@@ -2288,10 +2291,41 @@ export async function apiGetNoticeAudienceCount(
 // Mock Teacher Leaves (for VITE_USE_MOCK=true)
 const MOCK_LEAVES_KEY = 'theresa_mock_leaves_v1';
 const MOCK_LEAVE_ALLOC_KEY = 'theresa_mock_leave_alloc_v1';
+const MOCK_HOLIDAYS_KEY = 'theresa_mock_holidays_v1';
+const MOCK_WEEKLY_OFF_KEY = 'theresa_mock_weekly_off_v1';
 
 interface MockLeaveItem extends TeacherLeaveRecord {
   teacherId: string;
   userId: string;
+}
+
+function loadMockWeeklyOffDays(): number[] {
+  try {
+    const raw = localStorage.getItem(MOCK_WEEKLY_OFF_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        return Array.from(
+          new Set(
+            parsed.filter((d): d is number => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6)
+          )
+        ).sort((a, b) => a - b);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [0]; // Sunday off by default
+}
+
+function loadMockHolidays(): CollegeHoliday[] {
+  try {
+    const raw = localStorage.getItem(MOCK_HOLIDAYS_KEY);
+    if (raw) return JSON.parse(raw) as CollegeHoliday[];
+  } catch {
+    // ignore
+  }
+  return [];
 }
 
 function loadMockLeaveAllocs(): Record<string, number> {
@@ -2371,14 +2405,25 @@ export async function apiApplyLeave(input: {
   const { db, session } = requireSession(['TEACHER']);
   const t = db.teachers.find((x) => x.userId === session.userId);
   if (!t) throw new ApiError(404, 'Teacher not found.');
-  const daysCount =
-    Math.floor((Date.parse(input.endDate) - Date.parse(input.startDate)) / 86400000) + 1;
-  if (Number.isNaN(daysCount) || daysCount <= 0) {
+  const { calendarDays, chargeableDays } = calculateLeaveDays(
+    input.startDate,
+    input.endDate,
+    loadMockWeeklyOffDays(),
+    loadMockHolidays().map((h) => h.holidayDate)
+  );
+  if (calendarDays <= 0) {
     throw new ApiError(400, 'End date cannot be earlier than start date.');
   }
-  if (daysCount > 60) {
-    throw new ApiError(400, 'A single leave request cannot exceed 60 days.');
+  if (calendarDays > 90) {
+    throw new ApiError(400, 'A single leave request cannot span more than 90 calendar days.');
   }
+  if (chargeableDays <= 0) {
+    throw new ApiError(
+      400,
+      'Selected dates fall entirely on weekly off days or published holidays (0 working days).'
+    );
+  }
+  const daysCount = chargeableDays;
   const allocs = loadMockLeaveAllocs();
   const allocatedDays = allocs[t.id] ?? 12;
   const list = loadMockLeaves();
@@ -3164,6 +3209,112 @@ export async function apiAdminDeleteAttendance(id: string): Promise<void> {
   const list = loadMockAttendance().filter((r) => r.id !== id);
   localStorage.setItem(MOCK_ATTENDANCE_KEY, JSON.stringify(list));
 }
+
+export async function apiGetLeaveHolidays(year?: number): Promise<HolidayListResponse> {
+  requireSession(['TEACHER', 'ADMIN']);
+  const targetYear =
+    year && Number.isInteger(year) && year >= 2000 && year <= 2100
+      ? year
+      : new Date().getUTCFullYear();
+  const weeklyOffDays = loadMockWeeklyOffDays();
+  const items = loadMockHolidays()
+    .filter((h) => h.year === targetYear)
+    .sort((a, b) => a.holidayDate.localeCompare(b.holidayDate));
+  return { year: targetYear, weeklyOffDays, items };
+}
+
+export async function apiUpdateWeeklyOffDays(
+  weeklyOffDays: number[]
+): Promise<{ weeklyOffDays: number[] }> {
+  requireSession(['ADMIN']);
+  const normalized = Array.from(
+    new Set(weeklyOffDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))
+  ).sort((a, b) => a - b);
+  if (normalized.length >= 7) {
+    throw new ApiError(400, 'At least one working day per week is required.');
+  }
+  localStorage.setItem(MOCK_WEEKLY_OFF_KEY, JSON.stringify(normalized));
+  return { weeklyOffDays: normalized };
+}
+
+export async function apiCreateHoliday(input: {
+  holidayDate: string;
+  name: string;
+  category: HolidayCategory;
+}): Promise<CollegeHoliday> {
+  requireSession(['ADMIN']);
+  const holidayDate = input.holidayDate.trim();
+  const name = input.name.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(holidayDate)) {
+    throw new ApiError(400, 'Invalid holiday date format (YYYY-MM-DD required).');
+  }
+  if (!name || name.length > 100) {
+    throw new ApiError(400, 'Holiday name is required (max 100 characters).');
+  }
+  const list = loadMockHolidays();
+  if (list.some((h) => h.holidayDate === holidayDate)) {
+    throw new ApiError(409, `A holiday is already published on ${holidayDate}.`);
+  }
+  const now = new Date().toISOString();
+  const item: CollegeHoliday = {
+    id: crypto.randomUUID(),
+    holidayDate,
+    name,
+    category: input.category === 'GOVT' ? 'GOVT' : 'COLLEGE',
+    year: Number(holidayDate.slice(0, 4)),
+    createdAt: now,
+    updatedAt: now,
+  };
+  list.push(item);
+  localStorage.setItem(MOCK_HOLIDAYS_KEY, JSON.stringify(list));
+  return item;
+}
+
+export async function apiUpdateHoliday(
+  id: string,
+  patch: Partial<{ holidayDate: string; name: string; category: HolidayCategory }>
+): Promise<CollegeHoliday> {
+  requireSession(['ADMIN']);
+  const list = loadMockHolidays();
+  const idx = list.findIndex((h) => h.id === id);
+  if (idx === -1) throw new ApiError(404, 'Holiday not found.');
+  const existing = list[idx];
+  const holidayDate = patch.holidayDate !== undefined ? patch.holidayDate.trim() : existing.holidayDate;
+  const name = patch.name !== undefined ? patch.name.trim() : existing.name;
+  const category =
+    patch.category !== undefined
+      ? patch.category === 'GOVT'
+        ? 'GOVT'
+        : 'COLLEGE'
+      : existing.category;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(holidayDate)) {
+    throw new ApiError(400, 'Invalid holiday date format (YYYY-MM-DD required).');
+  }
+  if (!name || name.length > 100) {
+    throw new ApiError(400, 'Holiday name is required (max 100 characters).');
+  }
+  if (list.some((h) => h.id !== id && h.holidayDate === holidayDate)) {
+    throw new ApiError(409, `Another holiday is already published on ${holidayDate}.`);
+  }
+  const updated: CollegeHoliday = {
+    ...existing,
+    holidayDate,
+    name,
+    category,
+    year: Number(holidayDate.slice(0, 4)),
+    updatedAt: new Date().toISOString(),
+  };
+  list[idx] = updated;
+  localStorage.setItem(MOCK_HOLIDAYS_KEY, JSON.stringify(list));
+  return updated;
+}
+
+export async function apiDeleteHoliday(id: string): Promise<void> {
+  requireSession(['ADMIN']);
+  const list = loadMockHolidays().filter((h) => h.id !== id);
+  localStorage.setItem(MOCK_HOLIDAYS_KEY, JSON.stringify(list));
+}
+
 
 
 

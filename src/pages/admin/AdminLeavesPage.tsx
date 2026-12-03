@@ -1,20 +1,37 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarCheck2, Check, Download, Edit3, ShieldAlert, Users, X } from 'lucide-react';
+import {
+  CalendarCheck2,
+  CalendarDays,
+  Check,
+  Download,
+  Edit3,
+  Plus,
+  ShieldAlert,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
-import { Modal } from '../../components/ui/Modal';
+import { ConfirmDialog, Modal } from '../../components/ui/Modal';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useToast } from '../../context/ToastContext';
-import type { AdminLeaveRecord, LeaveStatus, TeacherLeaveAllocation } from '../../types';
-import { formatISTShort } from '../../utils/date';
+import type {
+  AdminLeaveRecord,
+  CollegeHoliday,
+  HolidayCategory,
+  LeaveStatus,
+  TeacherLeaveAllocation,
+} from '../../types';
+import { formatHolidayDate, formatISTShort, WEEKDAY_OPTIONS } from '../../utils/date';
 import { exportAdminLeavesToExcel } from '../../utils/excel';
 
-type PageTab = 'requests' | 'allocations';
+type PageTab = 'requests' | 'allocations' | 'holidays';
 
 function LeaveStatusBadge({ status }: { status: LeaveStatus }) {
   if (status === 'APPROVED') return <Badge tone="emerald">Approved</Badge>;
@@ -27,6 +44,7 @@ export function AdminLeavesPage() {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
+  const currentYear = new Date().getFullYear();
   const [tab, setTab] = useState<PageTab>('requests');
   const [statusFilter, setStatusFilter] = useState<string>('PENDING');
 
@@ -42,6 +60,19 @@ export function AdminLeavesPage() {
   const [allocTarget, setAllocTarget] = useState<TeacherLeaveAllocation | null>(null);
   const [allocDays, setAllocDays] = useState('');
   const [savingAlloc, setSavingAlloc] = useState(false);
+
+  // Holidays & Weekly Off state
+  const [holidayYear, setHolidayYear] = useState<number>(currentYear);
+  const [weeklyOffDraft, setWeeklyOffDraft] = useState<number[]>([0]);
+  const [savingWeeklyOff, setSavingWeeklyOff] = useState(false);
+  const [holidayModalOpen, setHolidayModalOpen] = useState(false);
+  const [editingHoliday, setEditingHoliday] = useState<CollegeHoliday | null>(null);
+  const [holidayDate, setHolidayDate] = useState('');
+  const [holidayName, setHolidayName] = useState('');
+  const [holidayCategory, setHolidayCategory] = useState<HolidayCategory>('GOVT');
+  const [savingHoliday, setSavingHoliday] = useState(false);
+  const [deleteHolidayTarget, setDeleteHolidayTarget] = useState<CollegeHoliday | null>(null);
+  const [deletingHoliday, setDeletingHoliday] = useState(false);
 
   const modulesQuery = useModuleSettings();
   const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
@@ -62,6 +93,17 @@ export function AdminLeavesPage() {
     queryKey: queryKeys.adminLeaveAllocations,
     queryFn: () => api.getAdminLeaveAllocations(),
   });
+
+  const holidaysQuery = useQuery({
+    queryKey: queryKeys.leaveHolidays(holidayYear),
+    queryFn: () => api.getLeaveHolidays(holidayYear),
+  });
+
+  useEffect(() => {
+    if (holidaysQuery.data?.weeklyOffDays) {
+      setWeeklyOffDraft(holidaysQuery.data.weeklyOffDays);
+    }
+  }, [holidaysQuery.data?.weeklyOffDays]);
 
   const handleExportLeaves = async () => {
     setExporting(true);
@@ -153,6 +195,99 @@ export function AdminLeavesPage() {
     }
   };
 
+  const toggleWeeklyOff = (day: number) => {
+    setWeeklyOffDraft((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b)
+    );
+  };
+
+  const handleSaveWeeklyOff = async () => {
+    if (weeklyOffDraft.length >= 7) {
+      showToast('At least one working day per week is required.', 'error');
+      return;
+    }
+    setSavingWeeklyOff(true);
+    try {
+      await api.updateWeeklyOffDays(weeklyOffDraft);
+      void queryClient.invalidateQueries({ queryKey: ['leaves'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast('Weekly off schedule updated.');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to update weekly off.', 'error');
+    } finally {
+      setSavingWeeklyOff(false);
+    }
+  };
+
+  const openCreateHoliday = () => {
+    setEditingHoliday(null);
+    setHolidayDate(`${holidayYear}-01-01`);
+    setHolidayName('');
+    setHolidayCategory('GOVT');
+    setHolidayModalOpen(true);
+  };
+
+  const openEditHoliday = (holiday: CollegeHoliday) => {
+    setEditingHoliday(holiday);
+    setHolidayDate(holiday.holidayDate);
+    setHolidayName(holiday.name);
+    setHolidayCategory(holiday.category);
+    setHolidayModalOpen(true);
+  };
+
+  const handleSaveHoliday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!holidayDate || !holidayName.trim()) {
+      showToast('Holiday date and name are required.', 'error');
+      return;
+    }
+    setSavingHoliday(true);
+    try {
+      if (editingHoliday) {
+        await api.updateHoliday(editingHoliday.id, {
+          holidayDate,
+          name: holidayName.trim(),
+          category: holidayCategory,
+        });
+        showToast('Holiday updated.');
+      } else {
+        await api.createHoliday({
+          holidayDate,
+          name: holidayName.trim(),
+          category: holidayCategory,
+        });
+        const createdYear = Number(holidayDate.slice(0, 4));
+        if (Number.isInteger(createdYear) && createdYear !== holidayYear) {
+          setHolidayYear(createdYear);
+        }
+        showToast('Holiday published.');
+      }
+      void queryClient.invalidateQueries({ queryKey: ['leaves'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      setHolidayModalOpen(false);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to save holiday.', 'error');
+    } finally {
+      setSavingHoliday(false);
+    }
+  };
+
+  const handleDeleteHoliday = async () => {
+    if (!deleteHolidayTarget) return;
+    setDeletingHoliday(true);
+    try {
+      await api.deleteHoliday(deleteHolidayTarget.id);
+      void queryClient.invalidateQueries({ queryKey: ['leaves'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast('Holiday deleted.', 'info');
+      setDeleteHolidayTarget(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to delete holiday.', 'error');
+    } finally {
+      setDeletingHoliday(false);
+    }
+  };
+
   const todayItems = todayQuery.data?.items ?? [];
 
   return (
@@ -226,7 +361,7 @@ export function AdminLeavesPage() {
         </section>
 
         {/* Tab Bar */}
-        <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5">
+        <div className="grid grid-cols-1 gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 sm:grid-cols-3">
           <button
             type="button"
             onClick={() => setTab('requests')}
@@ -244,6 +379,15 @@ export function AdminLeavesPage() {
             }`}
           >
             Allocate Leave per Teacher
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('holidays')}
+            className={`min-h-[40px] rounded-xl text-xs font-semibold transition-colors ${
+              tab === 'holidays' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            Yearly Holiday List
           </button>
         </div>
 
@@ -435,6 +579,137 @@ export function AdminLeavesPage() {
             )}
           </div>
         )}
+
+        {/* HOLIDAYS & WEEKLY OFF TAB */}
+        {tab === 'holidays' && (
+          <div className="space-y-4">
+            {/* Weekly Off Configuration */}
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Weekly Off / Weekend Days</h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Weekly off days and published holidays are automatically excluded when counting leave days
+                    (e.g., Saturday–Monday counts as 2 days if Sunday is off).
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  loading={savingWeeklyOff}
+                  onClick={() => void handleSaveWeeklyOff()}
+                >
+                  Save Weekly Off
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {WEEKDAY_OPTIONS.map((w) => {
+                  const active = weeklyOffDraft.includes(w.day);
+                  return (
+                    <button
+                      key={w.day}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleWeeklyOff(w.day)}
+                      className={`min-h-[38px] rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                        active
+                          ? 'border-teal-700 bg-teal-700 text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {w.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Yearly Holiday List */}
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <CalendarDays className="h-4 w-4 text-teal-700" />
+                  <h3 className="text-sm font-bold text-slate-900">Yearly Holiday List</h3>
+                  <select
+                    aria-label="Holiday year"
+                    value={holidayYear}
+                    onChange={(e) => setHolidayYear(Number(e.target.value))}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:outline-none"
+                  >
+                    {[currentYear - 1, currentYear, currentYear + 1, currentYear + 2].map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <Button
+                  size="sm"
+                  leftIcon={<Plus className="h-4 w-4" />}
+                  onClick={openCreateHoliday}
+                >
+                  Publish Holiday
+                </Button>
+              </div>
+
+              {holidaysQuery.isLoading ? (
+                <LoadingSkeleton rows={3} />
+              ) : holidaysQuery.isError ? (
+                <ErrorBanner
+                  message={holidaysQuery.error?.message ?? 'Failed to load holiday list.'}
+                  onRetry={() => void holidaysQuery.refetch()}
+                />
+              ) : (holidaysQuery.data?.items ?? []).length === 0 ? (
+                <EmptyState
+                  icon={<CalendarDays className="h-6 w-6" />}
+                  title={`No holidays published for ${holidayYear}`}
+                  description="Add government holidays or college holidays so teachers can view them and they are excluded from leave day counts."
+                />
+              ) : (
+                <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">
+                  {(holidaysQuery.data?.items ?? []).map((h) => (
+                    <div
+                      key={h.id}
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-slate-900">{h.name}</span>
+                          <Badge tone={h.category === 'GOVT' ? 'amber' : 'teal'}>
+                            {h.category === 'GOVT' ? 'Govt Holiday' : 'College Holiday'}
+                          </Badge>
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {formatHolidayDate(h.holidayDate)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          leftIcon={<Edit3 className="h-3.5 w-3.5" />}
+                          onClick={() => openEditHoliday(h)}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          leftIcon={<Trash2 className="h-3.5 w-3.5" />}
+                          onClick={() => setDeleteHolidayTarget(h)}
+                        >
+                          Delete
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
       </div>
 
       {/* Approve / Decline / Cancel Modal (reason optional) */}
@@ -540,6 +815,89 @@ export function AdminLeavesPage() {
           </form>
         )}
       </Modal>
+
+      {/* Publish / Edit Holiday Modal */}
+      <Modal
+        open={holidayModalOpen}
+        onClose={() => setHolidayModalOpen(false)}
+        title={editingHoliday ? 'Edit Holiday' : 'Publish Holiday'}
+        subtitle="Teachers will see this in their Yearly Holiday List and it will not count toward leave days."
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={(e) => void handleSaveHoliday(e)} className="space-y-4">
+          <Input
+            label="Holiday Date"
+            type="date"
+            required
+            value={holidayDate}
+            onChange={(e) => setHolidayDate(e.target.value)}
+          />
+
+          <Input
+            label="Holiday Name / Occasion"
+            type="text"
+            required
+            maxLength={100}
+            placeholder="e.g., Independence Day / Annual College Day"
+            value={holidayName}
+            onChange={(e) => setHolidayName(e.target.value)}
+          />
+
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-700">Category</label>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { key: 'GOVT', label: 'Govt Holiday' },
+                  { key: 'COLLEGE', label: 'College Holiday' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setHolidayCategory(opt.key)}
+                  className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-colors ${
+                    holidayCategory === opt.key
+                      ? 'border-teal-700 bg-teal-700 text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setHolidayModalOpen(false)}
+              disabled={savingHoliday}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" loading={savingHoliday}>
+              {editingHoliday ? 'Save Changes' : 'Publish Holiday'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={deleteHolidayTarget !== null}
+        onClose={() => setDeleteHolidayTarget(null)}
+        onConfirm={() => void handleDeleteHoliday()}
+        title="Delete Holiday?"
+        description={
+          deleteHolidayTarget
+            ? `Remove "${deleteHolidayTarget.name}" (${formatHolidayDate(deleteHolidayTarget.holidayDate)}) from the yearly holiday list?`
+            : ''
+        }
+        confirmLabel="Delete Holiday"
+        loading={deletingHoliday}
+        variant="danger"
+      />
     </AppShell>
   );
 }

@@ -1,12 +1,19 @@
 import { json, readJson, recordAdminAction, requireAuth } from '../helpers';
-import { assertLeaveEnabled, getAppModuleSettings } from '../settings';
+import {
+  assertLeaveEnabled,
+  getAppModuleSettings,
+  getWeeklyOffDays,
+  SETTING_KEYS,
+  upsertAppSetting,
+} from '../settings';
 import { type Env, HttpError, uid } from '../types';
 
 const DEFAULT_ALLOCATED_DAYS = 12;
-const MAX_LEAVE_DAYS_PER_REQUEST = 60;
+const MAX_LEAVE_SPAN_DAYS = 90;
 const MAX_REASON_LEN = 400;
 
 export type LeaveStatus = 'PENDING' | 'APPROVED' | 'DECLINED' | 'CANCELLED';
+export type HolidayCategory = 'GOVT' | 'COLLEGE';
 
 function getISTTodayDateKey(): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -38,24 +45,59 @@ function parseStrictDateYMD(raw: unknown, label: string): { ymd: string; utcMs: 
   return { ymd: s, utcMs };
 }
 
-function computeInclusiveDays(startRaw: unknown, endRaw: unknown): {
+async function computeChargeableLeaveDays(
+  db: D1Database,
+  startRaw: unknown,
+  endRaw: unknown
+): Promise<{
   startDate: string;
   endDate: string;
   daysCount: number;
-} {
+}> {
   const start = parseStrictDateYMD(startRaw, 'Start date');
   const end = parseStrictDateYMD(endRaw, 'End date');
   if (end.utcMs < start.utcMs) {
     throw new HttpError(400, 'End date cannot be earlier than start date.');
   }
-  const daysCount = Math.floor((end.utcMs - start.utcMs) / 86_400_000) + 1;
-  if (daysCount > MAX_LEAVE_DAYS_PER_REQUEST) {
+  const spanDays = Math.floor((end.utcMs - start.utcMs) / 86_400_000) + 1;
+  if (spanDays > MAX_LEAVE_SPAN_DAYS) {
     throw new HttpError(
       400,
-      `A single leave request cannot exceed ${MAX_LEAVE_DAYS_PER_REQUEST} days.`
+      `A single leave request cannot span more than ${MAX_LEAVE_SPAN_DAYS} calendar days.`
     );
   }
-  return { startDate: start.ymd, endDate: end.ymd, daysCount };
+
+  const [weeklyOffDays, holidaysRes] = await Promise.all([
+    getWeeklyOffDays(db),
+    db
+      .prepare(
+        'SELECT holiday_date FROM college_holidays WHERE holiday_date >= ? AND holiday_date <= ?'
+      )
+      .bind(start.ymd, end.ymd)
+      .all<{ holiday_date: string }>(),
+  ]);
+
+  const weeklyOffSet = new Set(weeklyOffDays);
+  const holidaySet = new Set(holidaysRes.results.map((h) => h.holiday_date));
+
+  let chargeableDays = 0;
+  for (let ms = start.utcMs; ms <= end.utcMs; ms += 86_400_000) {
+    const dt = new Date(ms);
+    const ymd = dt.toISOString().slice(0, 10);
+    if (weeklyOffSet.has(dt.getUTCDay()) || holidaySet.has(ymd)) {
+      continue;
+    }
+    chargeableDays += 1;
+  }
+
+  if (chargeableDays <= 0) {
+    throw new HttpError(
+      400,
+      'Selected dates fall entirely on weekly off or published holidays (0 working days).'
+    );
+  }
+
+  return { startDate: start.ymd, endDate: end.ymd, daysCount: chargeableDays };
 }
 
 async function getTeacherBalance(db: D1Database, teacherId: string) {
@@ -208,7 +250,11 @@ export async function handleLeaveRoutes(
       reason?: string | null;
     }>(request);
 
-    const { startDate, endDate, daysCount } = computeInclusiveDays(body.startDate, body.endDate);
+    const { startDate, endDate, daysCount } = await computeChargeableLeaveDays(
+      env.DB,
+      body.startDate,
+      body.endDate
+    );
     const reason = (body.reason ?? '').trim() || null;
     if (reason && reason.length > MAX_REASON_LEN) {
       throw new HttpError(400, `Reason must be ${MAX_REASON_LEN} characters or fewer.`);
@@ -650,6 +696,222 @@ export async function handleLeaveRoutes(
     );
 
     return json({ ok: true });
+  }
+
+  // Teacher & Admin: get yearly holiday list & weekly off days
+  if (path === '/api/v1/leaves/holidays' && method === 'GET') {
+    await requireAuth(request, env, ['TEACHER', 'ADMIN']);
+    const url = new URL(request.url);
+    const currentYear = Number(getISTTodayDateKey().slice(0, 4));
+    const yearParam = url.searchParams.get('year');
+    const year = yearParam && /^\d{4}$/.test(yearParam) ? Number(yearParam) : currentYear;
+
+    const [weeklyOffDays, rows] = await Promise.all([
+      getWeeklyOffDays(env.DB),
+      env.DB.prepare(
+        `SELECT id, holiday_date, name, category, year, created_at, updated_at
+         FROM college_holidays
+         WHERE year = ?
+         ORDER BY holiday_date ASC`
+      )
+        .bind(year)
+        .all<{
+          id: string;
+          holiday_date: string;
+          name: string;
+          category: HolidayCategory;
+          year: number;
+          created_at: string;
+          updated_at: string;
+        }>(),
+    ]);
+
+    return json({
+      year,
+      weeklyOffDays,
+      items: rows.results.map((r) => ({
+        id: r.id,
+        holidayDate: r.holiday_date,
+        name: r.name,
+        category: r.category,
+        year: r.year,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      })),
+    });
+  }
+
+  // Admin: configure weekly off / weekend days (0=Sun..6=Sat)
+  if (path === '/api/v1/admin/holidays/weekly-off' && method === 'PATCH') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{ weeklyOffDays?: number[] }>(request);
+    if (!Array.isArray(body.weeklyOffDays)) {
+      throw new HttpError(400, 'weeklyOffDays array is required.');
+    }
+    const clean = Array.from(
+      new Set(
+        body.weeklyOffDays
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
+      )
+    ).sort((a, b) => a - b);
+
+    if (clean.length >= 7) {
+      throw new HttpError(400, 'At least one working day per week must remain.');
+    }
+
+    await upsertAppSetting(env.DB, SETTING_KEYS.WEEKLY_OFF_DAYS, clean.join(','), admin.id);
+    await recordAdminAction(env.DB, admin.id, 'WEEKLY_OFF_UPDATED', null, 'Weekly Off Days', {
+      weeklyOffDays: clean,
+    });
+    return json({ weeklyOffDays: clean });
+  }
+
+  // Admin: publish a new yearly holiday
+  if (path === '/api/v1/admin/holidays' && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{
+      holidayDate?: string;
+      name?: string;
+      category?: string;
+    }>(request);
+
+    const { ymd } = parseStrictDateYMD(body.holidayDate, 'Holiday date');
+    const name = (body.name ?? '').trim();
+    if (!name || name.length > 100) {
+      throw new HttpError(400, 'Holiday name is required (max 100 characters).');
+    }
+    const category: HolidayCategory = body.category === 'GOVT' ? 'GOVT' : 'COLLEGE';
+    const year = Number(ymd.slice(0, 4));
+
+    const dup = await env.DB.prepare('SELECT id FROM college_holidays WHERE holiday_date = ?')
+      .bind(ymd)
+      .first<{ id: string }>();
+    if (dup) {
+      throw new HttpError(409, `A holiday is already published on ${ymd}.`);
+    }
+
+    const id = uid('hol');
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `INSERT INTO college_holidays (id, holiday_date, name, category, year, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(id, ymd, name, category, year, admin.id, now, now)
+      .run();
+
+    await recordAdminAction(env.DB, admin.id, 'HOLIDAY_PUBLISHED', null, name, {
+      holidayDate: ymd,
+      category,
+    });
+
+    return json(
+      {
+        id,
+        holidayDate: ymd,
+        name,
+        category,
+        year,
+        createdAt: now,
+        updatedAt: now,
+      },
+      201
+    );
+  }
+
+  // Admin: edit or delete a published holiday
+  const holidayMatch = path.match(/^\/api\/v1\/admin\/holidays\/([^/]+)$/);
+  if (holidayMatch) {
+    const holidayId = decodeURIComponent(holidayMatch[1]);
+    if (method === 'PATCH') {
+      const admin = await requireAuth(request, env, ['ADMIN']);
+      const existing = await env.DB.prepare('SELECT * FROM college_holidays WHERE id = ?')
+        .bind(holidayId)
+        .first<{
+          id: string;
+          holiday_date: string;
+          name: string;
+          category: HolidayCategory;
+          year: number;
+          created_at: string;
+        }>();
+      if (!existing) throw new HttpError(404, 'Holiday not found.');
+
+      const body = await readJson<{
+        holidayDate?: string;
+        name?: string;
+        category?: string;
+      }>(request);
+
+      const ymd =
+        body.holidayDate !== undefined
+          ? parseStrictDateYMD(body.holidayDate, 'Holiday date').ymd
+          : existing.holiday_date;
+      const name = body.name !== undefined ? body.name.trim() : existing.name;
+      if (!name || name.length > 100) {
+        throw new HttpError(400, 'Holiday name is required (max 100 characters).');
+      }
+      const category: HolidayCategory =
+        body.category === 'GOVT'
+          ? 'GOVT'
+          : body.category === 'COLLEGE'
+            ? 'COLLEGE'
+            : existing.category;
+      const year = Number(ymd.slice(0, 4));
+
+      if (ymd !== existing.holiday_date) {
+        const dup = await env.DB.prepare(
+          'SELECT id FROM college_holidays WHERE holiday_date = ? AND id != ?'
+        )
+          .bind(ymd, holidayId)
+          .first<{ id: string }>();
+        if (dup) {
+          throw new HttpError(409, `Another holiday is already published on ${ymd}.`);
+        }
+      }
+
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `UPDATE college_holidays
+         SET holiday_date = ?, name = ?, category = ?, year = ?, updated_at = ?
+         WHERE id = ?`
+      )
+        .bind(ymd, name, category, year, now, holidayId)
+        .run();
+
+      await recordAdminAction(env.DB, admin.id, 'HOLIDAY_UPDATED', null, name, {
+        holidayId,
+        holidayDate: ymd,
+        category,
+      });
+
+      return json({
+        id: holidayId,
+        holidayDate: ymd,
+        name,
+        category,
+        year,
+        createdAt: existing.created_at,
+        updatedAt: now,
+      });
+    }
+
+    if (method === 'DELETE') {
+      const admin = await requireAuth(request, env, ['ADMIN']);
+      const existing = await env.DB.prepare(
+        'SELECT id, holiday_date, name FROM college_holidays WHERE id = ?'
+      )
+        .bind(holidayId)
+        .first<{ id: string; holiday_date: string; name: string }>();
+      if (!existing) throw new HttpError(404, 'Holiday not found.');
+
+      await env.DB.prepare('DELETE FROM college_holidays WHERE id = ?').bind(holidayId).run();
+      await recordAdminAction(env.DB, admin.id, 'HOLIDAY_DELETED', null, existing.name, {
+        holidayId,
+        holidayDate: existing.holiday_date,
+      });
+      return json({ ok: true });
+    }
   }
 
   return null;

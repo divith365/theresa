@@ -181,6 +181,18 @@ export async function ensureSeeded(env: Env): Promise<void> {
         updated_by TEXT REFERENCES users(id)
       )`
     ),
+    env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS college_holidays (
+        id TEXT PRIMARY KEY,
+        holiday_date TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'COLLEGE' CHECK (category IN ('GOVT', 'COLLEGE')),
+        year INTEGER NOT NULL,
+        created_by TEXT REFERENCES users(id),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`
+    ),
   ]);
 
   const existingAdmin = await env.DB.prepare(

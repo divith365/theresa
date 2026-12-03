@@ -9,7 +9,10 @@ import type {
   AttendanceMode,
   AuthSession,
   BulkConfirmResult,
+  CollegeHoliday,
   Exam,
+  HolidayCategory,
+  HolidayListResponse,
   LeaveBalance,
   LockedUserItem,
   LoginLog,
@@ -677,6 +680,50 @@ export const api = {
       : http<void>(`/api/v1/admin/leaves/${encodeURIComponent(id)}/cancel`, {
           method: 'POST',
           body: JSON.stringify({ reason: reason ?? null }),
+        }),
+
+  getLeaveHolidays: (year?: number): Promise<HolidayListResponse> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetLeaveHolidays(year));
+    const qs = year ? `?year=${encodeURIComponent(String(year))}` : '';
+    return http<HolidayListResponse>(`/api/v1/leaves/holidays${qs}`);
+  },
+
+  updateWeeklyOffDays: (weeklyOffDays: number[]): Promise<{ weeklyOffDays: number[] }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateWeeklyOffDays(weeklyOffDays))
+      : http<{ weeklyOffDays: number[] }>('/api/v1/admin/holidays/weekly-off', {
+          method: 'PATCH',
+          body: JSON.stringify({ weeklyOffDays }),
+        }),
+
+  createHoliday: (input: {
+    holidayDate: string;
+    name: string;
+    category: HolidayCategory;
+  }): Promise<CollegeHoliday> =>
+    USE_MOCK
+      ? runMock(() => mock.apiCreateHoliday(input))
+      : http<CollegeHoliday>('/api/v1/admin/holidays', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }),
+
+  updateHoliday: (
+    id: string,
+    patch: Partial<{ holidayDate: string; name: string; category: HolidayCategory }>
+  ): Promise<CollegeHoliday> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateHoliday(id, patch))
+      : http<CollegeHoliday>(`/api/v1/admin/holidays/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        }),
+
+  deleteHoliday: (id: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiDeleteHoliday(id))
+      : http<void>(`/api/v1/admin/holidays/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
         }),
 
   // Module feature settings & Teacher Attendance (Geo-Fence + WFH)

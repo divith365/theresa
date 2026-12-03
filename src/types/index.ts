@@ -525,5 +525,24 @@ export interface TeacherWfhPermission {
   allowWfh: boolean;
 }
 
+export type HolidayCategory = 'GOVT' | 'COLLEGE';
+
+export interface CollegeHoliday {
+  id: string;
+  holidayDate: string;
+  name: string;
+  category: HolidayCategory;
+  year: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HolidayListResponse {
+  year: number;
+  weeklyOffDays: number[];
+  items: CollegeHoliday[];
+}
+
+
 
 

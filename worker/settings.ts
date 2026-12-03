@@ -10,7 +10,23 @@ export const SETTING_KEYS = {
   ATTENDANCE_ENABLED: 'teacher_attendance_enabled',
   LEAVE_ENABLED: 'teacher_leave_enabled',
   ALLOW_WFH: 'attendance_allow_wfh',
+  WEEKLY_OFF_DAYS: 'weekly_off_days',
 } as const;
+
+export async function getWeeklyOffDays(db: D1Database): Promise<number[]> {
+  const row = await db
+    .prepare('SELECT value FROM app_settings WHERE key = ?')
+    .bind(SETTING_KEYS.WEEKLY_OFF_DAYS)
+    .first<{ value: string }>();
+  if (!row) return [0]; // Default: Sunday
+  const parsed = row.value
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s !== '')
+    .map(Number)
+    .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+  return Array.from(new Set(parsed)).sort((a, b) => a - b);
+}
 
 export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSettings> {
   const rows = await db

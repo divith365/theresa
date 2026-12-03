@@ -49,3 +49,66 @@ export function formatMarksValue(marksObtained: number | null, isAbsent: boolean
   if (marksObtained === null || marksObtained === undefined) return '–';
   return Number.isInteger(marksObtained) ? String(marksObtained) : marksObtained.toFixed(1);
 }
+
+export const WEEKDAY_OPTIONS: ReadonlyArray<{ day: number; short: string; label: string }> = [
+  { day: 0, short: 'Sun', label: 'Sunday' },
+  { day: 1, short: 'Mon', label: 'Monday' },
+  { day: 2, short: 'Tue', label: 'Tuesday' },
+  { day: 3, short: 'Wed', label: 'Wednesday' },
+  { day: 4, short: 'Thu', label: 'Thursday' },
+  { day: 5, short: 'Fri', label: 'Friday' },
+  { day: 6, short: 'Sat', label: 'Saturday' },
+];
+
+const UTC_HOLIDAY_FORMATTER = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'UTC',
+  weekday: 'short',
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+});
+
+export function formatHolidayDate(dateStr: string): string {
+  const ms = Date.parse(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(ms)) return dateStr;
+  return UTC_HOLIDAY_FORMATTER.format(new Date(ms));
+}
+
+export function calculateLeaveDays(
+  startDate: string,
+  endDate: string,
+  weeklyOffDays: readonly number[],
+  holidayDates: Iterable<string>
+): { calendarDays: number; chargeableDays: number; excludedDays: number } {
+  if (!startDate || !endDate) {
+    return { calendarDays: 0, chargeableDays: 0, excludedDays: 0 };
+  }
+  const startMs = Date.parse(`${startDate}T00:00:00Z`);
+  const endMs = Date.parse(`${endDate}T00:00:00Z`);
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) {
+    return { calendarDays: 0, chargeableDays: 0, excludedDays: 0 };
+  }
+  const calendarDays = Math.floor((endMs - startMs) / 86_400_000) + 1;
+  if (calendarDays > 90) {
+    return { calendarDays, chargeableDays: calendarDays, excludedDays: 0 };
+  }
+
+  const offSet = new Set(weeklyOffDays);
+  const holidaySet = new Set(holidayDates);
+  let chargeableDays = 0;
+
+  for (let ms = startMs; ms <= endMs; ms += 86_400_000) {
+    const dt = new Date(ms);
+    const iso = dt.toISOString().slice(0, 10);
+    if (!offSet.has(dt.getUTCDay()) && !holidaySet.has(iso)) {
+      chargeableDays += 1;
+    }
+  }
+
+  return {
+    calendarDays,
+    chargeableDays,
+    excludedDays: calendarDays - chargeableDays,
+  };
+}
+
