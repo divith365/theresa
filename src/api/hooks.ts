@@ -35,6 +35,8 @@ export const queryKeys = {
   adminAttendance: (date?: string) => ['attendance', 'admin', date ?? 'today'] as const,
   adminAttendanceLocations: ['attendance', 'admin', 'locations'] as const,
   adminWfhPermissions: ['attendance', 'admin', 'wfh-permissions'] as const,
+  myFees: ['fees', 'me'] as const,
+  adminFees: (filters?: Record<string, unknown>) => ['fees', 'admin', filters ?? {}] as const,
 };
 
 export function useExamsAndSubjects(year = 1) {

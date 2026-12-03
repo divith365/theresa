@@ -127,3 +127,9 @@ export function assertNotificationsEnabledForRole(
     throw new HttpError(403, 'Notifications & notices module is currently disabled by admin.');
   }
 }
+
+export function assertStudentFeeEnabled(settings: AppModuleSettings): void {
+  if (!settings.studentFeeEnabled) {
+    throw new HttpError(403, 'Student fee module is currently disabled by admin.');
+  }
+}

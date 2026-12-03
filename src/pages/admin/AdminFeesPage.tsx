@@ -1,0 +1,944 @@
+import React, { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CheckCircle2,
+  Edit3,
+  Eye,
+  FolderArchive,
+  Hourglass,
+  IndianRupee,
+  Settings2,
+  ShieldAlert,
+  Trash2,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import { api, ApiError } from '../../api/client';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
+import { ReceiptPreviewModal, type PreviewableReceipt } from '../../components/fees/ReceiptPreviewModal';
+import { AppShell } from '../../components/layout/AppShell';
+import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { Input } from '../../components/ui/Input';
+import { ConfirmDialog, Modal } from '../../components/ui/Modal';
+import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { useToast } from '../../context/ToastContext';
+import type {
+  AdminFeeFilterParams,
+  AdminFeeReceiptRow,
+  AdminStudentFeeBalanceRow,
+  FeeReceiptStatus,
+  FeeType,
+} from '../../types';
+import { formatINR, formatISTShort, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
+
+type ViewMode = 'receipts' | 'balances';
+type SortOption = NonNullable<AdminFeeFilterParams['sort']>;
+
+function FeeStatusBadge({ status }: { status: FeeReceiptStatus }) {
+  if (status === 'RECEIVED') {
+    return (
+      <Badge tone="emerald">
+        <CheckCircle2 className="h-3.5 w-3.5" />
+        Received
+      </Badge>
+    );
+  }
+  if (status === 'REJECTED') {
+    return (
+      <Badge tone="rose">
+        <XCircle className="h-3.5 w-3.5" />
+        Declined
+      </Badge>
+    );
+  }
+  return (
+    <Badge tone="amber">
+      <Hourglass className="h-3.5 w-3.5" />
+      Pending
+    </Badge>
+  );
+}
+
+export function AdminFeesPage() {
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
+  const todayIST = getISTDateKey(new Date().toISOString());
+
+  const modulesQuery = useModuleSettings();
+  const feeEnabled = modulesQuery.data?.studentFeeEnabled ?? true;
+  const [enablingModule, setEnablingModule] = useState(false);
+
+  // Main separated category + sub-view
+  const [feeType, setFeeType] = useState<FeeType>('COLLEGE');
+  const [viewMode, setViewMode] = useState<ViewMode>('receipts');
+
+  // Filters
+  const [yearFilter, setYearFilter] = useState<'ALL' | number>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | FeeReceiptStatus>('PENDING');
+  const [hostelMonth, setHostelMonth] = useState<string>('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [searchQ, setSearchQ] = useState('');
+  const [sort, setSort] = useState<SortOption>('newest');
+
+  // Downloads & preview
+  const [downloadingZip, setDownloadingZip] = useState(false);
+  const [previewTarget, setPreviewTarget] = useState<PreviewableReceipt | null>(null);
+
+  // Verify / Reject Modal state
+  const [reviewTarget, setReviewTarget] = useState<{
+    receipt: AdminFeeReceiptRow;
+    mode: 'RECEIVED' | 'REJECTED';
+  } | null>(null);
+  const [recAmount, setRecAmount] = useState('');
+  const [balAmount, setBalAmount] = useState('');
+  const [recDate, setRecDate] = useState(todayIST);
+  const [adminComment, setAdminComment] = useState('');
+  const [savingReview, setSavingReview] = useState(false);
+
+  // Delete confirm
+  const [deleteTarget, setDeleteTarget] = useState<AdminFeeReceiptRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  // Set Total Fee Modal (year default or specific student)
+  const [targetModal, setTargetModal] = useState<{
+    scope: 'year' | 'student';
+    year: number;
+    student?: AdminStudentFeeBalanceRow;
+  } | null>(null);
+  const [targetFeeInput, setTargetFeeInput] = useState('');
+  const [savingTarget, setSavingTarget] = useState(false);
+
+  const activeFilters: AdminFeeFilterParams = {
+    feeType,
+    year: yearFilter,
+    status: statusFilter,
+    hostelMonth: feeType === 'HOSTEL' && hostelMonth ? hostelMonth : undefined,
+    startDate: startDate || undefined,
+    endDate: endDate || undefined,
+    q: searchQ.trim() || undefined,
+    sort,
+  };
+
+  const feesQuery = useQuery({
+    queryKey: queryKeys.adminFees(activeFilters as unknown as Record<string, unknown>),
+    queryFn: () => api.getAdminFees(activeFilters),
+  });
+
+  const handleEnableModule = async () => {
+    setEnablingModule(true);
+    try {
+      await api.updateModuleSettings({ studentFeeEnabled: true });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.moduleSettings });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast('Student Fee module enabled.');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to enable module.', 'error');
+    } finally {
+      setEnablingModule(false);
+    }
+  };
+
+  const handleDownloadZip = async () => {
+    setDownloadingZip(true);
+    try {
+      await api.downloadFeeReceiptsZip(activeFilters);
+      showToast('Downloaded ZIP archive of matching receipts.');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to download ZIP.', 'error');
+    } finally {
+      setDownloadingZip(false);
+    }
+  };
+
+  const openReviewModal = (receipt: AdminFeeReceiptRow, mode: 'RECEIVED' | 'REJECTED') => {
+    setReviewTarget({ receipt, mode });
+    setRecDate(receipt.receivedDate || receipt.paymentDate || todayIST);
+    setAdminComment(receipt.adminComment || '');
+
+    if (mode === 'RECEIVED') {
+      const initialRec =
+        receipt.receivedAmount !== null && receipt.receivedAmount !== undefined
+          ? String(receipt.receivedAmount)
+          : '';
+      setRecAmount(initialRec);
+
+      if (receipt.balanceAmount !== null && receipt.balanceAmount !== undefined) {
+        setBalAmount(String(receipt.balanceAmount));
+      } else if (receipt.studentTotalFee !== null) {
+        const priorPaid =
+          receipt.status === 'RECEIVED'
+            ? Math.max(0, receipt.studentPaidTotal - (receipt.receivedAmount ?? 0))
+            : receipt.studentPaidTotal;
+        const suggestedBal = Math.max(0, receipt.studentTotalFee - priorPaid);
+        setBalAmount(String(suggestedBal));
+      } else {
+        setBalAmount('0');
+      }
+    }
+  };
+
+  const handleReceivedAmountChange = (val: string) => {
+    setRecAmount(val);
+    if (!reviewTarget || reviewTarget.mode !== 'RECEIVED') return;
+    const r = reviewTarget.receipt;
+    if (r.studentTotalFee === null) return;
+    const numRec = Number(val);
+    if (!Number.isFinite(numRec) || numRec < 0) return;
+
+    const priorPaid =
+      r.status === 'RECEIVED'
+        ? Math.max(0, r.studentPaidTotal - (r.receivedAmount ?? 0))
+        : r.studentPaidTotal;
+    const autoBal = Math.max(0, Math.round((r.studentTotalFee - (priorPaid + numRec)) * 100) / 100);
+    setBalAmount(String(autoBal));
+  };
+
+  const handleReviewSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewTarget) return;
+
+    setSavingReview(true);
+    try {
+      await api.reviewFeeReceipt(reviewTarget.receipt.id, {
+        status: reviewTarget.mode,
+        receivedAmount: reviewTarget.mode === 'RECEIVED' ? Number(recAmount) : null,
+        balanceAmount: reviewTarget.mode === 'RECEIVED' ? Number(balAmount) : null,
+        receivedDate: reviewTarget.mode === 'RECEIVED' ? recDate : null,
+        adminComment: adminComment.trim() || null,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['fees'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast(
+        reviewTarget.mode === 'RECEIVED'
+          ? `Marked receipt received for ${reviewTarget.receipt.studentName}.`
+          : `Declined receipt for ${reviewTarget.receipt.studentName}.`,
+        reviewTarget.mode === 'RECEIVED' ? 'success' : 'info'
+      );
+      setReviewTarget(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to save verification.', 'error');
+    } finally {
+      setSavingReview(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await api.deleteAdminFeeReceipt(deleteTarget.id);
+      void queryClient.invalidateQueries({ queryKey: ['fees'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast('Fee receipt deleted.', 'info');
+      setDeleteTarget(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to delete receipt.', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const openYearTargetModal = () => {
+    const yr = typeof yearFilter === 'number' ? yearFilter : 1;
+    const currentDef =
+      feeType === 'COLLEGE'
+        ? data?.yearDefaults.college[yr]
+        : data?.yearDefaults.hostel[yr];
+    setTargetModal({ scope: 'year', year: yr });
+    setTargetFeeInput(currentDef !== null && currentDef !== undefined ? String(currentDef) : '');
+  };
+
+  const openStudentTargetModal = (stu: AdminStudentFeeBalanceRow) => {
+    setTargetModal({ scope: 'student', year: stu.year, student: stu });
+    setTargetFeeInput(stu.totalFee !== null ? String(stu.totalFee) : '');
+  };
+
+  const handleSaveTarget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetModal) return;
+    const parsed = targetFeeInput.trim() === '' ? null : Number(targetFeeInput);
+    if (parsed !== null && (!Number.isFinite(parsed) || parsed < 0)) {
+      showToast('Enter a valid non-negative amount.', 'error');
+      return;
+    }
+
+    setSavingTarget(true);
+    try {
+      await api.updateFeeTarget({
+        scope: targetModal.scope,
+        feeType,
+        year: targetModal.year,
+        studentId: targetModal.student?.studentId,
+        totalFee: parsed,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['fees'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast('Fee amount target saved.');
+      setTargetModal(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to save fee target.', 'error');
+    } finally {
+      setSavingTarget(false);
+    }
+  };
+
+  const data = feesQuery.data;
+  const items = data?.items ?? [];
+  const balances = data?.studentBalances ?? [];
+
+  return (
+    <AppShell
+      title="Student Fee Receipts"
+      subtitle="Verify bank receipts, track paid/balance & download ZIP"
+      showBack
+      backTo="/admin"
+      headerRight={
+        <Button
+          size="sm"
+          variant="primary"
+          loading={downloadingZip}
+          disabled={items.length === 0}
+          leftIcon={<FolderArchive className="h-4 w-4" />}
+          onClick={() => void handleDownloadZip()}
+        >
+          Download ZIP
+        </Button>
+      }
+    >
+      <div className="space-y-4">
+        {!modulesQuery.isLoading && !feeEnabled && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+            <div className="flex items-center gap-2.5 text-amber-900">
+              <ShieldAlert className="h-5 w-5 shrink-0" />
+              <div className="text-xs">
+                <p className="font-bold">Student Fee Module is Disabled</p>
+                <p>Students cannot view or upload fee receipts until you enable it.</p>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              loading={enablingModule}
+              onClick={() => void handleEnableModule()}
+            >
+              Enable Module
+            </Button>
+          </div>
+        )}
+
+        {/* Separated Main Fee Type Tabs: College vs Hostel */}
+        <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5">
+          {(
+            [
+              { key: 'COLLEGE', label: 'College Fee' },
+              { key: 'HOSTEL', label: 'Hostel Fee' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setFeeType(t.key)}
+              className={`min-h-[42px] rounded-xl text-sm font-bold transition-colors ${
+                feeType === t.key ? 'bg-teal-700 text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Summary & Controls Strip */}
+        {data && (
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3">
+              <p className="text-[11px] font-semibold text-amber-800">Pending Receipts</p>
+              <p className="mt-0.5 text-lg font-bold text-amber-900 tabular-nums">
+                {data.summary.pendingCount}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
+              <p className="text-[11px] font-semibold text-emerald-800">Received (Filtered)</p>
+              <p className="mt-0.5 text-lg font-bold text-emerald-900 tabular-nums">
+                {formatINR(data.summary.totalReceivedAmount)}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-3">
+              <p className="text-[11px] font-semibold text-slate-500">Total Balance Due</p>
+              <p className="mt-0.5 text-lg font-bold text-slate-900 tabular-nums">
+                {formatINR(data.summary.totalPendingBalance)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openYearTargetModal}
+              className="flex flex-col justify-between rounded-2xl border border-teal-200 bg-teal-50/60 p-3 text-left transition-colors hover:bg-teal-50"
+            >
+              <span className="flex items-center justify-between text-[11px] font-semibold text-teal-800">
+                <span>{feeType === 'COLLEGE' ? 'Year College Fee' : 'Monthly Hostel Fee'}</span>
+                <Settings2 className="h-3.5 w-3.5" />
+              </span>
+              <span className="mt-0.5 text-xs font-bold text-teal-900">
+                {typeof yearFilter === 'number'
+                  ? `BSc ${yearFilter}: ${formatINR(
+                      feeType === 'COLLEGE'
+                        ? data.yearDefaults.college[yearFilter]
+                        : data.yearDefaults.hostel[yearFilter]
+                    )}`
+                  : 'Set Year 1–4 Target'}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {/* Filters Card */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">
+          {/* BSc 1,2,3,4 Filter */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {(['ALL', 1, 2, 3, 4] as const).map((yr) => (
+                <button
+                  key={yr}
+                  type="button"
+                  onClick={() => setYearFilter(yr)}
+                  className={`min-h-[34px] rounded-lg border px-3 text-xs font-semibold transition-colors ${
+                    yearFilter === yr
+                      ? 'border-teal-700 bg-teal-700 text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {yr === 'ALL' ? 'All BSc' : `BSc ${yr}`}
+                </button>
+              ))}
+            </div>
+
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+              <button
+                type="button"
+                onClick={() => setViewMode('receipts')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  viewMode === 'receipts' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Receipts ({items.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('balances')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  viewMode === 'balances' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Student Balances ({balances.length})
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+            <input
+              type="search"
+              value={searchQ}
+              onChange={(e) => setSearchQ(e.target.value)}
+              placeholder="Search name or roll no..."
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
+            />
+
+            <select
+              aria-label="Filter receipt status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'ALL' | FeeReceiptStatus)}
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800"
+            >
+              <option value="PENDING">Pending Verification</option>
+              <option value="ALL">All Statuses</option>
+              <option value="RECEIVED">Verified / Received</option>
+              <option value="REJECTED">Declined</option>
+            </select>
+
+            <select
+              aria-label="Sort receipts and balances"
+              value={sort}
+              onChange={(e) => setSort(e.target.value as SortOption)}
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800"
+            >
+              <option value="newest">Sort: Newest First</option>
+              <option value="oldest">Sort: Oldest First</option>
+              <option value="balance_desc">Sort: Balance High → Low</option>
+              <option value="balance_asc">Sort: Balance Low → High</option>
+              <option value="received_desc">Sort: Paid High → Low</option>
+            </select>
+
+            <input
+              type="date"
+              aria-label="Filter from date"
+              title="From date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-800"
+            />
+
+            <input
+              type="date"
+              aria-label="Filter to date"
+              title="To date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-800"
+            />
+          </div>
+
+          {feeType === 'HOSTEL' && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5">
+              <label htmlFor="admin-hostel-month" className="text-xs font-semibold text-slate-600">
+                Hostel Month:
+              </label>
+              <input
+                id="admin-hostel-month"
+                type="month"
+                value={hostelMonth}
+                onChange={(e) => setHostelMonth(e.target.value)}
+                className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+              />
+              {hostelMonth && (
+                <button
+                  type="button"
+                  onClick={() => setHostelMonth('')}
+                  className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+                >
+                  Clear Month (Show All)
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Content List */}
+        {feesQuery.isLoading ? (
+          <LoadingSkeleton rows={4} />
+        ) : feesQuery.isError ? (
+          <ErrorBanner
+            message={
+              feesQuery.error instanceof ApiError
+                ? feesQuery.error.message
+                : 'Failed to load fee receipts.'
+            }
+            onRetry={() => void feesQuery.refetch()}
+          />
+        ) : viewMode === 'receipts' ? (
+          items.length === 0 ? (
+            <EmptyState
+              icon={<IndianRupee className="h-6 w-6" />}
+              title="No fee receipts found"
+              description="Try switching the status filter to All Statuses or adjusting BSc year / date filters."
+            />
+          ) : (
+            <div className="space-y-3">
+              {items.map((r) => (
+                <div
+                  key={r.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-slate-900">
+                          {r.rollNumber} · {r.studentName}
+                        </span>
+                        <Badge tone="teal">BSc {r.studentYear}</Badge>
+                        {r.feeType === 'HOSTEL' && r.hostelMonth && (
+                          <Badge tone="sky">{formatMonthYYYYMM(r.hostelMonth)}</Badge>
+                        )}
+                        <FeeStatusBadge status={r.status} />
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        Uploaded {formatISTShort(r.createdAt)}
+                        {r.paymentDate ? ` · Paid: ${r.paymentDate}` : ''}
+                        {r.studentCurrentBalance !== null
+                          ? ` · Current Balance: ${formatINR(r.studentCurrentBalance)}`
+                          : ''}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        leftIcon={<Eye className="h-3.5 w-3.5" />}
+                        onClick={() =>
+                          setPreviewTarget({
+                            receiptUrl: r.receiptUrl,
+                            receiptType: r.receiptType,
+                            receiptName: r.receiptName,
+                            subtitle: `${r.rollNumber} ${r.studentName} · ${
+                              r.feeType === 'COLLEGE'
+                                ? 'College Fee'
+                                : `Hostel (${formatMonthYYYYMM(r.hostelMonth)})`
+                            }`,
+                          })
+                        }
+                      >
+                        View
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        leftIcon={
+                          r.status === 'RECEIVED' ? (
+                            <Edit3 className="h-3.5 w-3.5" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )
+                        }
+                        onClick={() => openReviewModal(r, 'RECEIVED')}
+                      >
+                        {r.status === 'RECEIVED' ? 'Edit Verified' : 'Mark Received'}
+                      </Button>
+
+                      {r.status !== 'REJECTED' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openReviewModal(r, 'REJECTED')}
+                        >
+                          Decline
+                        </Button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(r)}
+                        aria-label="Delete receipt"
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {r.studentComment && (
+                    <p className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                      <span className="font-semibold text-slate-600">Student note: </span>
+                      {r.studentComment}
+                    </p>
+                  )}
+
+                  {r.status === 'RECEIVED' && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-semibold tabular-nums">
+                        <span>Received: {formatINR(r.receivedAmount)}</span>
+                        <span>Pending Balance: {formatINR(r.balanceAmount)}</span>
+                        {r.receivedDate && <span>Statement Date: {r.receivedDate}</span>}
+                      </div>
+                      {r.adminComment && (
+                        <p className="text-emerald-800">
+                          <span className="font-semibold">Admin comment: </span>
+                          {r.adminComment}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {r.status === 'REJECTED' && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
+                      <span className="font-semibold">Declined: </span>
+                      {r.adminComment || 'Receipt declined.'}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )
+        ) : balances.length === 0 ? (
+          <EmptyState
+            icon={<Users className="h-6 w-6" />}
+            title="No students match filters"
+            description="Adjust BSc Year or search query to inspect student balances."
+          />
+        ) : (
+          <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            {balances.map((stu) => (
+              <div
+                key={stu.studentId}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-slate-900">
+                      {stu.rollNumber} · {stu.name}
+                    </span>
+                    <Badge tone="teal">BSc {stu.year}</Badge>
+                    {stu.pendingReceiptCount > 0 && (
+                      <Badge tone="amber">{stu.pendingReceiptCount} pending receipt(s)</Badge>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
+                    <span className="text-slate-600">
+                      {feeType === 'COLLEGE' ? 'Total Fee' : 'Monthly Target'}:{' '}
+                      <span className="font-semibold">{formatINR(stu.totalFee)}</span>
+                    </span>
+                    <span className="text-emerald-700 font-semibold">
+                      Paid: {formatINR(stu.paidTotal)}
+                    </span>
+                    <span
+                      className={`font-bold ${
+                        (stu.balanceAmount ?? 0) > 0 ? 'text-rose-700' : 'text-teal-800'
+                      }`}
+                    >
+                      Balance: {formatINR(stu.balanceAmount)}
+                    </span>
+                    {stu.latestReceivedDate && (
+                      <span className="text-slate-400">Last Paid: {stu.latestReceivedDate}</span>
+                    )}
+                  </div>
+                </div>
+
+                <Button
+                  size="sm"
+                  variant="outline"
+                  leftIcon={<Edit3 className="h-3.5 w-3.5" />}
+                  onClick={() => openStudentTargetModal(stu)}
+                >
+                  Set Fee
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Verify / Mark Received or Decline Modal */}
+      <Modal
+        open={reviewTarget !== null}
+        onClose={() => setReviewTarget(null)}
+        title={
+          reviewTarget?.mode === 'RECEIVED'
+            ? 'Verify & Mark Receipt Received'
+            : 'Decline Fee Receipt'
+        }
+        subtitle={
+          reviewTarget
+            ? `${reviewTarget.receipt.rollNumber} · ${reviewTarget.receipt.studentName} (BSc ${reviewTarget.receipt.studentYear})`
+            : undefined
+        }
+        maxWidthClass="max-w-md"
+      >
+        {reviewTarget && (
+          <form onSubmit={(e) => void handleReviewSubmit(e)} className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+              <div>
+                <p className="font-semibold text-slate-800">
+                  {reviewTarget.receipt.feeType === 'COLLEGE'
+                    ? 'College Fee Receipt'
+                    : `Hostel Fee (${formatMonthYYYYMM(reviewTarget.receipt.hostelMonth)})`}
+                </p>
+                {reviewTarget.receipt.studentTotalFee !== null && (
+                  <p className="text-slate-600 tabular-nums">
+                    Target: {formatINR(reviewTarget.receipt.studentTotalFee)} · Paid so far:{' '}
+                    {formatINR(reviewTarget.receipt.studentPaidTotal)}
+                  </p>
+                )}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                leftIcon={<Eye className="h-3.5 w-3.5" />}
+                onClick={() =>
+                  setPreviewTarget({
+                    receiptUrl: reviewTarget.receipt.receiptUrl,
+                    receiptType: reviewTarget.receipt.receiptType,
+                    receiptName: reviewTarget.receipt.receiptName,
+                  })
+                }
+              >
+                Inspect File
+              </Button>
+            </div>
+
+            {reviewTarget.mode === 'RECEIVED' && (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Input
+                    label="Received Amount (₹)"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    required
+                    value={recAmount}
+                    onChange={(e) => handleReceivedAmountChange(e.target.value)}
+                    placeholder="e.g., 5000"
+                  />
+
+                  <Input
+                    label="Pending Balance (₹)"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    required
+                    value={balAmount}
+                    onChange={(e) => setBalAmount(e.target.value)}
+                    placeholder="e.g., 15000"
+                    hint={
+                      reviewTarget.receipt.studentTotalFee !== null
+                        ? 'Auto-calculated (editable)'
+                        : undefined
+                    }
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="rev-date" className="mb-1 block text-sm font-medium text-slate-700">
+                    Received Date (Bank Statement) <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    id="rev-date"
+                    type="date"
+                    required
+                    value={recDate}
+                    onChange={(e) => setRecDate(e.target.value)}
+                    className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
+                  />
+                </div>
+              </>
+            )}
+
+            <div>
+              <label htmlFor="rev-comment" className="mb-1 block text-sm font-medium text-slate-700">
+                {reviewTarget.mode === 'RECEIVED' ? 'Admin Comment (Optional)' : 'Decline Reason'}{' '}
+                {reviewTarget.mode === 'REJECTED' && <span className="text-rose-600">*</span>}
+              </label>
+              <textarea
+                id="rev-comment"
+                rows={3}
+                maxLength={400}
+                required={reviewTarget.mode === 'REJECTED'}
+                value={adminComment}
+                onChange={(e) => setAdminComment(e.target.value)}
+                placeholder={
+                  reviewTarget.mode === 'RECEIVED'
+                    ? 'e.g., Recvd 5000, pending 15000 — verified in bank statement'
+                    : 'e.g., Blurred screenshot / UTR mismatch — please upload clear receipt'
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setReviewTarget(null)}
+                disabled={savingReview}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant={reviewTarget.mode === 'RECEIVED' ? 'primary' : 'danger'}
+                loading={savingReview}
+              >
+                {reviewTarget.mode === 'RECEIVED' ? 'Confirm Received' : 'Confirm Decline'}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Set Total Fee Modal (Year Default or Per Student) */}
+      <Modal
+        open={targetModal !== null}
+        onClose={() => setTargetModal(null)}
+        title={
+          targetModal?.scope === 'student'
+            ? `Set ${feeType === 'COLLEGE' ? 'College' : 'Monthly Hostel'} Fee`
+            : `Set BSc ${targetModal?.year ?? 1} ${feeType === 'COLLEGE' ? 'Annual College' : 'Monthly Hostel'} Fee`
+        }
+        subtitle={
+          targetModal?.student
+            ? `${targetModal.student.rollNumber} · ${targetModal.student.name}`
+            : 'Applies as default for students in this year without a custom override'
+        }
+        maxWidthClass="max-w-sm"
+      >
+        {targetModal && (
+          <form onSubmit={(e) => void handleSaveTarget(e)} className="space-y-4">
+            {targetModal.scope === 'year' && (
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-slate-700">BSc Year</label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[1, 2, 3, 4].map((yr) => (
+                    <button
+                      key={yr}
+                      type="button"
+                      onClick={() => {
+                        const existing =
+                          feeType === 'COLLEGE'
+                            ? data?.yearDefaults.college[yr]
+                            : data?.yearDefaults.hostel[yr];
+                        setTargetModal({ scope: 'year', year: yr });
+                        setTargetFeeInput(
+                          existing !== null && existing !== undefined ? String(existing) : ''
+                        );
+                      }}
+                      className={`min-h-[38px] rounded-xl border text-xs font-semibold ${
+                        targetModal.year === yr
+                          ? 'border-teal-700 bg-teal-700 text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      BSc {yr}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <Input
+              label={feeType === 'COLLEGE' ? 'Total Annual College Fee (₹)' : 'Monthly Hostel Fee (₹)'}
+              type="number"
+              min={0}
+              step="0.01"
+              value={targetFeeInput}
+              onChange={(e) => setTargetFeeInput(e.target.value)}
+              placeholder="Leave blank to clear target"
+              hint="Used to auto-calculate remaining student balance on receipt approval"
+            />
+
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setTargetModal(null)}
+                disabled={savingTarget}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" loading={savingTarget}>
+                Save Fee Target
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <ReceiptPreviewModal receipt={previewTarget} onClose={() => setPreviewTarget(null)} />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => void handleDelete()}
+        title="Delete Fee Receipt?"
+        description={
+          deleteTarget
+            ? `Permanently delete this ${deleteTarget.feeType.toLowerCase()} fee receipt for ${deleteTarget.studentName} (${deleteTarget.rollNumber})?`
+            : ''
+        }
+        confirmLabel="Delete Receipt"
+        loading={deleting}
+        variant="danger"
+      />
+    </AppShell>
+  );
+}

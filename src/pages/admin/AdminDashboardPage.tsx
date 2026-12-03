@@ -7,6 +7,7 @@ import {
   Clock,
   FileSpreadsheet,
   GraduationCap,
+  IndianRupee,
   KeyRound,
   Lock,
   MapPin,
@@ -41,6 +42,7 @@ export function AdminDashboardPage() {
   const modulesQuery = useModuleSettings();
   const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
   const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
+  const studentFeeEnabled = modulesQuery.data?.studentFeeEnabled ?? true;
   const notificationsEnabled = isNotificationsEnabledForRole(modulesQuery.data, 'ADMIN');
 
   const statsQuery = useQuery({
@@ -177,6 +179,16 @@ export function AdminDashboardPage() {
                 onClick={() => navigate('/admin/leaves')}
               >
                 Teacher Leaves
+              </Button>
+            )}
+            {studentFeeEnabled && (
+              <Button
+                variant="outline"
+                fullWidth
+                leftIcon={<IndianRupee className="h-4 w-4" />}
+                onClick={() => navigate('/admin/fees')}
+              >
+                Student Fees
               </Button>
             )}
             <Button

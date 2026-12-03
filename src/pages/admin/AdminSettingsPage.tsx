@@ -93,6 +93,8 @@ const STUDENT_MODULES: ModuleCardConfig[] = [
       'Show or hide the Fee & Payments tab and screen in the Student portal.',
     icon: IndianRupee,
     iconBgClass: 'bg-sky-50 text-sky-700',
+    managePath: '/admin/fees',
+    manageLabel: 'Manage Fee Receipts & Balances',
   },
   {
     key: 'studentNotificationsEnabled',

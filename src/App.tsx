@@ -8,6 +8,7 @@ import type { UserType } from './types';
 import { LoginPage } from './pages/auth/LoginPage';
 import { AdminAttendancePage } from './pages/admin/AdminAttendancePage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
+import { AdminFeesPage } from './pages/admin/AdminFeesPage';
 import { AdminLeavesPage } from './pages/admin/AdminLeavesPage';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 import { TeachersPage } from './pages/admin/TeachersPage';
@@ -24,6 +25,7 @@ import { MarksPage } from './pages/shared/MarksPage';
 import { NoticeDetailPage } from './pages/shared/NoticeDetailPage';
 import { NoticesPage } from './pages/shared/NoticesPage';
 import { ProfilePage } from './pages/shared/ProfilePage';
+import { StudentFeePage } from './pages/student/StudentFeePage';
 import { StudentMarksPage } from './pages/student/StudentMarksPage';
 import { StudentPendingModulePage } from './pages/student/StudentPendingModulePage';
 
@@ -96,6 +98,7 @@ const router = createBrowserRouter([
       { path: '/admin/logs', element: <LogsPage /> },
       { path: '/admin/leaves', element: <AdminLeavesPage /> },
       { path: '/admin/attendance', element: <AdminAttendancePage /> },
+      { path: '/admin/fees', element: <AdminFeesPage /> },
       { path: '/admin/settings', element: <AdminSettingsPage /> },
     ],
   },
@@ -123,7 +126,7 @@ const router = createBrowserRouter([
     children: [
       { path: '/student/marks', element: <StudentMarksPage /> },
       { path: '/student/attendance', element: <StudentPendingModulePage module="attendance" /> },
-      { path: '/student/fee', element: <StudentPendingModulePage module="fee" /> },
+      { path: '/student/fee', element: <StudentFeePage /> },
     ],
   },
   // Any authenticated user

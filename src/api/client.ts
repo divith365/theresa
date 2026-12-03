@@ -3,6 +3,8 @@ import type {
   AdminActionLog,
   AdminAttendanceExportResponse,
   AdminAttendanceResponse,
+  AdminFeeFilterParams,
+  AdminFeesResponse,
   AdminLeaveRecord,
   AdminStats,
   AttendanceLocation,
@@ -11,6 +13,8 @@ import type {
   BulkConfirmResult,
   CollegeHoliday,
   Exam,
+  FeeReceiptStatus,
+  FeeType,
   HolidayCategory,
   HolidayListResponse,
   LeaveBalance,
@@ -27,6 +31,8 @@ import type {
   PaginatedResult,
   RoleLabel,
   StudentBulkPreview,
+  StudentFeeReceipt,
+  StudentFeesResponse,
   StudentMarkCellEdit,
   StudentRecord,
   Subject,
@@ -907,4 +913,119 @@ export const api = {
           method: 'POST',
           body: JSON.stringify(input),
         }),
+
+  // Student Fee Receipts & Admin Fee Management
+  getMyFees: (): Promise<StudentFeesResponse> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetMyFees())
+      : http<StudentFeesResponse>('/api/v1/me/fees'),
+
+  uploadFeeReceipt: (input: {
+    feeType: FeeType;
+    hostelMonth?: string;
+    paymentDate?: string;
+    studentComment?: string;
+    file: File;
+  }): Promise<StudentFeeReceipt> => {
+    if (USE_MOCK) return runMock(() => mock.apiUploadFeeReceipt(input));
+    const form = new FormData();
+    form.set('feeType', input.feeType);
+    if (input.hostelMonth) form.set('hostelMonth', input.hostelMonth);
+    if (input.paymentDate) form.set('paymentDate', input.paymentDate);
+    if (input.studentComment?.trim()) form.set('studentComment', input.studentComment.trim());
+    form.set('file', input.file);
+    return http<StudentFeeReceipt>('/api/v1/me/fees', { method: 'POST', body: form });
+  },
+
+  deleteMyFeeReceipt: (id: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiDeleteMyFeeReceipt(id))
+      : http<void>(`/api/v1/me/fees/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getAdminFees: (filters: AdminFeeFilterParams): Promise<AdminFeesResponse> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetAdminFees(filters));
+    return http<AdminFeesResponse>(`/api/v1/admin/fees?${buildFeeQueryString(filters)}`);
+  },
+
+  reviewFeeReceipt: (
+    id: string,
+    input: {
+      status: Extract<FeeReceiptStatus, 'RECEIVED' | 'REJECTED'>;
+      receivedAmount?: number | null;
+      balanceAmount?: number | null;
+      receivedDate?: string | null;
+      adminComment?: string | null;
+    }
+  ): Promise<StudentFeeReceipt> =>
+    USE_MOCK
+      ? runMock(() => mock.apiReviewFeeReceipt(id, input))
+      : http<StudentFeeReceipt>(`/api/v1/admin/fees/${encodeURIComponent(id)}/review`, {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }),
+
+  updateFeeTarget: (input: {
+    scope: 'year' | 'student';
+    feeType: FeeType;
+    year?: number;
+    studentId?: string;
+    totalFee: number | null;
+  }): Promise<{ ok: boolean; totalFee: number | null }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateFeeTarget(input))
+      : http<{ ok: boolean; totalFee: number | null }>('/api/v1/admin/fees/targets', {
+          method: 'PUT',
+          body: JSON.stringify(input),
+        }),
+
+  deleteAdminFeeReceipt: (id: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiDeleteAdminFeeReceipt(id))
+      : http<void>(`/api/v1/admin/fees/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  downloadFeeReceiptsZip: async (filters: AdminFeeFilterParams): Promise<void> => {
+    if (USE_MOCK) return runMock(() => mock.apiDownloadFeeReceiptsZip(filters));
+    const headers = new Headers();
+    const stored = getStoredSession();
+    if (stored?.token) headers.set('Authorization', `Bearer ${stored.token}`);
+    const res = await fetch(
+      `${API_BASE}/api/v1/admin/fees/download-zip?${buildFeeQueryString(filters)}`,
+      { headers, credentials: 'include' }
+    );
+    if (!res.ok) {
+      let msg = `Download failed (${res.status})`;
+      try {
+        const err = (await res.json()) as { error?: string };
+        if (err.error) msg = err.error;
+      } catch {
+        // ignore
+      }
+      throw new mock.ApiError(res.status, msg);
+    }
+    const blob = await res.blob();
+    const disp = res.headers.get('Content-Disposition') || '';
+    const match = disp.match(/filename="([^"]+)"/);
+    const filename = match?.[1] || `${filters.feeType}-Receipts.zip`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
 };
+
+function buildFeeQueryString(filters: AdminFeeFilterParams): string {
+  const qs = new URLSearchParams({ feeType: filters.feeType });
+  if (filters.year && filters.year !== 'ALL') qs.set('year', String(filters.year));
+  if (filters.status && filters.status !== 'ALL') qs.set('status', filters.status);
+  if (filters.hostelMonth && filters.hostelMonth !== 'ALL') qs.set('hostelMonth', filters.hostelMonth);
+  if (filters.startDate) qs.set('startDate', filters.startDate);
+  if (filters.endDate) qs.set('endDate', filters.endDate);
+  if (filters.q?.trim()) qs.set('q', filters.q.trim());
+  if (filters.sort) qs.set('sort', filters.sort);
+  return qs.toString();
+}
+

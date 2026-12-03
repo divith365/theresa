@@ -142,6 +142,9 @@ export function AppShell({
     ...(leaveEnabled
       ? [{ to: '/admin/leaves', label: 'Teacher Leaves', icon: CalendarOff }]
       : []),
+    ...(studentFeeEnabled
+      ? [{ to: '/admin/fees', label: 'Student Fees', icon: IndianRupee }]
+      : []),
     { to: '/admin/settings', label: 'Portal Settings', icon: Settings },
     { to: '/admin/locked', label: 'Locked Accounts', icon: Lock },
     { to: '/admin/roles', label: 'Teacher Roles', icon: Tags },

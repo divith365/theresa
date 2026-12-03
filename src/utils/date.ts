@@ -112,3 +112,28 @@ export function calculateLeaveDays(
   };
 }
 
+const UTC_MONTH_FORMATTER = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'UTC',
+  month: 'short',
+  year: 'numeric',
+});
+
+export function formatMonthYYYYMM(month: string | null | undefined): string {
+  if (!month || !/^\d{4}-\d{2}$/.test(month)) return month || '—';
+  const dt = new Date(`${month}-01T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return month;
+  return UTC_MONTH_FORMATTER.format(dt);
+}
+
+const INR_FORMATTER = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  maximumFractionDigits: 2,
+});
+
+export function formatINR(amount: number | null | undefined): string {
+  if (amount === null || amount === undefined || Number.isNaN(amount)) return '—';
+  return INR_FORMATTER.format(amount);
+}
+
+

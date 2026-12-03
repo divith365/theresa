@@ -62,27 +62,62 @@ export async function processTeacherPhoto(file: File): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.85);
 }
 
+async function compressImageToWebp(
+  file: File,
+  options: { maxDim: number; maxBytes: number; quality: number; fallbackName: string; convertNonWebp?: boolean }
+): Promise<File> {
+  if (file.size > options.maxBytes) {
+    throw new Error(`Attachment must be ${Math.round(options.maxBytes / (1024 * 1024))} MB or smaller.`);
+  }
+
+  const dataUrl = await readFileAsDataUrl(file);
+  const img = await loadImage(dataUrl);
+  const canvas = renderResizedCanvas(img, options.maxDim);
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob((b) => resolve(b), 'image/webp', options.quality)
+  );
+
+  if (!blob || blob.type !== 'image/webp') {
+    return file;
+  }
+
+  const isAlreadyWebp = file.type.toLowerCase() === 'image/webp';
+  if (isAlreadyWebp && blob.size >= file.size) {
+    return file;
+  }
+  if (!options.convertNonWebp && blob.size >= file.size) {
+    return file;
+  }
+
+  const baseName = file.name.replace(/\.[^.]+$/, '') || options.fallbackName;
+  return new File([blob], `${baseName}.webp`, { type: 'image/webp' });
+}
+
 /**
  * Compresses a notice image attachment (JPG/PNG/WebP) to WebP (<= 1600px) client-side
  * to save storage and bandwidth. Falls back to original file if compression doesn't reduce size.
  */
 export async function compressNoticeImageToWebp(file: File): Promise<File> {
-  if (file.size > MAX_NOTICE_IMAGE_BYTES) {
-    throw new Error('Attachment must be 5 MB or smaller.');
-  }
-
-  const dataUrl = await readFileAsDataUrl(file);
-  const img = await loadImage(dataUrl);
-  const canvas = renderResizedCanvas(img, NOTICE_TARGET_MAX_DIM);
-
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob((b) => resolve(b), 'image/webp', 0.82)
-  );
-
-  if (!blob || blob.type !== 'image/webp' || blob.size >= file.size) {
-    return file;
-  }
-
-  const baseName = file.name.replace(/\.[^.]+$/, '') || 'notice-image';
-  return new File([blob], `${baseName}.webp`, { type: 'image/webp' });
+  return compressImageToWebp(file, {
+    maxDim: NOTICE_TARGET_MAX_DIM,
+    maxBytes: MAX_NOTICE_IMAGE_BYTES,
+    quality: 0.82,
+    fallbackName: 'notice-image',
+  });
 }
+
+/**
+ * Resizes (<= 1600px) and compresses student fee receipt images (JPG/PNG/WebP) into WebP
+ * before upload.
+ */
+export async function compressReceiptImageToWebp(file: File): Promise<File> {
+  return compressImageToWebp(file, {
+    maxDim: NOTICE_TARGET_MAX_DIM,
+    maxBytes: MAX_NOTICE_IMAGE_BYTES,
+    quality: 0.8,
+    fallbackName: 'fee-receipt',
+    convertNonWebp: true,
+  });
+}
+

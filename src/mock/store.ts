@@ -3,11 +3,17 @@ import {
   type AdminActionLog,
   type AdminAttendanceExportResponse,
   type AdminAttendanceResponse,
+  type AdminFeeFilterParams,
+  type AdminFeeReceiptRow,
+  type AdminFeesResponse,
   type AdminLeaveRecord,
   type AdminStats,
+  type AdminStudentFeeBalanceRow,
   type AttendanceLocation,
   type AttendanceMode,
   type CollegeHoliday,
+  type FeeReceiptStatus,
+  type FeeType,
   type ModuleSettings,
   type TeacherAttendanceRecord,
   type TeacherAttendanceState,
@@ -33,6 +39,8 @@ import {
   type RoleLabel,
   type StudentBulkPreview,
   type StudentBulkPreviewRow,
+  type StudentFeeReceipt,
+  type StudentFeesResponse,
   type StudentMarkCellEdit,
   type StudentRecord,
   type Subject,
@@ -52,6 +60,7 @@ import { createInitialDatabaseState, mockHashPin, type MockDatabaseState, verify
 import { isValidIndianPhone, normalizeIndianPhone } from '../utils/phone';
 import { parseSpreadsheetFile } from '../utils/excel';
 import { calculateLeaveDays, getISTDateKey } from '../utils/date';
+import { buildClientZipBlob } from '../utils/zip';
 
 const STORAGE_KEY = 'theresa_nursing_poc_db_v1';
 const SESSION_KEY = 'theresa_nursing_poc_session_v1';
@@ -3404,6 +3413,418 @@ export async function apiDeleteHoliday(id: string): Promise<void> {
   const list = loadMockHolidays().filter((h) => h.id !== id);
   localStorage.setItem(MOCK_HOLIDAYS_KEY, JSON.stringify(list));
 }
+
+// Mock Student Fees (for VITE_USE_MOCK=true)
+const MOCK_FEE_RECEIPTS_KEY = 'theresa_mock_fee_receipts_v1';
+const MOCK_FEE_TARGETS_KEY = 'theresa_mock_fee_targets_v1';
+
+interface MockFeeTargetsStore {
+  yearDefaults: {
+    college: Record<number, number | null>;
+    hostel: Record<number, number | null>;
+  };
+  studentTargets: Record<string, { COLLEGE?: number | null; HOSTEL?: number | null }>;
+}
+
+function loadMockFeeReceipts(): StudentFeeReceipt[] {
+  try {
+    const raw = localStorage.getItem(MOCK_FEE_RECEIPTS_KEY);
+    if (raw) return JSON.parse(raw) as StudentFeeReceipt[];
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function loadMockFeeTargets(): MockFeeTargetsStore {
+  try {
+    const raw = localStorage.getItem(MOCK_FEE_TARGETS_KEY);
+    if (raw) return JSON.parse(raw) as MockFeeTargetsStore;
+  } catch {
+    // ignore
+  }
+  return {
+    yearDefaults: {
+      college: { 1: null, 2: null, 3: null, 4: null },
+      hostel: { 1: null, 2: null, 3: null, 4: null },
+    },
+    studentTargets: {},
+  };
+}
+
+function computeMockFeeBalance(
+  receipts: StudentFeeReceipt[],
+  targetFee: number | null,
+  filterMonth: string | null = null
+): { paidTotal: number; balanceAmount: number | null; latestReceivedDate: string | null } {
+  const received = receipts.filter(
+    (r) => r.status === 'RECEIVED' && (filterMonth === null || r.hostelMonth === filterMonth)
+  );
+  const paidTotal = received.reduce((s, r) => s + (r.receivedAmount ?? 0), 0);
+  if (received.length === 0) {
+    return { paidTotal: 0, balanceAmount: targetFee, latestReceivedDate: null };
+  }
+  const latest = [...received].sort((a, b) =>
+    (b.receivedDate || b.reviewedAt || '').localeCompare(a.receivedDate || a.reviewedAt || '')
+  )[0];
+  return {
+    paidTotal,
+    balanceAmount:
+      latest.balanceAmount !== null && latest.balanceAmount !== undefined
+        ? latest.balanceAmount
+        : targetFee !== null
+          ? Math.max(0, targetFee - paidTotal)
+          : null,
+    latestReceivedDate: latest.receivedDate,
+  };
+}
+
+function readFileAsDataUrlMock(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Failed to read file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function apiGetMyFees(): Promise<StudentFeesResponse> {
+  const { db, session } = requireSession(['STUDENT']);
+  if (!loadMockModuleSettings().studentFeeEnabled) {
+    throw new ApiError(403, 'Student fee module is currently disabled by admin.');
+  }
+  const stu = db.students.find((s) => s.userId === session.userId);
+  if (!stu) throw new ApiError(404, 'Student not found.');
+
+  const targets = loadMockFeeTargets();
+  const collegeTarget =
+    targets.studentTargets[stu.id]?.COLLEGE ?? targets.yearDefaults.college[stu.year] ?? null;
+  const hostelTarget =
+    targets.studentTargets[stu.id]?.HOSTEL ?? targets.yearDefaults.hostel[stu.year] ?? null;
+
+  const items = loadMockFeeReceipts()
+    .filter((r) => r.studentId === stu.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const collegeStats = computeMockFeeBalance(
+    items.filter((i) => i.feeType === 'COLLEGE'),
+    collegeTarget
+  );
+  const hostelPaid = items
+    .filter((i) => i.feeType === 'HOSTEL' && i.status === 'RECEIVED')
+    .reduce((s, i) => s + (i.receivedAmount ?? 0), 0);
+
+  return {
+    student: {
+      id: stu.id,
+      name: stu.name,
+      rollNumber: stu.rollNumber,
+      program: stu.program,
+      year: stu.year,
+    },
+    collegeSummary: {
+      totalFee: collegeTarget,
+      paidTotal: collegeStats.paidTotal,
+      balanceAmount: collegeStats.balanceAmount,
+    },
+    hostelSummary: {
+      monthlyFee: hostelTarget,
+      paidTotal: hostelPaid,
+    },
+    items,
+  };
+}
+
+export async function apiUploadFeeReceipt(input: {
+  feeType: FeeType;
+  hostelMonth?: string;
+  paymentDate?: string;
+  studentComment?: string;
+  file: File;
+}): Promise<StudentFeeReceipt> {
+  const { db, session } = requireSession(['STUDENT']);
+  if (!loadMockModuleSettings().studentFeeEnabled) {
+    throw new ApiError(403, 'Student fee module is currently disabled by admin.');
+  }
+  const stu = db.students.find((s) => s.userId === session.userId);
+  if (!stu) throw new ApiError(404, 'Student not found.');
+  if (input.feeType === 'HOSTEL' && !/^\d{4}-\d{2}$/.test(input.hostelMonth ?? '')) {
+    throw new ApiError(400, 'Please select a valid Hostel month.');
+  }
+  const dataUrl = await readFileAsDataUrlMock(input.file);
+  const isPdf =
+    input.file.type === 'application/pdf' || input.file.name.toLowerCase().endsWith('.pdf');
+  const now = new Date().toISOString();
+  const created: StudentFeeReceipt = {
+    id: uid('fee'),
+    studentId: stu.id,
+    userId: session.userId,
+    feeType: input.feeType,
+    hostelMonth: input.feeType === 'HOSTEL' ? input.hostelMonth!.trim() : null,
+    paymentDate: input.paymentDate?.trim() || null,
+    receiptUrl: dataUrl,
+    receiptType: isPdf ? 'PDF' : 'IMAGE',
+    receiptName: input.file.name,
+    studentComment: input.studentComment?.trim() || null,
+    status: 'PENDING',
+    receivedAmount: null,
+    balanceAmount: null,
+    receivedDate: null,
+    adminComment: null,
+    reviewedBy: null,
+    reviewedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const list = loadMockFeeReceipts();
+  list.unshift(created);
+  localStorage.setItem(MOCK_FEE_RECEIPTS_KEY, JSON.stringify(list));
+  return created;
+}
+
+export async function apiDeleteMyFeeReceipt(id: string): Promise<void> {
+  const { session } = requireSession(['STUDENT']);
+  const list = loadMockFeeReceipts();
+  const target = list.find((r) => r.id === id);
+  if (!target) throw new ApiError(404, 'Receipt not found.');
+  if (target.userId !== session.userId) throw new ApiError(403, 'Forbidden.');
+  if (target.status === 'RECEIVED') {
+    throw new ApiError(400, 'Verified receipts cannot be deleted.');
+  }
+  localStorage.setItem(MOCK_FEE_RECEIPTS_KEY, JSON.stringify(list.filter((r) => r.id !== id)));
+}
+
+function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilterParams): AdminFeesResponse {
+  const targets = loadMockFeeTargets();
+  const allReceipts = loadMockFeeReceipts().filter((r) => r.feeType === filters.feeType);
+  const yearFilter = filters.year && filters.year !== 'ALL' ? Number(filters.year) : null;
+  const monthFilter =
+    filters.feeType === 'HOSTEL' && filters.hostelMonth && /^\d{4}-\d{2}$/.test(filters.hostelMonth)
+      ? filters.hostelMonth
+      : null;
+  const q = filters.q?.trim().toLowerCase() || '';
+
+  const getTarget = (studentId: string, year: number): number | null => {
+    const custom = targets.studentTargets[studentId]?.[filters.feeType];
+    if (custom !== undefined) return custom;
+    const map = filters.feeType === 'COLLEGE' ? targets.yearDefaults.college : targets.yearDefaults.hostel;
+    return map[year] ?? null;
+  };
+
+  const studentsMatching = db.students.filter((s) => {
+    if (yearFilter !== null && s.year !== yearFilter) return false;
+    if (q && !s.name.toLowerCase().includes(q) && !s.rollNumber.toLowerCase().includes(q)) {
+      return false;
+    }
+    return true;
+  });
+
+  const stuBalMap = new Map<string, AdminStudentFeeBalanceRow>();
+  const studentBalances: AdminStudentFeeBalanceRow[] = studentsMatching.map((stu) => {
+    const totalFee = getTarget(stu.id, stu.year);
+    const stuRecs = allReceipts.filter((r) => r.studentId === stu.id);
+    const stats = computeMockFeeBalance(stuRecs, totalFee, monthFilter);
+    const row: AdminStudentFeeBalanceRow = {
+      studentId: stu.id,
+      name: stu.name,
+      rollNumber: stu.rollNumber,
+      year: stu.year,
+      totalFee,
+      paidTotal: stats.paidTotal,
+      balanceAmount: stats.balanceAmount,
+      latestReceivedDate: stats.latestReceivedDate,
+      pendingReceiptCount: stuRecs.filter(
+        (r) => r.status === 'PENDING' && (monthFilter === null || r.hostelMonth === monthFilter)
+      ).length,
+      receivedReceiptCount: stuRecs.filter(
+        (r) => r.status === 'RECEIVED' && (monthFilter === null || r.hostelMonth === monthFilter)
+      ).length,
+    };
+    stuBalMap.set(stu.id, row);
+    return row;
+  });
+
+  const stuById = new Map(db.students.map((s) => [s.id, s]));
+  const items: AdminFeeReceiptRow[] = allReceipts
+    .filter((r) => {
+      const stu = stuById.get(r.studentId);
+      if (!stu) return false;
+      if (yearFilter !== null && stu.year !== yearFilter) return false;
+      if (filters.status && filters.status !== 'ALL' && r.status !== filters.status) return false;
+      if (monthFilter && r.hostelMonth !== monthFilter) return false;
+      const d = r.receivedDate || r.paymentDate || r.createdAt.slice(0, 10);
+      if (filters.startDate && d < filters.startDate) return false;
+      if (filters.endDate && d > filters.endDate) return false;
+      if (q && !stu.name.toLowerCase().includes(q) && !stu.rollNumber.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    })
+    .map((r) => {
+      const stu = stuById.get(r.studentId)!;
+      const bal = stuBalMap.get(r.studentId);
+      return {
+        ...r,
+        studentName: stu.name,
+        rollNumber: stu.rollNumber,
+        studentYear: stu.year,
+        studentTotalFee: bal?.totalFee ?? getTarget(stu.id, stu.year),
+        studentPaidTotal: bal?.paidTotal ?? 0,
+        studentCurrentBalance: bal?.balanceAmount ?? null,
+      };
+    });
+
+  if (filters.sort === 'oldest') {
+    items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  } else if (filters.sort === 'balance_desc') {
+    items.sort(
+      (a, b) =>
+        (b.balanceAmount ?? b.studentCurrentBalance ?? -1) -
+        (a.balanceAmount ?? a.studentCurrentBalance ?? -1)
+    );
+    studentBalances.sort((a, b) => (b.balanceAmount ?? -1) - (a.balanceAmount ?? -1));
+  } else if (filters.sort === 'balance_asc') {
+    items.sort(
+      (a, b) =>
+        (a.balanceAmount ?? a.studentCurrentBalance ?? Number.MAX_SAFE_INTEGER) -
+        (b.balanceAmount ?? b.studentCurrentBalance ?? Number.MAX_SAFE_INTEGER)
+    );
+    studentBalances.sort(
+      (a, b) =>
+        (a.balanceAmount ?? Number.MAX_SAFE_INTEGER) -
+        (b.balanceAmount ?? Number.MAX_SAFE_INTEGER)
+    );
+  } else if (filters.sort === 'received_desc') {
+    items.sort((a, b) => (b.receivedAmount ?? -1) - (a.receivedAmount ?? -1));
+    studentBalances.sort((a, b) => b.paidTotal - a.paidTotal);
+  } else {
+    items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  return {
+    feeType: filters.feeType,
+    yearDefaults: targets.yearDefaults,
+    summary: {
+      totalReceipts: items.length,
+      pendingCount: items.filter((i) => i.status === 'PENDING').length,
+      receivedCount: items.filter((i) => i.status === 'RECEIVED').length,
+      rejectedCount: items.filter((i) => i.status === 'REJECTED').length,
+      totalReceivedAmount: items
+        .filter((i) => i.status === 'RECEIVED')
+        .reduce((s, i) => s + (i.receivedAmount ?? 0), 0),
+      totalPendingBalance: studentBalances.reduce((s, x) => s + (x.balanceAmount ?? 0), 0),
+    },
+    items,
+    studentBalances,
+  };
+}
+
+export async function apiGetAdminFees(filters: AdminFeeFilterParams): Promise<AdminFeesResponse> {
+  const { db } = requireSession(['ADMIN']);
+  return buildMockAdminFeesFiltered(db, filters);
+}
+
+export async function apiReviewFeeReceipt(
+  id: string,
+  input: {
+    status: Extract<FeeReceiptStatus, 'RECEIVED' | 'REJECTED'>;
+    receivedAmount?: number | null;
+    balanceAmount?: number | null;
+    receivedDate?: string | null;
+    adminComment?: string | null;
+  }
+): Promise<StudentFeeReceipt> {
+  const { db, session } = requireSession(['ADMIN']);
+  const list = loadMockFeeReceipts();
+  const idx = list.findIndex((r) => r.id === id);
+  if (idx === -1) throw new ApiError(404, 'Fee receipt not found.');
+  const now = new Date().toISOString();
+  const target = list[idx];
+  const updated: StudentFeeReceipt = {
+    ...target,
+    status: input.status,
+    receivedAmount: input.status === 'RECEIVED' ? Number(input.receivedAmount ?? 0) : null,
+    balanceAmount: input.status === 'RECEIVED' ? Number(input.balanceAmount ?? 0) : null,
+    receivedDate: input.status === 'RECEIVED' ? (input.receivedDate || null) : null,
+    adminComment: input.adminComment?.trim() || null,
+    reviewedBy: session.userId,
+    reviewedAt: now,
+    updatedAt: now,
+  };
+  list[idx] = updated;
+  localStorage.setItem(MOCK_FEE_RECEIPTS_KEY, JSON.stringify(list));
+  db.adminActionLogs.unshift({
+    id: uid('aal'),
+    adminId: session.userId,
+    adminName: session.name,
+    action: input.status === 'RECEIVED' ? 'FEE_RECEIPT_RECEIVED' : 'FEE_RECEIPT_REJECTED',
+    targetUserId: target.userId,
+    targetName: target.feeType,
+    createdAt: now,
+    details: { receiptId: id, receivedAmount: updated.receivedAmount, balanceAmount: updated.balanceAmount },
+  });
+  saveDb(db);
+  return updated;
+}
+
+export async function apiUpdateFeeTarget(input: {
+  scope: 'year' | 'student';
+  feeType: FeeType;
+  year?: number;
+  studentId?: string;
+  totalFee: number | null;
+}): Promise<{ ok: boolean; totalFee: number | null }> {
+  requireSession(['ADMIN']);
+  const store = loadMockFeeTargets();
+  if (input.scope === 'year' && input.year) {
+    if (input.feeType === 'COLLEGE') store.yearDefaults.college[input.year] = input.totalFee;
+    else store.yearDefaults.hostel[input.year] = input.totalFee;
+  } else if (input.scope === 'student' && input.studentId) {
+    store.studentTargets[input.studentId] = {
+      ...store.studentTargets[input.studentId],
+      [input.feeType]: input.totalFee,
+    };
+  }
+  localStorage.setItem(MOCK_FEE_TARGETS_KEY, JSON.stringify(store));
+  return { ok: true, totalFee: input.totalFee };
+}
+
+export async function apiDeleteAdminFeeReceipt(id: string): Promise<void> {
+  requireSession(['ADMIN']);
+  localStorage.setItem(
+    MOCK_FEE_RECEIPTS_KEY,
+    JSON.stringify(loadMockFeeReceipts().filter((r) => r.id !== id))
+  );
+}
+
+export async function apiDownloadFeeReceiptsZip(filters: AdminFeeFilterParams): Promise<void> {
+  const { db } = requireSession(['ADMIN']);
+  const data = buildMockAdminFeesFiltered(db, filters);
+  if (data.items.length === 0) throw new ApiError(404, 'No receipts match the current filters.');
+  const entries: Array<{ name: string; data: Uint8Array }> = [];
+  for (let i = 0; i < data.items.length; i++) {
+    const r = data.items[i];
+    const base64Part = r.receiptUrl.includes(',') ? r.receiptUrl.split(',')[1] : '';
+    const bytes = base64Part
+      ? Uint8Array.from(atob(base64Part), (c) => c.charCodeAt(0))
+      : new TextEncoder().encode(`Receipt ${r.receiptName}`);
+    const ext = r.receiptType === 'PDF' ? '.pdf' : '.webp';
+    entries.push({
+      name: `BSc${r.studentYear}_${r.rollNumber}_${r.feeType}_${i + 1}${ext}`,
+      data: bytes,
+    });
+  }
+  const blob = buildClientZipBlob(entries);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${filters.feeType}-Receipts.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 
 
 

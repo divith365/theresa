@@ -547,6 +547,103 @@ export interface HolidayListResponse {
   items: CollegeHoliday[];
 }
 
+export type FeeType = 'COLLEGE' | 'HOSTEL';
+export type FeeReceiptStatus = 'PENDING' | 'RECEIVED' | 'REJECTED';
+
+export interface StudentFeeReceipt {
+  id: string;
+  studentId: string;
+  userId: string;
+  feeType: FeeType;
+  hostelMonth: string | null;
+  paymentDate: string | null;
+  receiptUrl: string;
+  receiptType: NoticeAttachmentType;
+  receiptName: string;
+  studentComment: string | null;
+  status: FeeReceiptStatus;
+  receivedAmount: number | null;
+  balanceAmount: number | null;
+  receivedDate: string | null;
+  adminComment: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudentFeesResponse {
+  student: {
+    id: string;
+    name: string;
+    rollNumber: string;
+    program: string;
+    year: number;
+  };
+  collegeSummary: {
+    totalFee: number | null;
+    paidTotal: number;
+    balanceAmount: number | null;
+  };
+  hostelSummary: {
+    monthlyFee: number | null;
+    paidTotal: number;
+  };
+  items: StudentFeeReceipt[];
+}
+
+export interface AdminFeeFilterParams {
+  feeType: FeeType;
+  year?: 'ALL' | number;
+  status?: 'ALL' | FeeReceiptStatus;
+  hostelMonth?: string;
+  startDate?: string;
+  endDate?: string;
+  q?: string;
+  sort?: 'newest' | 'oldest' | 'balance_desc' | 'balance_asc' | 'received_desc';
+}
+
+export interface AdminFeeReceiptRow extends StudentFeeReceipt {
+  studentName: string;
+  rollNumber: string;
+  studentYear: number;
+  studentTotalFee: number | null;
+  studentPaidTotal: number;
+  studentCurrentBalance: number | null;
+}
+
+export interface AdminStudentFeeBalanceRow {
+  studentId: string;
+  name: string;
+  rollNumber: string;
+  year: number;
+  totalFee: number | null;
+  paidTotal: number;
+  balanceAmount: number | null;
+  latestReceivedDate: string | null;
+  pendingReceiptCount: number;
+  receivedReceiptCount: number;
+}
+
+export interface AdminFeesResponse {
+  feeType: FeeType;
+  yearDefaults: {
+    college: Record<number, number | null>;
+    hostel: Record<number, number | null>;
+  };
+  summary: {
+    totalReceipts: number;
+    pendingCount: number;
+    receivedCount: number;
+    rejectedCount: number;
+    totalReceivedAmount: number;
+    totalPendingBalance: number;
+  };
+  items: AdminFeeReceiptRow[];
+  studentBalances: AdminStudentFeeBalanceRow[];
+}
+
+
 
 
 

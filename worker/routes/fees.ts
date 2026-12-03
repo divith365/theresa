@@ -1,0 +1,985 @@
+import { readR2ObjectBytes, sanitizeFilename, saveCompressedFileToR2, serveR2ObjectResponse } from '../files';
+import { json, readJson, recordAdminAction, requireAuth } from '../helpers';
+import { assertStudentFeeEnabled, getAppModuleSettings, upsertAppSetting } from '../settings';
+import { type AttachmentType, type Env, HttpError, uid } from '../types';
+import { buildZipArchive, type ZipEntry } from '../zip';
+
+export type FeeType = 'COLLEGE' | 'HOSTEL';
+export type FeeReceiptStatus = 'PENDING' | 'RECEIVED' | 'REJECTED';
+
+interface FeeReceiptDbRow {
+  id: string;
+  student_id: string;
+  user_id: string;
+  fee_type: FeeType;
+  hostel_month: string | null;
+  payment_date: string | null;
+  receipt_url: string;
+  receipt_r2_key: string;
+  receipt_type: AttachmentType;
+  receipt_name: string;
+  student_comment: string | null;
+  status: FeeReceiptStatus;
+  received_amount: number | null;
+  balance_amount: number | null;
+  received_date: string | null;
+  admin_comment: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface AdminFeeReceiptDbRow extends FeeReceiptDbRow {
+  student_name: string;
+  roll_number: string;
+  student_year: number;
+}
+
+function getISTTodayDate(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function defaultKey(feeType: FeeType, year: number): string {
+  return `fee_default_${feeType}_y${year}`;
+}
+
+async function getYearDefaultFees(
+  db: D1Database
+): Promise<{ college: Record<number, number | null>; hostel: Record<number, number | null> }> {
+  const keys = [
+    ...[1, 2, 3, 4].map((y) => defaultKey('COLLEGE', y)),
+    ...[1, 2, 3, 4].map((y) => defaultKey('HOSTEL', y)),
+  ];
+  const placeholders = keys.map(() => '?').join(', ');
+  const rows = await db
+    .prepare(`SELECT key, value FROM app_settings WHERE key IN (${placeholders})`)
+    .bind(...keys)
+    .all<{ key: string; value: string }>();
+  const map = new Map(rows.results.map((r) => [r.key, r.value]));
+
+  const readFee = (key: string): number | null => {
+    const raw = map.get(key);
+    if (raw === undefined || raw === '') return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+
+  return {
+    college: {
+      1: readFee(defaultKey('COLLEGE', 1)),
+      2: readFee(defaultKey('COLLEGE', 2)),
+      3: readFee(defaultKey('COLLEGE', 3)),
+      4: readFee(defaultKey('COLLEGE', 4)),
+    },
+    hostel: {
+      1: readFee(defaultKey('HOSTEL', 1)),
+      2: readFee(defaultKey('HOSTEL', 2)),
+      3: readFee(defaultKey('HOSTEL', 3)),
+      4: readFee(defaultKey('HOSTEL', 4)),
+    },
+  };
+}
+
+function mapFeeReceipt(r: FeeReceiptDbRow) {
+  return {
+    id: r.id,
+    studentId: r.student_id,
+    userId: r.user_id,
+    feeType: r.fee_type,
+    hostelMonth: r.hostel_month,
+    paymentDate: r.payment_date,
+    receiptUrl: r.receipt_url,
+    receiptType: r.receipt_type,
+    receiptName: r.receipt_name,
+    studentComment: r.student_comment,
+    status: r.status,
+    receivedAmount: r.received_amount,
+    balanceAmount: r.balance_amount,
+    receivedDate: r.received_date,
+    adminComment: r.admin_comment,
+    reviewedBy: r.reviewed_by,
+    reviewedAt: r.reviewed_at,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function validateDateOpt(raw: string | undefined | null, label: string): string | null {
+  if (!raw || !raw.trim()) return null;
+  const trimmed = raw.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    throw new HttpError(400, `${label} must be in YYYY-MM-DD format.`);
+  }
+  return trimmed;
+}
+
+function csvCell(val: string | number | null | undefined): string {
+  const s = val === null || val === undefined ? '' : String(val);
+  if (/[",\n\r]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+interface ReceiptFilterParams {
+  feeType: FeeType;
+  year: number | null;
+  status: FeeReceiptStatus | null;
+  hostelMonth: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  q: string;
+  sort: string;
+}
+
+function parseAdminFeeFilters(url: URL): ReceiptFilterParams {
+  const feeTypeRaw = url.searchParams.get('feeType') ?? 'COLLEGE';
+  const feeType: FeeType = feeTypeRaw === 'HOSTEL' ? 'HOSTEL' : 'COLLEGE';
+
+  const yearRaw = url.searchParams.get('year') ?? 'ALL';
+  let year: number | null = null;
+  if (yearRaw !== 'ALL') {
+    const y = Number(yearRaw);
+    if (!Number.isInteger(y) || y < 1 || y > 4) {
+      throw new HttpError(400, 'Year filter must be ALL or 1–4.');
+    }
+    year = y;
+  }
+
+  const statusRaw = url.searchParams.get('status') ?? 'ALL';
+  const status: FeeReceiptStatus | null =
+    statusRaw === 'PENDING' || statusRaw === 'RECEIVED' || statusRaw === 'REJECTED'
+      ? statusRaw
+      : null;
+
+  const monthRaw = (url.searchParams.get('hostelMonth') ?? 'ALL').trim();
+  const hostelMonth =
+    feeType === 'HOSTEL' && /^\d{4}-\d{2}$/.test(monthRaw) ? monthRaw : null;
+
+  const startDate = validateDateOpt(url.searchParams.get('startDate'), 'Start date');
+  const endDate = validateDateOpt(url.searchParams.get('endDate'), 'End date');
+  const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+  const sort = url.searchParams.get('sort') ?? 'newest';
+
+  return { feeType, year, status, hostelMonth, startDate, endDate, q, sort };
+}
+
+function buildFilteredSql(filters: ReceiptFilterParams): { whereSql: string; bindings: unknown[] } {
+  const conditions: string[] = ['r.fee_type = ?'];
+  const bindings: unknown[] = [filters.feeType];
+
+  if (filters.year !== null) {
+    conditions.push('s.year = ?');
+    bindings.push(filters.year);
+  }
+  if (filters.status !== null) {
+    conditions.push('r.status = ?');
+    bindings.push(filters.status);
+  }
+  if (filters.hostelMonth !== null) {
+    conditions.push('r.hostel_month = ?');
+    bindings.push(filters.hostelMonth);
+  }
+  if (filters.startDate !== null) {
+    conditions.push('COALESCE(r.received_date, r.payment_date, substr(r.created_at, 1, 10)) >= ?');
+    bindings.push(filters.startDate);
+  }
+  if (filters.endDate !== null) {
+    conditions.push('COALESCE(r.received_date, r.payment_date, substr(r.created_at, 1, 10)) <= ?');
+    bindings.push(filters.endDate);
+  }
+  if (filters.q) {
+    conditions.push('(LOWER(s.name) LIKE ? OR LOWER(s.roll_number) LIKE ?)');
+    bindings.push(`%${filters.q}%`, `%${filters.q}%`);
+  }
+
+  return { whereSql: `WHERE ${conditions.join(' AND ')}`, bindings };
+}
+
+function computeBalanceFromReceipts(
+  receipts: Array<{
+    status: FeeReceiptStatus;
+    receivedAmount: number | null;
+    balanceAmount: number | null;
+    receivedDate: string | null;
+    reviewedAt: string | null;
+    hostelMonth: string | null;
+  }>,
+  targetFee: number | null,
+  filterMonth: string | null = null
+): { paidTotal: number; balanceAmount: number | null; latestReceivedDate: string | null } {
+  const received = receipts.filter(
+    (r) => r.status === 'RECEIVED' && (filterMonth === null || r.hostelMonth === filterMonth)
+  );
+  const paidTotal = received.reduce((sum, r) => sum + (r.receivedAmount ?? 0), 0);
+
+  if (received.length === 0) {
+    return {
+      paidTotal: 0,
+      balanceAmount: targetFee,
+      latestReceivedDate: null,
+    };
+  }
+
+  const sorted = [...received].sort((a, b) => {
+    const da = a.receivedDate || a.reviewedAt || '';
+    const db = b.receivedDate || b.reviewedAt || '';
+    return db.localeCompare(da);
+  });
+  const latest = sorted[0];
+
+  const balanceAmount =
+    latest.balanceAmount !== null && latest.balanceAmount !== undefined
+      ? latest.balanceAmount
+      : targetFee !== null
+        ? Math.max(0, targetFee - paidTotal)
+        : null;
+
+  return {
+    paidTotal,
+    balanceAmount,
+    latestReceivedDate: latest.receivedDate,
+  };
+}
+
+export async function handleFeeRoutes(
+  path: string,
+  method: string,
+  request: Request,
+  env: Env
+): Promise<Response | null> {
+  // Student: view own fee summary & uploaded receipts
+  if (path === '/api/v1/me/fees' && method === 'GET') {
+    const user = await requireAuth(request, env, ['STUDENT']);
+    assertStudentFeeEnabled(await getAppModuleSettings(env.DB));
+
+    const stu = await env.DB.prepare(
+      'SELECT id, name, roll_number, program, year FROM students WHERE user_id = ?'
+    )
+      .bind(user.id)
+      .first<{ id: string; name: string; roll_number: string; program: string; year: number }>();
+
+    if (!stu) throw new HttpError(404, 'Student profile not found.');
+
+    const [defaults, customTargets, receiptRows] = await Promise.all([
+      getYearDefaultFees(env.DB),
+      env.DB.prepare('SELECT fee_type, total_fee FROM student_fee_targets WHERE student_id = ?')
+        .bind(stu.id)
+        .all<{ fee_type: FeeType; total_fee: number }>(),
+      env.DB.prepare(
+        `SELECT id, student_id, user_id, fee_type, hostel_month, payment_date,
+                receipt_url, receipt_r2_key, receipt_type, receipt_name, student_comment,
+                status, received_amount, balance_amount, received_date, admin_comment,
+                reviewed_by, reviewed_at, created_at, updated_at
+         FROM student_fee_receipts
+         WHERE student_id = ?
+         ORDER BY created_at DESC`
+      )
+        .bind(stu.id)
+        .all<FeeReceiptDbRow>(),
+    ]);
+
+    const targetMap = new Map(customTargets.results.map((t) => [t.fee_type, t.total_fee]));
+    const collegeTarget = targetMap.get('COLLEGE') ?? defaults.college[stu.year] ?? null;
+    const hostelTarget = targetMap.get('HOSTEL') ?? defaults.hostel[stu.year] ?? null;
+
+    const items = receiptRows.results.map(mapFeeReceipt);
+    const collegeStats = computeBalanceFromReceipts(
+      items.filter((i) => i.feeType === 'COLLEGE'),
+      collegeTarget
+    );
+    const hostelPaid = items
+      .filter((i) => i.feeType === 'HOSTEL' && i.status === 'RECEIVED')
+      .reduce((s, i) => s + (i.receivedAmount ?? 0), 0);
+
+    return json({
+      student: {
+        id: stu.id,
+        name: stu.name,
+        rollNumber: stu.roll_number,
+        program: stu.program,
+        year: stu.year,
+      },
+      collegeSummary: {
+        totalFee: collegeTarget,
+        paidTotal: collegeStats.paidTotal,
+        balanceAmount: collegeStats.balanceAmount,
+      },
+      hostelSummary: {
+        monthlyFee: hostelTarget,
+        paidTotal: hostelPaid,
+      },
+      items,
+    });
+  }
+
+  // Student: upload fee receipt (multipart form with compressed WebP image or PDF)
+  if (path === '/api/v1/me/fees' && method === 'POST') {
+    const user = await requireAuth(request, env, ['STUDENT']);
+    assertStudentFeeEnabled(await getAppModuleSettings(env.DB));
+
+    const stu = await env.DB.prepare('SELECT id FROM students WHERE user_id = ?')
+      .bind(user.id)
+      .first<{ id: string }>();
+    if (!stu) throw new HttpError(404, 'Student profile not found.');
+
+    const contentType = request.headers.get('Content-Type') || '';
+    if (!contentType.includes('multipart/form-data')) {
+      throw new HttpError(400, 'Receipt upload must be multipart/form-data.');
+    }
+
+    const form = await request.formData();
+    const feeTypeRaw = String(form.get('feeType') ?? '');
+    if (feeTypeRaw !== 'COLLEGE' && feeTypeRaw !== 'HOSTEL') {
+      throw new HttpError(400, "Fee category must be 'COLLEGE' or 'HOSTEL'.");
+    }
+    const feeType: FeeType = feeTypeRaw;
+
+    let hostelMonth: string | null = null;
+    if (feeType === 'HOSTEL') {
+      const m = String(form.get('hostelMonth') ?? '').trim();
+      if (!/^\d{4}-\d{2}$/.test(m)) {
+        throw new HttpError(400, 'Please select a valid Hostel month (YYYY-MM).');
+      }
+      hostelMonth = m;
+    }
+
+    const paymentDate = validateDateOpt(
+      typeof form.get('paymentDate') === 'string' ? String(form.get('paymentDate')) : null,
+      'Payment date'
+    );
+    const studentCommentRaw =
+      typeof form.get('studentComment') === 'string' ? String(form.get('studentComment')).trim() : '';
+    if (studentCommentRaw.length > 400) {
+      throw new HttpError(400, 'Comment must be 400 characters or fewer.');
+    }
+    const studentComment = studentCommentRaw || null;
+
+    const rawFile = form.get('file');
+    const file = rawFile && typeof rawFile !== 'string' && rawFile.size > 0 ? rawFile : null;
+    if (!file) {
+      throw new HttpError(400, 'Please attach a receipt image or PDF.');
+    }
+
+    const receiptId = uid('fee');
+    const saved = await saveCompressedFileToR2(env, `fees/${stu.id}/${receiptId}`, file);
+    const now = new Date().toISOString();
+    const receiptUrl = `/api/v1/fees/receipts/${receiptId}/file?v=${Date.now()}`;
+
+    await env.DB.prepare(
+      `INSERT INTO student_fee_receipts (
+        id, student_id, user_id, fee_type, hostel_month, payment_date,
+        receipt_url, receipt_r2_key, receipt_type, receipt_name, student_comment,
+        status, received_amount, balance_amount, received_date, admin_comment,
+        reviewed_by, reviewed_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`
+    )
+      .bind(
+        receiptId,
+        stu.id,
+        user.id,
+        feeType,
+        hostelMonth,
+        paymentDate,
+        receiptUrl,
+        saved.r2Key,
+        saved.attachmentType,
+        saved.attachmentName,
+        studentComment,
+        now,
+        now
+      )
+      .run();
+
+    const created = await env.DB.prepare(
+      `SELECT id, student_id, user_id, fee_type, hostel_month, payment_date,
+              receipt_url, receipt_r2_key, receipt_type, receipt_name, student_comment,
+              status, received_amount, balance_amount, received_date, admin_comment,
+              reviewed_by, reviewed_at, created_at, updated_at
+       FROM student_fee_receipts WHERE id = ?`
+    )
+      .bind(receiptId)
+      .first<FeeReceiptDbRow>();
+
+    return json(created ? mapFeeReceipt(created) : { id: receiptId }, 201);
+  }
+
+  // Student: delete own PENDING or REJECTED receipt
+  const studentDeleteMatch = path.match(/^\/api\/v1\/me\/fees\/([^/]+)$/);
+  if (studentDeleteMatch && method === 'DELETE') {
+    const user = await requireAuth(request, env, ['STUDENT']);
+    assertStudentFeeEnabled(await getAppModuleSettings(env.DB));
+    const id = decodeURIComponent(studentDeleteMatch[1]);
+
+    const existing = await env.DB.prepare(
+      'SELECT id, user_id, status, receipt_r2_key FROM student_fee_receipts WHERE id = ?'
+    )
+      .bind(id)
+      .first<{ id: string; user_id: string; status: FeeReceiptStatus; receipt_r2_key: string }>();
+
+    if (!existing) throw new HttpError(404, 'Receipt not found.');
+    if (existing.user_id !== user.id) throw new HttpError(403, 'You can only remove your own receipts.');
+    if (existing.status === 'RECEIVED') {
+      throw new HttpError(400, 'Verified/received receipts cannot be deleted.');
+    }
+
+    await env.DB.prepare('DELETE FROM student_fee_receipts WHERE id = ?').bind(id).run();
+    if (env.ATTACHMENTS && existing.receipt_r2_key) {
+      await env.ATTACHMENTS.delete(existing.receipt_r2_key).catch(() => {});
+    }
+    return json({ ok: true });
+  }
+
+  // Shared: serve receipt image / PDF file (Admin all, Student own)
+  const receiptFileMatch = path.match(/^\/api\/v1\/fees\/receipts\/([^/]+)\/file$/);
+  if (receiptFileMatch && method === 'GET') {
+    const user = await requireAuth(request, env, ['STUDENT', 'ADMIN']);
+    if (user.userType === 'STUDENT') {
+      assertStudentFeeEnabled(await getAppModuleSettings(env.DB));
+    }
+    const id = decodeURIComponent(receiptFileMatch[1]);
+    const row = await env.DB.prepare(
+      'SELECT id, user_id, receipt_r2_key, receipt_type, receipt_name FROM student_fee_receipts WHERE id = ?'
+    )
+      .bind(id)
+      .first<{
+        id: string;
+        user_id: string;
+        receipt_r2_key: string;
+        receipt_type: AttachmentType;
+        receipt_name: string;
+      }>();
+
+    if (!row) throw new HttpError(404, 'Receipt not found.');
+    if (user.userType === 'STUDENT' && row.user_id !== user.id) {
+      throw new HttpError(403, 'You do not have permission to view this receipt.');
+    }
+    if (!env.ATTACHMENTS) {
+      throw new HttpError(500, 'Attachment storage (R2 ATTACHMENTS) is not configured.');
+    }
+
+    const obj = await env.ATTACHMENTS.get(row.receipt_r2_key);
+    if (!obj) throw new HttpError(404, 'Receipt file is missing from storage.');
+
+    const url = new URL(request.url);
+    const forceDownload = url.searchParams.get('download') === '1';
+    const fallbackMime = row.receipt_type === 'PDF' ? 'application/pdf' : 'image/webp';
+    return serveR2ObjectResponse(obj, row.receipt_name, fallbackMime, forceDownload);
+  }
+
+  // Admin: download filtered receipts + CSV summary as ZIP
+  if (path === '/api/v1/admin/fees/download-zip' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    if (!env.ATTACHMENTS) {
+      throw new HttpError(500, 'Attachment storage (R2 ATTACHMENTS) is not configured.');
+    }
+    const filters = parseAdminFeeFilters(new URL(request.url));
+    const { whereSql, bindings } = buildFilteredSql(filters);
+
+    const rows = await env.DB.prepare(
+      `SELECT r.*, s.name AS student_name, s.roll_number, s.year AS student_year
+       FROM student_fee_receipts r
+       JOIN students s ON s.id = r.student_id
+       ${whereSql}
+       ORDER BY s.year ASC, s.roll_number ASC, r.created_at DESC
+       LIMIT 150`
+    )
+      .bind(...bindings)
+      .all<AdminFeeReceiptDbRow>();
+
+    if (rows.results.length === 0) {
+      throw new HttpError(404, 'No fee receipts match the current filters.');
+    }
+
+    const entries: ZipEntry[] = [];
+    const usedNames = new Set<string>();
+    const csvLines: string[] = [
+      [
+        'Roll No',
+        'Student Name',
+        'BSc Year',
+        'Fee Type',
+        'Hostel Month',
+        'Status',
+        'Uploaded Date',
+        'Received Amount',
+        'Balance Amount',
+        'Received Date',
+        'Student Comment',
+        'Admin Comment',
+        'Zip Filename',
+      ].join(','),
+    ];
+
+    for (let idx = 0; idx < rows.results.length; idx++) {
+      const r = rows.results[idx];
+      const obj = await env.ATTACHMENTS.get(r.receipt_r2_key);
+      if (!obj) continue;
+      const bytes = await readR2ObjectBytes(obj);
+
+      const extMatch = r.receipt_name.match(/(\.[a-zA-Z0-9]+)$/);
+      const ext = extMatch ? extMatch[1].toLowerCase() : r.receipt_type === 'PDF' ? '.pdf' : '.webp';
+      const safeStu = sanitizeFilename(`${r.roll_number}_${r.student_name}`).replace(/\s+/g, '_');
+      const tag = r.fee_type === 'HOSTEL' && r.hostel_month ? `HOSTEL_${r.hostel_month}` : r.fee_type;
+      const dateTag = r.received_date || r.payment_date || r.created_at.slice(0, 10);
+      let fileName = `BSc${r.student_year}_${safeStu}_${tag}_${dateTag}${ext}`;
+      let suffix = 2;
+      while (usedNames.has(fileName)) {
+        fileName = `BSc${r.student_year}_${safeStu}_${tag}_${dateTag}_${suffix}${ext}`;
+        suffix += 1;
+      }
+      usedNames.add(fileName);
+      entries.push({ name: fileName, data: bytes });
+
+      csvLines.push(
+        [
+          csvCell(r.roll_number),
+          csvCell(r.student_name),
+          csvCell(`BSc ${r.student_year}`),
+          csvCell(r.fee_type),
+          csvCell(r.hostel_month ?? ''),
+          csvCell(r.status),
+          csvCell(r.created_at.slice(0, 10)),
+          csvCell(r.received_amount ?? ''),
+          csvCell(r.balance_amount ?? ''),
+          csvCell(r.received_date ?? ''),
+          csvCell(r.student_comment ?? ''),
+          csvCell(r.admin_comment ?? ''),
+          csvCell(fileName),
+        ].join(',')
+      );
+    }
+
+    if (entries.length === 0) {
+      throw new HttpError(404, 'Receipt files could not be read from storage.');
+    }
+
+    entries.unshift({
+      name: '00-Receipts-Summary.csv',
+      data: new TextEncoder().encode(csvLines.join('\r\n')),
+    });
+
+    const zipBytes = buildZipArchive(entries);
+    const yearSlug = filters.year ? `BSc-${filters.year}` : 'All-Years';
+    const monthSlug = filters.hostelMonth ? `-${filters.hostelMonth}` : '';
+    const zipFilename = `${filters.feeType}-Receipts-${yearSlug}${monthSlug}-${getISTTodayDate()}.zip`;
+
+    return new Response(zipBytes, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="${zipFilename}"`,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  // Admin: list separated College / Hostel receipts + student balances
+  if (path === '/api/v1/admin/fees' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const filters = parseAdminFeeFilters(new URL(request.url));
+    const { whereSql, bindings } = buildFilteredSql(filters);
+
+    const stuConditions: string[] = [];
+    const stuBindings: unknown[] = [];
+    if (filters.year !== null) {
+      stuConditions.push('s.year = ?');
+      stuBindings.push(filters.year);
+    }
+    if (filters.q) {
+      stuConditions.push('(LOWER(s.name) LIKE ? OR LOWER(s.roll_number) LIKE ?)');
+      stuBindings.push(`%${filters.q}%`, `%${filters.q}%`);
+    }
+    const stuWhere = stuConditions.length > 0 ? `WHERE ${stuConditions.join(' AND ')}` : '';
+
+    const [defaults, customTargetsRes, allTypeReceiptsRes, filteredRowsRes, studentsRes] =
+      await Promise.all([
+        getYearDefaultFees(env.DB),
+        env.DB.prepare('SELECT student_id, total_fee FROM student_fee_targets WHERE fee_type = ?')
+          .bind(filters.feeType)
+          .all<{ student_id: string; total_fee: number }>(),
+        env.DB.prepare(
+          `SELECT r.*, s.name AS student_name, s.roll_number, s.year AS student_year
+           FROM student_fee_receipts r
+           JOIN students s ON s.id = r.student_id
+           WHERE r.fee_type = ?`
+        )
+          .bind(filters.feeType)
+          .all<AdminFeeReceiptDbRow>(),
+        env.DB.prepare(
+          `SELECT r.*, s.name AS student_name, s.roll_number, s.year AS student_year
+           FROM student_fee_receipts r
+           JOIN students s ON s.id = r.student_id
+           ${whereSql}
+           ORDER BY r.created_at DESC
+           LIMIT 300`
+        )
+          .bind(...bindings)
+          .all<AdminFeeReceiptDbRow>(),
+        env.DB.prepare(
+          `SELECT s.id, s.name, s.roll_number, s.year
+           FROM students s
+           ${stuWhere}
+           ORDER BY s.year ASC, s.roll_number ASC`
+        )
+          .bind(...stuBindings)
+          .all<{ id: string; name: string; roll_number: string; year: number }>(),
+      ]);
+
+    const targetMap = new Map(customTargetsRes.results.map((t) => [t.student_id, t.total_fee]));
+    const defaultsForType = filters.feeType === 'COLLEGE' ? defaults.college : defaults.hostel;
+
+    const receiptsByStudent = new Map<string, AdminFeeReceiptDbRow[]>();
+    for (const r of allTypeReceiptsRes.results) {
+      const arr = receiptsByStudent.get(r.student_id) ?? [];
+      arr.push(r);
+      receiptsByStudent.set(r.student_id, arr);
+    }
+
+    const getStudentTarget = (studentId: string, year: number): number | null =>
+      targetMap.get(studentId) ?? defaultsForType[year] ?? null;
+
+    const studentBalanceMap = new Map<
+      string,
+      { totalFee: number | null; paidTotal: number; balanceAmount: number | null; latestReceivedDate: string | null }
+    >();
+
+    const studentBalances = studentsRes.results.map((stu) => {
+      const totalFee = getStudentTarget(stu.id, stu.year);
+      const stuReceipts = receiptsByStudent.get(stu.id) ?? [];
+      const mapped = stuReceipts.map(mapFeeReceipt);
+      const stats = computeBalanceFromReceipts(mapped, totalFee, filters.hostelMonth);
+      const pendingReceiptCount = mapped.filter(
+        (r) =>
+          r.status === 'PENDING' &&
+          (filters.hostelMonth === null || r.hostelMonth === filters.hostelMonth)
+      ).length;
+      const receivedReceiptCount = mapped.filter(
+        (r) =>
+          r.status === 'RECEIVED' &&
+          (filters.hostelMonth === null || r.hostelMonth === filters.hostelMonth)
+      ).length;
+
+      studentBalanceMap.set(stu.id, {
+        totalFee,
+        paidTotal: stats.paidTotal,
+        balanceAmount: stats.balanceAmount,
+        latestReceivedDate: stats.latestReceivedDate,
+      });
+
+      return {
+        studentId: stu.id,
+        name: stu.name,
+        rollNumber: stu.roll_number,
+        year: stu.year,
+        totalFee,
+        paidTotal: stats.paidTotal,
+        balanceAmount: stats.balanceAmount,
+        latestReceivedDate: stats.latestReceivedDate,
+        pendingReceiptCount,
+        receivedReceiptCount,
+      };
+    });
+
+    const items = filteredRowsRes.results.map((r) => {
+      const stuStats = studentBalanceMap.get(r.student_id) ?? {
+        totalFee: getStudentTarget(r.student_id, r.student_year),
+        paidTotal: 0,
+        balanceAmount: null,
+        latestReceivedDate: null,
+      };
+      return {
+        ...mapFeeReceipt(r),
+        studentName: r.student_name,
+        rollNumber: r.roll_number,
+        studentYear: r.student_year,
+        studentTotalFee: stuStats.totalFee,
+        studentPaidTotal: stuStats.paidTotal,
+        studentCurrentBalance: stuStats.balanceAmount,
+      };
+    });
+
+    // Apply sort consistently to both receipts & studentBalances
+    if (filters.sort === 'oldest') {
+      items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    } else if (filters.sort === 'balance_desc') {
+      items.sort(
+        (a, b) =>
+          (b.balanceAmount ?? b.studentCurrentBalance ?? -1) -
+          (a.balanceAmount ?? a.studentCurrentBalance ?? -1)
+      );
+      studentBalances.sort((a, b) => (b.balanceAmount ?? -1) - (a.balanceAmount ?? -1));
+    } else if (filters.sort === 'balance_asc') {
+      items.sort(
+        (a, b) =>
+          (a.balanceAmount ?? a.studentCurrentBalance ?? Number.MAX_SAFE_INTEGER) -
+          (b.balanceAmount ?? b.studentCurrentBalance ?? Number.MAX_SAFE_INTEGER)
+      );
+      studentBalances.sort(
+        (a, b) =>
+          (a.balanceAmount ?? Number.MAX_SAFE_INTEGER) -
+          (b.balanceAmount ?? Number.MAX_SAFE_INTEGER)
+      );
+    } else if (filters.sort === 'received_desc') {
+      items.sort((a, b) => (b.receivedAmount ?? -1) - (a.receivedAmount ?? -1));
+      studentBalances.sort((a, b) => b.paidTotal - a.paidTotal);
+    }
+
+    const pendingCount = items.filter((i) => i.status === 'PENDING').length;
+    const receivedCount = items.filter((i) => i.status === 'RECEIVED').length;
+    const rejectedCount = items.filter((i) => i.status === 'REJECTED').length;
+    const totalReceivedAmount = items
+      .filter((i) => i.status === 'RECEIVED')
+      .reduce((s, i) => s + (i.receivedAmount ?? 0), 0);
+    const totalPendingBalance = studentBalances.reduce(
+      (s, stu) => s + (stu.balanceAmount ?? 0),
+      0
+    );
+
+    return json({
+      feeType: filters.feeType,
+      yearDefaults: defaults,
+      summary: {
+        totalReceipts: items.length,
+        pendingCount,
+        receivedCount,
+        rejectedCount,
+        totalReceivedAmount,
+        totalPendingBalance,
+      },
+      items,
+      studentBalances,
+    });
+  }
+
+  // Admin: verify/receive or reject a fee receipt
+  const reviewMatch = path.match(/^\/api\/v1\/admin\/fees\/([^/]+)\/review$/);
+  if (reviewMatch && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const id = decodeURIComponent(reviewMatch[1]);
+    const body = await readJson<{
+      status?: string;
+      receivedAmount?: number | null;
+      balanceAmount?: number | null;
+      receivedDate?: string | null;
+      adminComment?: string | null;
+    }>(request);
+
+    if (body.status !== 'RECEIVED' && body.status !== 'REJECTED') {
+      throw new HttpError(400, "Status must be 'RECEIVED' or 'REJECTED'.");
+    }
+
+    const existing = await env.DB.prepare(
+      `SELECT r.*, s.name AS student_name, s.roll_number
+       FROM student_fee_receipts r
+       JOIN students s ON s.id = r.student_id
+       WHERE r.id = ?`
+    )
+      .bind(id)
+      .first<FeeReceiptDbRow & { student_name: string; roll_number: string }>();
+
+    if (!existing) throw new HttpError(404, 'Fee receipt not found.');
+
+    const adminComment = body.adminComment?.trim() || null;
+    if (adminComment && adminComment.length > 400) {
+      throw new HttpError(400, 'Admin comment must be 400 characters or fewer.');
+    }
+
+    let receivedAmount: number | null = null;
+    let balanceAmount: number | null = null;
+    let receivedDate: string | null = null;
+
+    if (body.status === 'RECEIVED') {
+      const rec = Number(body.receivedAmount);
+      const bal = Number(body.balanceAmount);
+      if (!Number.isFinite(rec) || rec < 0) {
+        throw new HttpError(400, 'Please enter a valid received amount (0 or more).');
+      }
+      if (!Number.isFinite(bal) || bal < 0) {
+        throw new HttpError(400, 'Please enter a valid pending balance amount (0 or more).');
+      }
+      receivedDate = validateDateOpt(body.receivedDate, 'Received date');
+      if (!receivedDate) {
+        throw new HttpError(400, 'Please select the payment received date.');
+      }
+      receivedAmount = Math.round(rec * 100) / 100;
+      balanceAmount = Math.round(bal * 100) / 100;
+    } else if (!adminComment) {
+      throw new HttpError(400, 'Please enter a reason when declining a receipt.');
+    }
+
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `UPDATE student_fee_receipts
+       SET status = ?, received_amount = ?, balance_amount = ?, received_date = ?,
+           admin_comment = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ?
+       WHERE id = ?`
+    )
+      .bind(
+        body.status,
+        receivedAmount,
+        balanceAmount,
+        receivedDate,
+        adminComment,
+        admin.id,
+        now,
+        now,
+        id
+      )
+      .run();
+
+    await recordAdminAction(
+      env.DB,
+      admin.id,
+      body.status === 'RECEIVED' ? 'FEE_RECEIPT_RECEIVED' : 'FEE_RECEIPT_REJECTED',
+      existing.user_id,
+      `${existing.roll_number} ${existing.student_name}`,
+      {
+        receiptId: id,
+        feeType: existing.fee_type,
+        hostelMonth: existing.hostel_month,
+        receivedAmount,
+        balanceAmount,
+        receivedDate,
+      }
+    );
+
+    const updated = await env.DB.prepare('SELECT * FROM student_fee_receipts WHERE id = ?')
+      .bind(id)
+      .first<FeeReceiptDbRow>();
+    return json(updated ? mapFeeReceipt(updated) : { ok: true });
+  }
+
+  // Admin: set year default or student-specific Total Fee (Annual College or Monthly Hostel)
+  if (path === '/api/v1/admin/fees/targets' && method === 'PUT') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{
+      scope?: 'year' | 'student';
+      feeType?: FeeType;
+      year?: number;
+      studentId?: string;
+      totalFee?: number | null;
+    }>(request);
+
+    if (body.feeType !== 'COLLEGE' && body.feeType !== 'HOSTEL') {
+      throw new HttpError(400, "feeType must be 'COLLEGE' or 'HOSTEL'.");
+    }
+
+    const amount =
+      body.totalFee === null || body.totalFee === undefined
+        ? null
+        : Math.round(Number(body.totalFee) * 100) / 100;
+    if (amount !== null && (!Number.isFinite(amount) || amount < 0)) {
+      throw new HttpError(400, 'Total fee must be 0 or greater.');
+    }
+
+    if (body.scope === 'year') {
+      const year = Number(body.year);
+      if (!Number.isInteger(year) || year < 1 || year > 4) {
+        throw new HttpError(400, 'Year must be 1–4.');
+      }
+      await upsertAppSetting(
+        env.DB,
+        defaultKey(body.feeType, year),
+        amount === null ? '' : String(amount),
+        admin.id
+      );
+      await recordAdminAction(
+        env.DB,
+        admin.id,
+        'FEE_TARGET_UPDATED',
+        null,
+        `BSc Year ${year} ${body.feeType}`,
+        { scope: 'year', year, feeType: body.feeType, totalFee: amount }
+      );
+      return json({ ok: true, totalFee: amount });
+    }
+
+    if (body.scope === 'student' && body.studentId) {
+      const stu = await env.DB.prepare('SELECT id, user_id, name, roll_number FROM students WHERE id = ?')
+        .bind(body.studentId)
+        .first<{ id: string; user_id: string; name: string; roll_number: string }>();
+      if (!stu) throw new HttpError(404, 'Student not found.');
+
+      const now = new Date().toISOString();
+      if (amount === null) {
+        await env.DB.prepare(
+          'DELETE FROM student_fee_targets WHERE student_id = ? AND fee_type = ?'
+        )
+          .bind(stu.id, body.feeType)
+          .run();
+      } else {
+        await env.DB.prepare(
+          `INSERT INTO student_fee_targets (student_id, fee_type, total_fee, updated_at, updated_by)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(student_id, fee_type) DO UPDATE SET
+             total_fee = excluded.total_fee,
+             updated_at = excluded.updated_at,
+             updated_by = excluded.updated_by`
+        )
+          .bind(stu.id, body.feeType, amount, now, admin.id)
+          .run();
+      }
+
+      await recordAdminAction(
+        env.DB,
+        admin.id,
+        'FEE_TARGET_UPDATED',
+        stu.user_id,
+        `${stu.roll_number} ${stu.name}`,
+        { scope: 'student', feeType: body.feeType, totalFee: amount }
+      );
+      return json({ ok: true, totalFee: amount });
+    }
+
+    throw new HttpError(400, 'Invalid target scope.');
+  }
+
+  // Admin: delete any receipt
+  const adminDeleteMatch = path.match(/^\/api\/v1\/admin\/fees\/([^/]+)$/);
+  if (adminDeleteMatch && method === 'DELETE') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const id = decodeURIComponent(adminDeleteMatch[1]);
+    const existing = await env.DB.prepare(
+      `SELECT r.id, r.receipt_r2_key, r.fee_type, s.name AS student_name, s.roll_number
+       FROM student_fee_receipts r
+       JOIN students s ON s.id = r.student_id
+       WHERE r.id = ?`
+    )
+      .bind(id)
+      .first<{
+        id: string;
+        receipt_r2_key: string;
+        fee_type: FeeType;
+        student_name: string;
+        roll_number: string;
+      }>();
+
+    if (!existing) throw new HttpError(404, 'Fee receipt not found.');
+
+    await env.DB.prepare('DELETE FROM student_fee_receipts WHERE id = ?').bind(id).run();
+    if (env.ATTACHMENTS && existing.receipt_r2_key) {
+      await env.ATTACHMENTS.delete(existing.receipt_r2_key).catch(() => {});
+    }
+
+    await recordAdminAction(
+      env.DB,
+      admin.id,
+      'FEE_RECEIPT_DELETED',
+      null,
+      `${existing.roll_number} ${existing.student_name}`,
+      { receiptId: id, feeType: existing.fee_type }
+    );
+
+    return json({ ok: true });
+  }
+
+  return null;
+}
