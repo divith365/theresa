@@ -8,7 +8,6 @@ import {
   CalendarOff,
   ClipboardCheck,
   Download,
-  FileSpreadsheet,
   GraduationCap,
   History,
   Home,
@@ -18,7 +17,6 @@ import {
   MapPin,
   Menu,
   Settings,
-  ShieldAlert,
   Tags,
   User,
   Users,
@@ -142,9 +140,7 @@ export function AppShell({
     { to: '/admin/settings', label: 'Portal Settings', icon: Settings },
     { to: '/admin/locked', label: 'Locked Accounts', icon: Lock },
     { to: '/admin/roles', label: 'Teacher Roles', icon: Tags },
-    { to: '/admin/logs?tab=uploads', label: 'Upload Logs', icon: FileSpreadsheet },
-    { to: '/admin/logs?tab=marks', label: 'Marks Change Log', icon: History },
-    { to: '/admin/logs?tab=logins', label: 'Login Logs', icon: ShieldAlert },
+    { to: '/admin/logs', label: 'Audit Logs', icon: History },
     { to: '/profile', label: 'My Profile & PIN', icon: User },
   ];
 
