@@ -419,4 +419,77 @@ export interface TodayLeaveResponse {
   items: TodayLeaveItem[];
 }
 
+export interface ModuleSettings {
+  attendanceEnabled: boolean;
+  leaveEnabled: boolean;
+  allowWfh: boolean;
+}
+
+export type AttendanceMode = 'CAMPUS' | 'WFH';
+
+export interface AttendanceLocation {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeacherAttendanceRecord {
+  id: string;
+  teacherId: string;
+  userId: string;
+  attendanceDate: string;
+  mode: AttendanceMode;
+  punchInAt: string;
+  punchInLat: number | null;
+  punchInLng: number | null;
+  punchInAccuracy: number | null;
+  punchInLocationId: string | null;
+  punchInLocationName: string | null;
+  punchInDistanceM: number | null;
+  punchOutAt: string | null;
+  punchOutLat: number | null;
+  punchOutLng: number | null;
+  punchOutAccuracy: number | null;
+  punchOutLocationId: string | null;
+  punchOutLocationName: string | null;
+  punchOutDistanceM: number | null;
+  wfhNote: string | null;
+}
+
+export interface TeacherAttendanceState {
+  todayDate: string;
+  allowWfh: boolean;
+  locations: AttendanceLocation[];
+  todayRecord: TeacherAttendanceRecord | null;
+  history: TeacherAttendanceRecord[];
+}
+
+export interface AdminTeacherAttendanceRow {
+  teacherId: string;
+  userId: string;
+  name: string;
+  phone: string;
+  roleLabelName: string | null;
+  onApprovedLeave: boolean;
+  record: TeacherAttendanceRecord | null;
+}
+
+export interface AdminAttendanceResponse {
+  date: string;
+  allowWfh: boolean;
+  locations: AttendanceLocation[];
+  summary: {
+    totalTeachers: number;
+    campusCount: number;
+    wfhCount: number;
+    onLeaveCount: number;
+    absentCount: number;
+  };
+  items: AdminTeacherAttendanceRow[];
+}
 

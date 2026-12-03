@@ -1,4 +1,5 @@
 import { json, readJson, recordAdminAction, requireAuth } from '../helpers';
+import { assertLeaveEnabled, getAppModuleSettings } from '../settings';
 import { type Env, HttpError, uid } from '../types';
 
 const DEFAULT_ALLOCATED_DAYS = 12;
@@ -96,7 +97,10 @@ export async function handleLeaveRoutes(
 ): Promise<Response | null> {
   // Teachers on approved leave today (Teacher & Admin only; students receive 403)
   if (path === '/api/v1/leaves/today' && method === 'GET') {
-    await requireAuth(request, env, ['TEACHER', 'ADMIN']);
+    const user = await requireAuth(request, env, ['TEACHER', 'ADMIN']);
+    if (user.userType === 'TEACHER') {
+      assertLeaveEnabled(await getAppModuleSettings(env.DB));
+    }
     const today = getISTTodayDateKey();
 
     const rows = await env.DB.prepare(
@@ -142,6 +146,7 @@ export async function handleLeaveRoutes(
   // Teacher: get own leave balance & requests
   if (path === '/api/v1/me/leaves' && method === 'GET') {
     const user = await requireAuth(request, env, ['TEACHER']);
+    assertLeaveEnabled(await getAppModuleSettings(env.DB));
     const teacher = await env.DB.prepare('SELECT id FROM teachers WHERE user_id = ?')
       .bind(user.id)
       .first<{ id: string }>();
@@ -191,6 +196,7 @@ export async function handleLeaveRoutes(
   // Teacher: apply for leave (reason is optional)
   if (path === '/api/v1/me/leaves' && method === 'POST') {
     const user = await requireAuth(request, env, ['TEACHER']);
+    assertLeaveEnabled(await getAppModuleSettings(env.DB));
     const teacher = await env.DB.prepare('SELECT id, name FROM teachers WHERE user_id = ?')
       .bind(user.id)
       .first<{ id: string; name: string }>();
@@ -267,6 +273,7 @@ export async function handleLeaveRoutes(
   const cancelMatch = path.match(/^\/api\/v1\/me\/leaves\/([^/]+)\/cancel$/);
   if (cancelMatch && method === 'POST') {
     const user = await requireAuth(request, env, ['TEACHER']);
+    assertLeaveEnabled(await getAppModuleSettings(env.DB));
     const leaveId = decodeURIComponent(cancelMatch[1]);
     const teacher = await env.DB.prepare('SELECT id FROM teachers WHERE user_id = ?')
       .bind(user.id)

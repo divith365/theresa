@@ -7,7 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import type { NoticeAudienceType, NoticeRecord } from '../../types';
 import { compressNoticeImageToWebp } from '../../utils/image';
-import { formatAudienceLabel, toDateInputIST } from '../../utils/notices';
+import { formatAudienceLabel, getDefaultExpiryDateIST, toDateInputIST } from '../../utils/notices';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
@@ -107,7 +107,7 @@ export function NoticeFormModal({ open, onClose, existing, onSaved }: NoticeForm
       setAudienceKey(isAdmin ? 'EVERYONE' : 'ALL_STUDENTS');
       setIsUrgent(false);
       setIsPinned(false);
-      setExpiresDate('');
+      setExpiresDate(getDefaultExpiryDateIST(14));
     }
   }, [open, existing, isAdmin]);
 
@@ -376,9 +376,20 @@ export function NoticeFormModal({ open, onClose, existing, onSaved }: NoticeForm
             </div>
 
             <div>
-              <label htmlFor="notice-expiry" className="mb-1 block text-sm font-medium text-slate-700">
-                Expiry Date (Optional)
-              </label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label htmlFor="notice-expiry" className="block text-sm font-medium text-slate-700">
+                  Expiry Date (Optional)
+                </label>
+                {expiresDate && (
+                  <button
+                    type="button"
+                    onClick={() => setExpiresDate('')}
+                    className="text-xs font-semibold text-teal-700 hover:underline"
+                  >
+                    Clear (No expiry)
+                  </button>
+                )}
+              </div>
               <input
                 id="notice-expiry"
                 type="date"
@@ -387,7 +398,9 @@ export function NoticeFormModal({ open, onClose, existing, onSaved }: NoticeForm
                 className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
               />
               <p className="mt-1 text-[11px] text-slate-400">
-                Hidden after 11:59 PM IST on this date
+                {expiresDate
+                  ? 'Auto-hides after 11:59 PM IST on this date (defaults to 14 days)'
+                  : 'No expiry — stays visible until deleted'}
               </p>
             </div>
           </div>

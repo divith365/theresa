@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, CalendarOff, Plus, Users, XCircle } from 'lucide-react';
+import { CalendarDays, CalendarOff, Plus, ShieldOff, Users, XCircle } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -45,14 +45,19 @@ export function TeacherLeavePage() {
   const [cancelTarget, setCancelTarget] = useState<TeacherLeaveRecord | null>(null);
   const [cancelling, setCancelling] = useState(false);
 
+  const modulesQuery = useModuleSettings();
+  const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
+
   const myLeavesQuery = useQuery({
     queryKey: queryKeys.myLeaves,
     queryFn: () => api.getMyLeaves(),
+    enabled: leaveEnabled,
   });
 
   const todayLeavesQuery = useQuery({
     queryKey: queryKeys.todayLeaves,
     queryFn: () => api.getTodayLeaves(),
+    enabled: leaveEnabled,
   });
 
   const balance = myLeavesQuery.data?.balance;
@@ -128,11 +133,22 @@ export function TeacherLeavePage() {
       title="My Leave"
       subtitle="Leave balance, apply & colleagues on leave"
       headerRight={
-        <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={openApplyModal}>
-          Apply
-        </Button>
+        leaveEnabled ? (
+          <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={openApplyModal}>
+            Apply
+          </Button>
+        ) : undefined
       }
     >
+      {modulesQuery.isLoading ? (
+        <LoadingSkeleton rows={3} />
+      ) : !leaveEnabled ? (
+        <EmptyState
+          icon={<ShieldOff className="h-6 w-6" />}
+          title="Leave Module Disabled"
+          description="Teacher leave management has been turned off by the administrator."
+        />
+      ) : (
       <div className="space-y-5">
         {/* Leave Balance Cards */}
         {myLeavesQuery.isLoading ? (
@@ -301,6 +317,7 @@ export function TeacherLeavePage() {
           )}
         </section>
       </div>
+      )}
 
       {/* Apply Leave Modal */}
       <Modal

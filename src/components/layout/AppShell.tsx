@@ -15,6 +15,7 @@ import {
   IndianRupee,
   Lock,
   LogOut,
+  MapPin,
   Menu,
   ShieldAlert,
   Tags,
@@ -23,7 +24,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { useUnreadNoticeCount } from '../../api/hooks';
+import { useModuleSettings, useUnreadNoticeCount } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
 import { IosInstallBanner, PushNotificationPrompt } from '../notices/PushNotificationPrompt';
 
@@ -57,6 +58,9 @@ export function AppShell({
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [dismissInstall, setDismissInstall] = useState(false);
   const { unreadCount } = useUnreadNoticeCount(Boolean(session));
+  const moduleSettingsQuery = useModuleSettings(Boolean(session));
+  const attendanceEnabled = moduleSettingsQuery.data?.attendanceEnabled ?? true;
+  const leaveEnabled = moduleSettingsQuery.data?.leaveEnabled ?? true;
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -125,7 +129,12 @@ export function AppShell({
 
   const adminMoreNav: NavItem[] = [
     { to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount },
-    { to: '/admin/leaves', label: 'Teacher Leaves', icon: CalendarOff },
+    ...(attendanceEnabled
+      ? [{ to: '/admin/attendance', label: 'Teacher Attendance', icon: MapPin }]
+      : []),
+    ...(leaveEnabled
+      ? [{ to: '/admin/leaves', label: 'Teacher Leaves', icon: CalendarOff }]
+      : []),
     { to: '/admin/locked', label: 'Locked Accounts', icon: Lock },
     { to: '/admin/roles', label: 'Teacher Roles', icon: Tags },
     { to: '/admin/logs?tab=uploads', label: 'Upload Logs', icon: FileSpreadsheet },
@@ -137,7 +146,12 @@ export function AppShell({
   const teacherNav: NavItem[] = [
     { to: '/teacher', label: 'Home', icon: Home, end: true },
     { to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount },
-    { to: '/teacher/leave', label: 'Leave', icon: CalendarOff },
+    ...(attendanceEnabled
+      ? [{ to: '/teacher/attendance', label: 'Punch', icon: MapPin }]
+      : []),
+    ...(leaveEnabled
+      ? [{ to: '/teacher/leave', label: 'Leave', icon: CalendarOff }]
+      : []),
     { to: '/students', label: 'Students', icon: GraduationCap },
     { to: '/marks', label: 'Marks', icon: ClipboardCheck },
     { to: '/profile', label: 'Profile', icon: User },

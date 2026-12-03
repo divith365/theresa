@@ -1,5 +1,6 @@
 import { json } from './helpers';
 import { handleAdminRoutes } from './routes/admin';
+import { handleAttendanceRoutes } from './routes/attendance';
 import { handleAuthRoutes } from './routes/auth';
 import { handleLeaveRoutes } from './routes/leaves';
 import { handleMarksRoutes } from './routes/marks';
@@ -27,7 +28,8 @@ export default {
           (await handleMeRoutes(path, request.method, request, env)) ??
           (await handleNoticeRoutes(path, request.method, request, env, ctx)) ??
           (await handlePushRoutes(path, request.method, request, env)) ??
-          (await handleLeaveRoutes(path, request.method, request, env));
+          (await handleLeaveRoutes(path, request.method, request, env)) ??
+          (await handleAttendanceRoutes(path, request.method, request, env));
 
         if (res) return res;
         return json({ error: 'API endpoint not found.' }, 404);

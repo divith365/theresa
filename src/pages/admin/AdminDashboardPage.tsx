@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CalendarOff,
@@ -9,13 +9,14 @@ import {
   GraduationCap,
   KeyRound,
   Lock,
+  MapPin,
   Plus,
   ShieldAlert,
   Upload,
   Users,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
@@ -26,14 +27,23 @@ import { TeacherFormModal } from '../../components/teachers/TeacherFormModal';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { useToast } from '../../context/ToastContext';
 import { formatISTShort } from '../../utils/date';
 
 export function AdminDashboardPage() {
   const navigate = useNavigate();
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
+
   const [addStudentOpen, setAddStudentOpen] = useState(false);
   const [addTeacherOpen, setAddTeacherOpen] = useState(false);
   const [uploadMarksOpen, setUploadMarksOpen] = useState(false);
   const [noticesOpen, setNoticesOpen] = useState(false);
+  const [togglingModule, setTogglingModule] = useState<string | null>(null);
+
+  const modulesQuery = useModuleSettings();
+  const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
+  const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
 
   const statsQuery = useQuery({
     queryKey: queryKeys.adminStats,
@@ -48,11 +58,33 @@ export function AdminDashboardPage() {
   const pendingLeavesQuery = useQuery({
     queryKey: queryKeys.adminLeaves('PENDING'),
     queryFn: () => api.getAdminLeaves('PENDING'),
+    enabled: leaveEnabled,
   });
+
+  const handleToggleModule = async (
+    key: 'attendanceEnabled' | 'leaveEnabled',
+    nextVal: boolean
+  ) => {
+    setTogglingModule(key);
+    try {
+      await api.updateModuleSettings({ [key]: nextVal });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.moduleSettings });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast(
+        `${key === 'attendanceEnabled' ? 'Teacher Attendance' : 'Teacher Leave'} module ${
+          nextVal ? 'enabled' : 'disabled'
+        }.`
+      );
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to update module.', 'error');
+    } finally {
+      setTogglingModule(null);
+    }
+  };
 
   const stats = statsQuery.data;
   const recentUploads = (recentUploadsQuery.data ?? []).slice(0, 5);
-  const pendingLeavesCount = pendingLeavesQuery.data?.length ?? 0;
+  const pendingLeavesCount = leaveEnabled ? (pendingLeavesQuery.data?.length ?? 0) : 0;
 
   return (
     <AppShell
@@ -71,7 +103,7 @@ export function AdminDashboardPage() {
         <GlobalSearchBar />
 
         {/* Pending Teacher Leaves Alert Chip */}
-        {pendingLeavesCount > 0 && (
+        {leaveEnabled && pendingLeavesCount > 0 && (
           <button
             type="button"
             onClick={() => navigate('/admin/leaves')}
@@ -110,7 +142,7 @@ export function AdminDashboardPage() {
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
             Quick Actions
           </h2>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             <Button
               variant="primary"
               fullWidth
@@ -135,14 +167,96 @@ export function AdminDashboardPage() {
             >
               Upload Marks
             </Button>
-            <Button
-              variant="outline"
-              fullWidth
-              leftIcon={<CalendarOff className="h-4 w-4" />}
-              onClick={() => navigate('/admin/leaves')}
-            >
-              Teacher Leaves
-            </Button>
+            {attendanceEnabled && (
+              <Button
+                variant="outline"
+                fullWidth
+                leftIcon={<MapPin className="h-4 w-4" />}
+                onClick={() => navigate('/admin/attendance')}
+              >
+                Teacher Attendance
+              </Button>
+            )}
+            {leaveEnabled && (
+              <Button
+                variant="outline"
+                fullWidth
+                leftIcon={<CalendarOff className="h-4 w-4" />}
+                onClick={() => navigate('/admin/leaves')}
+              >
+                Teacher Leaves
+              </Button>
+            )}
+          </div>
+        </section>
+
+        {/* Faculty Module Controls (Enable / Disable Attendance & Leave) */}
+        <section className="space-y-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Faculty Module Controls
+          </h2>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                  <MapPin className="h-4.5 w-4.5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-slate-900">Teacher Attendance</p>
+                  <p className="truncate text-[11px] text-slate-500">
+                    {attendanceEnabled ? 'Enabled (Geo-fence & WFH)' : 'Disabled for teachers'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={attendanceEnabled}
+                aria-label="Toggle Teacher Attendance module"
+                disabled={togglingModule === 'attendanceEnabled'}
+                onClick={() => void handleToggleModule('attendanceEnabled', !attendanceEnabled)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                  attendanceEnabled ? 'bg-teal-700' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white transition-transform ${
+                    attendanceEnabled ? 'translate-x-5.5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                  <CalendarOff className="h-4.5 w-4.5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-slate-900">Teacher Leave</p>
+                  <p className="truncate text-[11px] text-slate-500">
+                    {leaveEnabled ? 'Enabled (Apply & approve)' : 'Disabled for teachers'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={leaveEnabled}
+                aria-label="Toggle Teacher Leave module"
+                disabled={togglingModule === 'leaveEnabled'}
+                onClick={() => void handleToggleModule('leaveEnabled', !leaveEnabled)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                  leaveEnabled ? 'bg-teal-700' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white transition-transform ${
+                    leaveEnabled ? 'translate-x-5.5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         </section>
 

@@ -6,6 +6,7 @@ import { ToastProvider } from './context/ToastContext';
 import type { UserType } from './types';
 
 import { LoginPage } from './pages/auth/LoginPage';
+import { AdminAttendancePage } from './pages/admin/AdminAttendancePage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 import { AdminLeavesPage } from './pages/admin/AdminLeavesPage';
 import { TeachersPage } from './pages/admin/TeachersPage';
@@ -13,6 +14,7 @@ import { TeacherDetailPage } from './pages/admin/TeacherDetailPage';
 import { RolesPage } from './pages/admin/RolesPage';
 import { LockedAccountsPage } from './pages/admin/LockedAccountsPage';
 import { LogsPage } from './pages/admin/LogsPage';
+import { TeacherAttendancePage } from './pages/teacher/TeacherAttendancePage';
 import { TeacherDashboardPage } from './pages/teacher/TeacherDashboardPage';
 import { TeacherLeavePage } from './pages/teacher/TeacherLeavePage';
 import { StudentsPage } from './pages/shared/StudentsPage';
@@ -92,6 +94,7 @@ const router = createBrowserRouter([
       { path: '/admin/locked', element: <LockedAccountsPage /> },
       { path: '/admin/logs', element: <LogsPage /> },
       { path: '/admin/leaves', element: <AdminLeavesPage /> },
+      { path: '/admin/attendance', element: <AdminAttendancePage /> },
     ],
   },
   // Teacher-only routes
@@ -100,6 +103,7 @@ const router = createBrowserRouter([
     children: [
       { path: '/teacher', element: <TeacherDashboardPage /> },
       { path: '/teacher/leave', element: <TeacherLeavePage /> },
+      { path: '/teacher/attendance', element: <TeacherAttendancePage /> },
     ],
   },
   // Shared Admin + Teacher routes

@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarCheck2, Check, Edit3, Users, X } from 'lucide-react';
+import { CalendarCheck2, Check, Edit3, ShieldAlert, Users, X } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -42,6 +42,10 @@ export function AdminLeavesPage() {
   const [allocDays, setAllocDays] = useState('');
   const [savingAlloc, setSavingAlloc] = useState(false);
 
+  const modulesQuery = useModuleSettings();
+  const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
+  const [enablingModule, setEnablingModule] = useState(false);
+
   const todayQuery = useQuery({
     queryKey: queryKeys.todayLeaves,
     queryFn: () => api.getTodayLeaves(),
@@ -56,6 +60,20 @@ export function AdminLeavesPage() {
     queryKey: queryKeys.adminLeaveAllocations,
     queryFn: () => api.getAdminLeaveAllocations(),
   });
+
+  const handleEnableLeaveModule = async () => {
+    setEnablingModule(true);
+    try {
+      await api.updateModuleSettings({ leaveEnabled: true });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.moduleSettings });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast('Teacher leave module enabled.');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to enable module.', 'error');
+    } finally {
+      setEnablingModule(false);
+    }
+  };
 
   const openReview = (leave: AdminLeaveRecord, action: 'approve' | 'decline') => {
     setReviewTarget({ leave, action });
@@ -121,6 +139,26 @@ export function AdminLeavesPage() {
       backTo="/admin"
     >
       <div className="space-y-5">
+        {!modulesQuery.isLoading && !leaveEnabled && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+            <div className="flex items-center gap-2.5 text-amber-900">
+              <ShieldAlert className="h-5 w-5 shrink-0" />
+              <div className="text-xs">
+                <p className="font-bold">Teacher Leave Module is Disabled</p>
+                <p>Teachers cannot view or apply for leave until you enable it.</p>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              loading={enablingModule}
+              onClick={() => void handleEnableLeaveModule()}
+            >
+              Enable Module
+            </Button>
+          </div>
+        )}
+
         {/* Teachers on Leave Today */}
         <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5">
           <div className="flex items-center gap-2">

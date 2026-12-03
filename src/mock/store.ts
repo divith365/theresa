@@ -1,8 +1,14 @@
 import {
   type AccountStatus,
   type AdminActionLog,
+  type AdminAttendanceResponse,
   type AdminLeaveRecord,
   type AdminStats,
+  type AttendanceLocation,
+  type AttendanceMode,
+  type ModuleSettings,
+  type TeacherAttendanceRecord,
+  type TeacherAttendanceState,
   type AuthSession,
   type BulkConfirmResult,
   type Exam,
@@ -2012,14 +2018,22 @@ function isMockNoticeVisible(
 export async function apiGetNotices(params?: {
   page?: number;
   pageSize?: number;
-  filter?: 'all' | 'mine';
+  filter?: 'all' | 'mine' | 'expired';
 }): Promise<PaginatedResult<NoticeRecord>> {
   const { db, session } = requireSession();
   const page = Math.max(1, params?.page ?? 1);
   const pageSize = Math.min(50, Math.max(1, params?.pageSize ?? 20));
+  const nowMs = Date.now();
+  const filter = params?.filter ?? 'all';
   const list = loadMockNotices()
-    .filter((n) => isMockNoticeVisible(n, session, db, true))
-    .filter((n) => (params?.filter === 'mine' ? n.createdBy === session.userId : true))
+    .filter((n) => {
+      if (filter === 'expired') {
+        if (session.userType !== 'ADMIN') return false;
+        return !n.deletedAt && Boolean(n.expiresAt && new Date(n.expiresAt).getTime() <= nowMs);
+      }
+      return isMockNoticeVisible(n, session, db, false);
+    })
+    .filter((n) => (filter === 'mine' ? n.createdBy === session.userId : true))
     .sort((a, b) => {
       if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
       if (a.isUrgent !== b.isUrgent) return a.isUrgent ? -1 : 1;
@@ -2176,16 +2190,24 @@ export async function apiDeleteNotice(id: string): Promise<void> {
   saveDb(db);
 }
 
-export async function apiBulkDeleteNotices(scope: 'expired' | 'all'): Promise<{ deletedCount: number }> {
+export async function apiBulkDeleteNotices(
+  scope: 'expired' | 'all' | 'ids',
+  ids?: string[]
+): Promise<{ deletedCount: number }> {
   const { db, session } = requireSession(['ADMIN']);
   const list = loadMockNotices();
   const now = new Date().toISOString();
   const nowMs = Date.now();
+  const idSet = new Set(ids ?? []);
   let deletedCount = 0;
   for (const n of list) {
     if (n.deletedAt) continue;
     const isExpired = Boolean(n.expiresAt && new Date(n.expiresAt).getTime() <= nowMs);
-    if (scope === 'all' || (scope === 'expired' && isExpired)) {
+    if (
+      scope === 'all' ||
+      (scope === 'expired' && isExpired) ||
+      (scope === 'ids' && idSet.has(n.id))
+    ) {
       n.deletedAt = now;
       deletedCount += 1;
     }
@@ -2198,7 +2220,12 @@ export async function apiBulkDeleteNotices(scope: 'expired' | 'all'): Promise<{ 
       adminName: session.name,
       action: 'NOTICES_BULK_DELETED',
       targetUserId: null,
-      targetName: scope === 'expired' ? 'Expired notices' : 'All notices',
+      targetName:
+        scope === 'expired'
+          ? 'Expired notices'
+          : scope === 'all'
+            ? 'All notices'
+            : `${deletedCount} selected notices`,
       createdAt: now,
       details: { scope, deletedCount },
     });
@@ -2517,5 +2544,369 @@ export async function apiDeclineLeave(id: string, reason?: string): Promise<void
   item.reviewedAt = new Date().toISOString();
   item.updatedAt = item.reviewedAt;
   localStorage.setItem(MOCK_LEAVES_KEY, JSON.stringify(list));
+}
+
+// Mock Module Settings & Teacher Attendance (for VITE_USE_MOCK=true)
+const MOCK_MODULE_SETTINGS_KEY = 'theresa_mock_module_settings_v1';
+const MOCK_ATT_LOCATIONS_KEY = 'theresa_mock_att_locations_v1';
+const MOCK_ATTENDANCE_KEY = 'theresa_mock_attendance_v1';
+
+function loadMockModuleSettings(): ModuleSettings {
+  try {
+    const raw = localStorage.getItem(MOCK_MODULE_SETTINGS_KEY);
+    if (raw) return JSON.parse(raw) as ModuleSettings;
+  } catch {
+    // ignore
+  }
+  return { attendanceEnabled: true, leaveEnabled: true, allowWfh: true };
+}
+
+function loadMockAttLocations(): AttendanceLocation[] {
+  try {
+    const raw = localStorage.getItem(MOCK_ATT_LOCATIONS_KEY);
+    if (raw) return JSON.parse(raw) as AttendanceLocation[];
+  } catch {
+    // ignore
+  }
+  const now = new Date().toISOString();
+  const defaults: AttendanceLocation[] = [
+    {
+      id: 'loc-main',
+      name: "St. Theresa's Main Campus",
+      latitude: 12.9915,
+      longitude: 77.5521,
+      radiusMeters: 200,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'loc-hospital',
+      name: 'Clinical Hospital Block',
+      latitude: 12.9892,
+      longitude: 77.5565,
+      radiusMeters: 200,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  localStorage.setItem(MOCK_ATT_LOCATIONS_KEY, JSON.stringify(defaults));
+  return defaults;
+}
+
+function loadMockAttendance(): TeacherAttendanceRecord[] {
+  try {
+    const raw = localStorage.getItem(MOCK_ATTENDANCE_KEY);
+    if (raw) return JSON.parse(raw) as TeacherAttendanceRecord[];
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function mockHaversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export async function apiGetModuleSettings(): Promise<ModuleSettings> {
+  requireSession();
+  return loadMockModuleSettings();
+}
+
+export async function apiUpdateModuleSettings(
+  patch: Partial<ModuleSettings>
+): Promise<ModuleSettings> {
+  requireSession(['ADMIN']);
+  const cur = loadMockModuleSettings();
+  const next: ModuleSettings = {
+    attendanceEnabled: patch.attendanceEnabled ?? cur.attendanceEnabled,
+    leaveEnabled: patch.leaveEnabled ?? cur.leaveEnabled,
+    allowWfh: patch.allowWfh ?? cur.allowWfh,
+  };
+  localStorage.setItem(MOCK_MODULE_SETTINGS_KEY, JSON.stringify(next));
+  return next;
+}
+
+export async function apiGetAttendanceLocations(): Promise<{
+  allowWfh: boolean;
+  items: AttendanceLocation[];
+}> {
+  requireSession(['ADMIN']);
+  return {
+    allowWfh: loadMockModuleSettings().allowWfh,
+    items: loadMockAttLocations(),
+  };
+}
+
+export async function apiCreateAttendanceLocation(input: {
+  name: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  isActive?: boolean;
+}): Promise<AttendanceLocation> {
+  requireSession(['ADMIN']);
+  const list = loadMockAttLocations();
+  const now = new Date().toISOString();
+  const created: AttendanceLocation = {
+    id: uid('loc'),
+    name: input.name.trim(),
+    latitude: input.latitude,
+    longitude: input.longitude,
+    radiusMeters: input.radiusMeters,
+    isActive: input.isActive !== false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  list.push(created);
+  localStorage.setItem(MOCK_ATT_LOCATIONS_KEY, JSON.stringify(list));
+  return created;
+}
+
+export async function apiUpdateAttendanceLocation(
+  id: string,
+  patch: Partial<{
+    name: string;
+    latitude: number;
+    longitude: number;
+    radiusMeters: number;
+    isActive: boolean;
+  }>
+): Promise<AttendanceLocation> {
+  requireSession(['ADMIN']);
+  const list = loadMockAttLocations();
+  const loc = list.find((l) => l.id === id);
+  if (!loc) throw new ApiError(404, 'Location not found.');
+  if (patch.name !== undefined) loc.name = patch.name.trim();
+  if (patch.latitude !== undefined) loc.latitude = patch.latitude;
+  if (patch.longitude !== undefined) loc.longitude = patch.longitude;
+  if (patch.radiusMeters !== undefined) loc.radiusMeters = patch.radiusMeters;
+  if (patch.isActive !== undefined) loc.isActive = patch.isActive;
+  loc.updatedAt = new Date().toISOString();
+  localStorage.setItem(MOCK_ATT_LOCATIONS_KEY, JSON.stringify(list));
+  return loc;
+}
+
+export async function apiDeleteAttendanceLocation(id: string): Promise<void> {
+  requireSession(['ADMIN']);
+  const list = loadMockAttLocations().filter((l) => l.id !== id);
+  localStorage.setItem(MOCK_ATT_LOCATIONS_KEY, JSON.stringify(list));
+}
+
+export async function apiGetAdminAttendance(date?: string): Promise<AdminAttendanceResponse> {
+  const { db } = requireSession(['ADMIN']);
+  const targetDate = date || getISTDateKey(new Date().toISOString());
+  const settings = loadMockModuleSettings();
+  const locations = loadMockAttLocations();
+  const recs = loadMockAttendance().filter((r) => r.attendanceDate === targetDate);
+  const leaves = loadMockLeaves().filter(
+    (l) => l.status === 'APPROVED' && l.startDate <= targetDate && l.endDate >= targetDate
+  );
+  const onLeaveSet = new Set(leaves.map((l) => l.teacherId));
+
+  let campusCount = 0;
+  let wfhCount = 0;
+  let onLeaveCount = 0;
+  let absentCount = 0;
+
+  const items = db.teachers.map((t) => {
+    const u = db.users.find((x) => x.id === t.userId);
+    const role = db.roleLabels.find((r) => r.id === t.roleLabelId);
+    const rec = recs.find((r) => r.teacherId === t.id) ?? null;
+    const onApprovedLeave = onLeaveSet.has(t.id);
+    if (rec) {
+      if (rec.mode === 'CAMPUS') campusCount += 1;
+      else wfhCount += 1;
+    } else if (onApprovedLeave) {
+      onLeaveCount += 1;
+    } else {
+      absentCount += 1;
+    }
+    return {
+      teacherId: t.id,
+      userId: t.userId,
+      name: t.name,
+      phone: u?.phone ?? '',
+      roleLabelName: role?.name ?? null,
+      onApprovedLeave,
+      record: rec,
+    };
+  });
+
+  return {
+    date: targetDate,
+    allowWfh: settings.allowWfh,
+    locations,
+    summary: {
+      totalTeachers: db.teachers.length,
+      campusCount,
+      wfhCount,
+      onLeaveCount,
+      absentCount,
+    },
+    items,
+  };
+}
+
+export async function apiGetMyAttendance(): Promise<TeacherAttendanceState> {
+  const { db, session } = requireSession(['TEACHER']);
+  const settings = loadMockModuleSettings();
+  if (!settings.attendanceEnabled) {
+    throw new ApiError(403, 'Teacher attendance module is currently disabled by admin.');
+  }
+  const t = db.teachers.find((x) => x.userId === session.userId);
+  if (!t) throw new ApiError(404, 'Teacher not found.');
+  const todayDate = getISTDateKey(new Date().toISOString());
+  const locations = loadMockAttLocations().filter((l) => l.isActive);
+  const history = loadMockAttendance()
+    .filter((r) => r.teacherId === t.id)
+    .sort((a, b) => b.attendanceDate.localeCompare(a.attendanceDate))
+    .slice(0, 30);
+  const todayRecord = history.find((r) => r.attendanceDate === todayDate) ?? null;
+  return { todayDate, allowWfh: settings.allowWfh, locations, todayRecord, history };
+}
+
+export async function apiPunchInAttendance(input: {
+  mode: AttendanceMode;
+  latitude?: number | null;
+  longitude?: number | null;
+  accuracy?: number | null;
+  wfhNote?: string;
+}): Promise<TeacherAttendanceRecord> {
+  const { db, session } = requireSession(['TEACHER']);
+  const settings = loadMockModuleSettings();
+  if (!settings.attendanceEnabled) {
+    throw new ApiError(403, 'Teacher attendance module is currently disabled by admin.');
+  }
+  const t = db.teachers.find((x) => x.userId === session.userId);
+  if (!t) throw new ApiError(404, 'Teacher not found.');
+
+  const todayDate = getISTDateKey(new Date().toISOString());
+  const list = loadMockAttendance();
+  if (list.some((r) => r.teacherId === t.id && r.attendanceDate === todayDate)) {
+    throw new ApiError(409, 'You have already punched in today.');
+  }
+
+  let locId: string | null = null;
+  let locName: string | null = null;
+  let distM: number | null = null;
+  if (input.mode === 'WFH') {
+    if (!settings.allowWfh) {
+      throw new ApiError(403, 'Work From Home attendance is currently disabled by admin.');
+    }
+    locName = 'Work From Home';
+  } else {
+    const active = loadMockAttLocations().filter((l) => l.isActive);
+    if (active.length === 0) throw new ApiError(400, 'No active campus locations configured.');
+    const lat = Number(input.latitude);
+    const lng = Number(input.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      throw new ApiError(400, 'GPS coordinates are required for campus attendance.');
+    }
+    let matched: { id: string; name: string; dist: number } | null = null;
+    let nearest: { name: string; dist: number; radius: number } | null = null;
+    for (const loc of active) {
+      const dist = mockHaversineMeters(lat, lng, loc.latitude, loc.longitude);
+      if (!nearest || dist < nearest.dist) nearest = { name: loc.name, dist, radius: loc.radiusMeters };
+      if (dist <= loc.radiusMeters && (!matched || dist < matched.dist)) {
+        matched = { id: loc.id, name: loc.name, dist };
+      }
+    }
+    if (!matched) {
+      throw new ApiError(
+        403,
+        `Outside campus geo-fence. Nearest: ${nearest?.name} (${Math.round(nearest?.dist ?? 0)}m away; allowed ${nearest?.radius}m).`
+      );
+    }
+    locId = matched.id;
+    locName = matched.name;
+    distM = Math.round(matched.dist);
+  }
+
+  const now = new Date().toISOString();
+  const created: TeacherAttendanceRecord = {
+    id: uid('att'),
+    teacherId: t.id,
+    userId: session.userId,
+    attendanceDate: todayDate,
+    mode: input.mode,
+    punchInAt: now,
+    punchInLat: input.latitude ?? null,
+    punchInLng: input.longitude ?? null,
+    punchInAccuracy: input.accuracy ?? null,
+    punchInLocationId: locId,
+    punchInLocationName: locName,
+    punchInDistanceM: distM,
+    punchOutAt: null,
+    punchOutLat: null,
+    punchOutLng: null,
+    punchOutAccuracy: null,
+    punchOutLocationId: null,
+    punchOutLocationName: null,
+    punchOutDistanceM: null,
+    wfhNote: input.mode === 'WFH' ? input.wfhNote?.trim() || null : null,
+  };
+  list.unshift(created);
+  localStorage.setItem(MOCK_ATTENDANCE_KEY, JSON.stringify(list));
+  return created;
+}
+
+export async function apiPunchOutAttendance(input: {
+  latitude?: number | null;
+  longitude?: number | null;
+  accuracy?: number | null;
+}): Promise<TeacherAttendanceRecord> {
+  const { db, session } = requireSession(['TEACHER']);
+  const settings = loadMockModuleSettings();
+  if (!settings.attendanceEnabled) {
+    throw new ApiError(403, 'Teacher attendance module is currently disabled by admin.');
+  }
+  const t = db.teachers.find((x) => x.userId === session.userId);
+  if (!t) throw new ApiError(404, 'Teacher not found.');
+
+  const todayDate = getISTDateKey(new Date().toISOString());
+  const list = loadMockAttendance();
+  const rec = list.find((r) => r.teacherId === t.id && r.attendanceDate === todayDate);
+  if (!rec) throw new ApiError(400, 'Punch in first.');
+  if (rec.punchOutAt) throw new ApiError(409, 'Already punched out today.');
+
+  if (rec.mode === 'CAMPUS') {
+    const active = loadMockAttLocations().filter((l) => l.isActive);
+    const lat = Number(input.latitude);
+    const lng = Number(input.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      throw new ApiError(400, 'GPS coordinates required for campus punch out.');
+    }
+    let matched: { id: string; name: string; dist: number } | null = null;
+    for (const loc of active) {
+      const dist = mockHaversineMeters(lat, lng, loc.latitude, loc.longitude);
+      if (dist <= loc.radiusMeters && (!matched || dist < matched.dist)) {
+        matched = { id: loc.id, name: loc.name, dist };
+      }
+    }
+    if (!matched) {
+      throw new ApiError(403, 'You are outside all allowed campus geo-fence locations.');
+    }
+    rec.punchOutLocationId = matched.id;
+    rec.punchOutLocationName = matched.name;
+    rec.punchOutDistanceM = Math.round(matched.dist);
+  } else {
+    rec.punchOutLocationName = 'Work From Home';
+  }
+
+  rec.punchOutAt = new Date().toISOString();
+  rec.punchOutLat = input.latitude ?? null;
+  rec.punchOutLng = input.longitude ?? null;
+  rec.punchOutAccuracy = input.accuracy ?? null;
+  localStorage.setItem(MOCK_ATTENDANCE_KEY, JSON.stringify(list));
+  return rec;
 }
 

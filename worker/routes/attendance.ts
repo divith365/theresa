@@ -1,0 +1,690 @@
+import { json, readJson, recordAdminAction, requireAuth } from '../helpers';
+import {
+  assertAttendanceEnabled,
+  getAppModuleSettings,
+  SETTING_KEYS,
+  upsertAppSetting,
+} from '../settings';
+import { type Env, HttpError, uid } from '../types';
+
+export type AttendanceMode = 'CAMPUS' | 'WFH';
+
+interface LocationDbRow {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  radius_meters: number;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface AttendanceDbRow {
+  id: string;
+  teacher_id: string;
+  user_id: string;
+  attendance_date: string;
+  mode: AttendanceMode;
+  punch_in_at: string;
+  punch_in_lat: number | null;
+  punch_in_lng: number | null;
+  punch_in_accuracy: number | null;
+  punch_in_location_id: string | null;
+  punch_in_location_name: string | null;
+  punch_in_distance_m: number | null;
+  punch_out_at: string | null;
+  punch_out_lat: number | null;
+  punch_out_lng: number | null;
+  punch_out_accuracy: number | null;
+  punch_out_location_id: string | null;
+  punch_out_location_name: string | null;
+  punch_out_distance_m: number | null;
+  wfh_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function getISTTodayDateKey(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+function validateCoordinates(latRaw: unknown, lngRaw: unknown): { lat: number; lng: number } {
+  const lat = Number(latRaw);
+  const lng = Number(lngRaw);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+    throw new HttpError(400, 'Valid latitude (-90 to 90) is required.');
+  }
+  if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+    throw new HttpError(400, 'Valid longitude (-180 to 180) is required.');
+  }
+  return { lat, lng };
+}
+
+function optionalCoordinates(
+  latRaw: unknown,
+  lngRaw: unknown,
+  accRaw: unknown
+): { lat: number | null; lng: number | null; accuracy: number | null } {
+  if (latRaw === undefined || latRaw === null || lngRaw === undefined || lngRaw === null) {
+    return { lat: null, lng: null, accuracy: null };
+  }
+  const lat = Number(latRaw);
+  const lng = Number(lngRaw);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return { lat: null, lng: null, accuracy: null };
+  }
+  const acc = Number(accRaw);
+  return {
+    lat,
+    lng,
+    accuracy: Number.isFinite(acc) && acc >= 0 ? Math.round(acc) : null,
+  };
+}
+
+function mapLocation(r: LocationDbRow) {
+  return {
+    id: r.id,
+    name: r.name,
+    latitude: r.latitude,
+    longitude: r.longitude,
+    radiusMeters: r.radius_meters,
+    isActive: r.is_active === 1,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function mapAttendanceRecord(r: AttendanceDbRow) {
+  return {
+    id: r.id,
+    teacherId: r.teacher_id,
+    userId: r.user_id,
+    attendanceDate: r.attendance_date,
+    mode: r.mode,
+    punchInAt: r.punch_in_at,
+    punchInLat: r.punch_in_lat,
+    punchInLng: r.punch_in_lng,
+    punchInAccuracy: r.punch_in_accuracy,
+    punchInLocationId: r.punch_in_location_id,
+    punchInLocationName: r.punch_in_location_name,
+    punchInDistanceM: r.punch_in_distance_m !== null ? Math.round(r.punch_in_distance_m) : null,
+    punchOutAt: r.punch_out_at,
+    punchOutLat: r.punch_out_lat,
+    punchOutLng: r.punch_out_lng,
+    punchOutAccuracy: r.punch_out_accuracy,
+    punchOutLocationId: r.punch_out_location_id,
+    punchOutLocationName: r.punch_out_location_name,
+    punchOutDistanceM: r.punch_out_distance_m !== null ? Math.round(r.punch_out_distance_m) : null,
+    wfhNote: r.wfh_note,
+  };
+}
+
+async function matchGeoFence(
+  db: D1Database,
+  lat: number,
+  lng: number,
+  allowWfh: boolean
+): Promise<{ locationId: string; locationName: string; distanceMeters: number }> {
+  const activeLocations = await db
+    .prepare(
+      `SELECT id, name, latitude, longitude, radius_meters, is_active, created_at, updated_at
+       FROM attendance_locations
+       WHERE is_active = 1`
+    )
+    .all<LocationDbRow>();
+
+  if (activeLocations.results.length === 0) {
+    throw new HttpError(
+      400,
+      'No active campus geo-fence locations are configured by admin yet.'
+    );
+  }
+
+  let matched: { id: string; name: string; dist: number } | null = null;
+  let nearest: { name: string; dist: number; radius: number } | null = null;
+
+  for (const loc of activeLocations.results) {
+    const dist = haversineMeters(lat, lng, loc.latitude, loc.longitude);
+    if (!nearest || dist < nearest.dist) {
+      nearest = { name: loc.name, dist, radius: loc.radius_meters };
+    }
+    if (dist <= loc.radius_meters && (!matched || dist < matched.dist)) {
+      matched = { id: loc.id, name: loc.name, dist };
+    }
+  }
+
+  if (!matched) {
+    const detail = nearest
+      ? `Nearest: ${nearest.name} (${Math.round(nearest.dist)}m away; allowed radius: ${nearest.radius}m).`
+      : '';
+    const wfhHint = allowWfh ? ' You can choose Work From Home (WFH) if away from campus.' : '';
+    throw new HttpError(
+      403,
+      `You are outside all allowed campus geo-fence locations. ${detail}${wfhHint}`.trim()
+    );
+  }
+
+  return {
+    locationId: matched.id,
+    locationName: matched.name,
+    distanceMeters: Math.round(matched.dist),
+  };
+}
+
+export async function handleAttendanceRoutes(
+  path: string,
+  method: string,
+  request: Request,
+  env: Env
+): Promise<Response | null> {
+  // Module feature settings (any authenticated user)
+  if (path === '/api/v1/settings/modules' && method === 'GET') {
+    await requireAuth(request, env);
+    const settings = await getAppModuleSettings(env.DB);
+    return json(settings);
+  }
+
+  // Admin: update module feature settings (enable/disable Attendance, Leave, WFH)
+  if (path === '/api/v1/admin/settings/modules' && method === 'PATCH') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{
+      attendanceEnabled?: boolean;
+      leaveEnabled?: boolean;
+      allowWfh?: boolean;
+    }>(request);
+
+    if (typeof body.attendanceEnabled === 'boolean') {
+      await upsertAppSetting(
+        env.DB,
+        SETTING_KEYS.ATTENDANCE_ENABLED,
+        String(body.attendanceEnabled),
+        admin.id
+      );
+    }
+    if (typeof body.leaveEnabled === 'boolean') {
+      await upsertAppSetting(
+        env.DB,
+        SETTING_KEYS.LEAVE_ENABLED,
+        String(body.leaveEnabled),
+        admin.id
+      );
+    }
+    if (typeof body.allowWfh === 'boolean') {
+      await upsertAppSetting(
+        env.DB,
+        SETTING_KEYS.ALLOW_WFH,
+        String(body.allowWfh),
+        admin.id
+      );
+    }
+
+    const updated = await getAppModuleSettings(env.DB);
+    await recordAdminAction(env.DB, admin.id, 'MODULE_SETTINGS_UPDATED', null, 'Portal Modules', {
+      ...updated,
+    });
+    return json(updated);
+  }
+
+  // Admin: list geo-fence locations
+  if (path === '/api/v1/admin/attendance/locations' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const [settings, rows] = await Promise.all([
+      getAppModuleSettings(env.DB),
+      env.DB.prepare(
+        `SELECT id, name, latitude, longitude, radius_meters, is_active, created_at, updated_at
+         FROM attendance_locations
+         ORDER BY created_at ASC`
+      ).all<LocationDbRow>(),
+    ]);
+    return json({
+      allowWfh: settings.allowWfh,
+      items: rows.results.map(mapLocation),
+    });
+  }
+
+  // Admin: create geo-fence location
+  if (path === '/api/v1/admin/attendance/locations' && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{
+      name?: string;
+      latitude?: number;
+      longitude?: number;
+      radiusMeters?: number;
+      isActive?: boolean;
+    }>(request);
+
+    const name = (body.name ?? '').trim();
+    if (!name || name.length > 80) {
+      throw new HttpError(400, 'Location name is required (max 80 characters).');
+    }
+    const { lat, lng } = validateCoordinates(body.latitude, body.longitude);
+    const radius = Number(body.radiusMeters ?? 150);
+    if (!Number.isInteger(radius) || radius < 20 || radius > 5000) {
+      throw new HttpError(400, 'Radius must be a whole number between 20 and 5000 meters.');
+    }
+    const isActive = body.isActive !== false ? 1 : 0;
+
+    const existingCount = await env.DB.prepare('SELECT COUNT(*) AS c FROM attendance_locations').first<{
+      c: number;
+    }>();
+    if ((existingCount?.c ?? 0) >= 10) {
+      throw new HttpError(400, 'Maximum of 10 geo-fence locations allowed.');
+    }
+
+    const id = uid('loc');
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `INSERT INTO attendance_locations (id, name, latitude, longitude, radius_meters, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(id, name, lat, lng, radius, isActive, now, now)
+      .run();
+
+    await recordAdminAction(env.DB, admin.id, 'GEOFENCE_LOCATION_ADDED', null, name, {
+      latitude: lat,
+      longitude: lng,
+      radiusMeters: radius,
+    });
+
+    const row = await env.DB.prepare('SELECT * FROM attendance_locations WHERE id = ?')
+      .bind(id)
+      .first<LocationDbRow>();
+    return json(row ? mapLocation(row) : { id }, 201);
+  }
+
+  // Admin: update or delete geo-fence location
+  const locMatch = path.match(/^\/api\/v1\/admin\/attendance\/locations\/([^/]+)$/);
+  if (locMatch) {
+    const locId = decodeURIComponent(locMatch[1]);
+    if (method === 'PATCH') {
+      const admin = await requireAuth(request, env, ['ADMIN']);
+      const existing = await env.DB.prepare('SELECT * FROM attendance_locations WHERE id = ?')
+        .bind(locId)
+        .first<LocationDbRow>();
+      if (!existing) throw new HttpError(404, 'Location not found.');
+
+      const body = await readJson<{
+        name?: string;
+        latitude?: number;
+        longitude?: number;
+        radiusMeters?: number;
+        isActive?: boolean;
+      }>(request);
+
+      const name = body.name !== undefined ? body.name.trim() : existing.name;
+      if (!name || name.length > 80) {
+        throw new HttpError(400, 'Location name is required (max 80 characters).');
+      }
+      const coords =
+        body.latitude !== undefined || body.longitude !== undefined
+          ? validateCoordinates(body.latitude ?? existing.latitude, body.longitude ?? existing.longitude)
+          : { lat: existing.latitude, lng: existing.longitude };
+      const radius =
+        body.radiusMeters !== undefined ? Number(body.radiusMeters) : existing.radius_meters;
+      if (!Number.isInteger(radius) || radius < 20 || radius > 5000) {
+        throw new HttpError(400, 'Radius must be a whole number between 20 and 5000 meters.');
+      }
+      const isActive =
+        body.isActive !== undefined ? (body.isActive ? 1 : 0) : existing.is_active;
+
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `UPDATE attendance_locations
+         SET name = ?, latitude = ?, longitude = ?, radius_meters = ?, is_active = ?, updated_at = ?
+         WHERE id = ?`
+      )
+        .bind(name, coords.lat, coords.lng, radius, isActive, now, locId)
+        .run();
+
+      await recordAdminAction(env.DB, admin.id, 'GEOFENCE_LOCATION_UPDATED', null, name, {
+        locationId: locId,
+        radiusMeters: radius,
+        isActive: isActive === 1,
+      });
+
+      const updated = await env.DB.prepare('SELECT * FROM attendance_locations WHERE id = ?')
+        .bind(locId)
+        .first<LocationDbRow>();
+      return json(updated ? mapLocation(updated) : { id: locId });
+    }
+
+    if (method === 'DELETE') {
+      const admin = await requireAuth(request, env, ['ADMIN']);
+      const existing = await env.DB.prepare('SELECT * FROM attendance_locations WHERE id = ?')
+        .bind(locId)
+        .first<LocationDbRow>();
+      if (!existing) throw new HttpError(404, 'Location not found.');
+
+      // Preserve historical attendance location names while clearing FK IDs
+      await env.DB.batch([
+        env.DB.prepare(
+          'UPDATE teacher_attendance SET punch_in_location_id = NULL WHERE punch_in_location_id = ?'
+        ).bind(locId),
+        env.DB.prepare(
+          'UPDATE teacher_attendance SET punch_out_location_id = NULL WHERE punch_out_location_id = ?'
+        ).bind(locId),
+        env.DB.prepare('DELETE FROM attendance_locations WHERE id = ?').bind(locId),
+      ]);
+
+      await recordAdminAction(env.DB, admin.id, 'GEOFENCE_LOCATION_DELETED', null, existing.name, {
+        locationId: locId,
+      });
+      return json({ ok: true });
+    }
+  }
+
+  // Admin: daily attendance roster
+  if (path === '/api/v1/admin/attendance' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const url = new URL(request.url);
+    const rawDate = (url.searchParams.get('date') ?? '').trim();
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getISTTodayDateKey();
+
+    const [settings, locationsRes, teachersRes, attRes, leavesRes] = await Promise.all([
+      getAppModuleSettings(env.DB),
+      env.DB.prepare('SELECT * FROM attendance_locations ORDER BY created_at ASC').all<LocationDbRow>(),
+      env.DB.prepare(
+        `SELECT t.id AS teacher_id, t.user_id, t.name, u.phone, r.name AS role_label_name
+         FROM teachers t
+         JOIN users u ON u.id = t.user_id
+         LEFT JOIN role_labels r ON r.id = t.role_label_id
+         WHERE u.is_active = 1
+         ORDER BY t.name ASC`
+      ).all<{
+        teacher_id: string;
+        user_id: string;
+        name: string;
+        phone: string;
+        role_label_name: string | null;
+      }>(),
+      env.DB.prepare('SELECT * FROM teacher_attendance WHERE attendance_date = ?')
+        .bind(date)
+        .all<AttendanceDbRow>(),
+      env.DB.prepare(
+        `SELECT teacher_id FROM teacher_leaves
+         WHERE status = 'APPROVED' AND start_date <= ? AND end_date >= ?`
+      )
+        .bind(date, date)
+        .all<{ teacher_id: string }>(),
+    ]);
+
+    const attMap = new Map(attRes.results.map((r) => [r.teacher_id, r]));
+    const onLeaveSet = new Set(leavesRes.results.map((r) => r.teacher_id));
+
+    let campusCount = 0;
+    let wfhCount = 0;
+    let onLeaveCount = 0;
+    let absentCount = 0;
+
+    const items = teachersRes.results.map((t) => {
+      const rec = attMap.get(t.teacher_id);
+      const onLeave = onLeaveSet.has(t.teacher_id);
+      if (rec) {
+        if (rec.mode === 'CAMPUS') campusCount += 1;
+        else wfhCount += 1;
+      } else if (onLeave) {
+        onLeaveCount += 1;
+      } else {
+        absentCount += 1;
+      }
+      return {
+        teacherId: t.teacher_id,
+        userId: t.user_id,
+        name: t.name,
+        phone: t.phone,
+        roleLabelName: t.role_label_name,
+        onApprovedLeave: onLeave,
+        record: rec ? mapAttendanceRecord(rec) : null,
+      };
+    });
+
+    return json({
+      date,
+      allowWfh: settings.allowWfh,
+      locations: locationsRes.results.map(mapLocation),
+      summary: {
+        totalTeachers: teachersRes.results.length,
+        campusCount,
+        wfhCount,
+        onLeaveCount,
+        absentCount,
+      },
+      items,
+    });
+  }
+
+  // Teacher: get today's punch state, active campus locations, and recent history
+  if (path === '/api/v1/me/attendance' && method === 'GET') {
+    const user = await requireAuth(request, env, ['TEACHER']);
+    const settings = await getAppModuleSettings(env.DB);
+    assertAttendanceEnabled(settings);
+
+    const teacher = await env.DB.prepare('SELECT id FROM teachers WHERE user_id = ?')
+      .bind(user.id)
+      .first<{ id: string }>();
+    if (!teacher) throw new HttpError(404, 'Teacher profile not found.');
+
+    const todayDate = getISTTodayDateKey();
+    const [locationsRes, historyRes] = await Promise.all([
+      env.DB.prepare(
+        'SELECT * FROM attendance_locations WHERE is_active = 1 ORDER BY created_at ASC'
+      ).all<LocationDbRow>(),
+      env.DB.prepare(
+        `SELECT * FROM teacher_attendance
+         WHERE teacher_id = ?
+         ORDER BY attendance_date DESC
+         LIMIT 30`
+      )
+        .bind(teacher.id)
+        .all<AttendanceDbRow>(),
+    ]);
+
+    const mappedHistory = historyRes.results.map(mapAttendanceRecord);
+    const todayRecord = mappedHistory.find((r) => r.attendanceDate === todayDate) ?? null;
+
+    return json({
+      todayDate,
+      allowWfh: settings.allowWfh,
+      locations: locationsRes.results.map(mapLocation),
+      todayRecord,
+      history: mappedHistory,
+    });
+  }
+
+  // Teacher: punch in (CAMPUS geo-fence or WFH)
+  if (path === '/api/v1/me/attendance/punch-in' && method === 'POST') {
+    const user = await requireAuth(request, env, ['TEACHER']);
+    const settings = await getAppModuleSettings(env.DB);
+    assertAttendanceEnabled(settings);
+
+    const teacher = await env.DB.prepare('SELECT id FROM teachers WHERE user_id = ?')
+      .bind(user.id)
+      .first<{ id: string }>();
+    if (!teacher) throw new HttpError(404, 'Teacher profile not found.');
+
+    const body = await readJson<{
+      mode?: string;
+      latitude?: number | null;
+      longitude?: number | null;
+      accuracy?: number | null;
+      wfhNote?: string | null;
+    }>(request);
+
+    const mode: AttendanceMode = body.mode === 'WFH' ? 'WFH' : 'CAMPUS';
+    const todayDate = getISTTodayDateKey();
+
+    const existing = await env.DB.prepare(
+      'SELECT id FROM teacher_attendance WHERE teacher_id = ? AND attendance_date = ?'
+    )
+      .bind(teacher.id, todayDate)
+      .first<{ id: string }>();
+    if (existing) {
+      throw new HttpError(409, 'You have already punched in today.');
+    }
+
+    let lat: number | null = null;
+    let lng: number | null = null;
+    let accuracy: number | null = null;
+    let locationId: string | null = null;
+    let locationName: string | null = null;
+    let distanceM: number | null = null;
+    let wfhNote: string | null = null;
+
+    if (mode === 'WFH') {
+      if (!settings.allowWfh) {
+        throw new HttpError(403, 'Work From Home attendance is currently disabled by admin.');
+      }
+      const note = (body.wfhNote ?? '').trim();
+      if (note.length > 250) {
+        throw new HttpError(400, 'WFH note must be 250 characters or fewer.');
+      }
+      wfhNote = note || null;
+      const opt = optionalCoordinates(body.latitude, body.longitude, body.accuracy);
+      lat = opt.lat;
+      lng = opt.lng;
+      accuracy = opt.accuracy;
+      locationName = 'Work From Home';
+    } else {
+      const coords = validateCoordinates(body.latitude, body.longitude);
+      const matched = await matchGeoFence(env.DB, coords.lat, coords.lng, settings.allowWfh);
+      lat = coords.lat;
+      lng = coords.lng;
+      const accNum = Number(body.accuracy);
+      accuracy = Number.isFinite(accNum) && accNum >= 0 ? Math.round(accNum) : null;
+      locationId = matched.locationId;
+      locationName = matched.locationName;
+      distanceM = matched.distanceMeters;
+    }
+
+    const id = uid('att');
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `INSERT INTO teacher_attendance (
+        id, teacher_id, user_id, attendance_date, mode,
+        punch_in_at, punch_in_lat, punch_in_lng, punch_in_accuracy,
+        punch_in_location_id, punch_in_location_name, punch_in_distance_m,
+        wfh_note, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        id,
+        teacher.id,
+        user.id,
+        todayDate,
+        mode,
+        now,
+        lat,
+        lng,
+        accuracy,
+        locationId,
+        locationName,
+        distanceM,
+        wfhNote,
+        now,
+        now
+      )
+      .run();
+
+    const row = await env.DB.prepare('SELECT * FROM teacher_attendance WHERE id = ?')
+      .bind(id)
+      .first<AttendanceDbRow>();
+    return json(row ? mapAttendanceRecord(row) : { id }, 201);
+  }
+
+  // Teacher: punch out
+  if (path === '/api/v1/me/attendance/punch-out' && method === 'POST') {
+    const user = await requireAuth(request, env, ['TEACHER']);
+    const settings = await getAppModuleSettings(env.DB);
+    assertAttendanceEnabled(settings);
+
+    const teacher = await env.DB.prepare('SELECT id FROM teachers WHERE user_id = ?')
+      .bind(user.id)
+      .first<{ id: string }>();
+    if (!teacher) throw new HttpError(404, 'Teacher profile not found.');
+
+    const todayDate = getISTTodayDateKey();
+    const existing = await env.DB.prepare(
+      'SELECT * FROM teacher_attendance WHERE teacher_id = ? AND attendance_date = ?'
+    )
+      .bind(teacher.id, todayDate)
+      .first<AttendanceDbRow>();
+
+    if (!existing) {
+      throw new HttpError(400, 'You need to punch in before punching out.');
+    }
+    if (existing.punch_out_at) {
+      throw new HttpError(409, 'You have already punched out today.');
+    }
+
+    const body = await readJson<{
+      latitude?: number | null;
+      longitude?: number | null;
+      accuracy?: number | null;
+    }>(request).catch(() => ({
+      latitude: null,
+      longitude: null,
+      accuracy: null,
+    }));
+
+    let lat: number | null = null;
+    let lng: number | null = null;
+    let accuracy: number | null = null;
+    let locationId: string | null = null;
+    let locationName: string | null = null;
+    let distanceM: number | null = null;
+
+    if (existing.mode === 'CAMPUS') {
+      const coords = validateCoordinates(body.latitude, body.longitude);
+      const matched = await matchGeoFence(env.DB, coords.lat, coords.lng, false);
+      lat = coords.lat;
+      lng = coords.lng;
+      const accNum = Number(body.accuracy);
+      accuracy = Number.isFinite(accNum) && accNum >= 0 ? Math.round(accNum) : null;
+      locationId = matched.locationId;
+      locationName = matched.locationName;
+      distanceM = matched.distanceMeters;
+    } else {
+      const opt = optionalCoordinates(body.latitude, body.longitude, body.accuracy);
+      lat = opt.lat;
+      lng = opt.lng;
+      accuracy = opt.accuracy;
+      locationName = 'Work From Home';
+    }
+
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `UPDATE teacher_attendance
+       SET punch_out_at = ?, punch_out_lat = ?, punch_out_lng = ?, punch_out_accuracy = ?,
+           punch_out_location_id = ?, punch_out_location_name = ?, punch_out_distance_m = ?,
+           updated_at = ?
+       WHERE id = ?`
+    )
+      .bind(now, lat, lng, accuracy, locationId, locationName, distanceM, now, existing.id)
+      .run();
+
+    const updated = await env.DB.prepare('SELECT * FROM teacher_attendance WHERE id = ?')
+      .bind(existing.id)
+      .first<AttendanceDbRow>();
+    return json(updated ? mapAttendanceRecord(updated) : { id: existing.id });
+  }
+
+  return null;
+}

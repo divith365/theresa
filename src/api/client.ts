@@ -1,8 +1,11 @@
 import * as mock from '../mock/store';
 import type {
   AdminActionLog,
+  AdminAttendanceResponse,
   AdminLeaveRecord,
   AdminStats,
+  AttendanceLocation,
+  AttendanceMode,
   AuthSession,
   BulkConfirmResult,
   Exam,
@@ -12,6 +15,7 @@ import type {
   MarksBulkPreview,
   MarksChangeLog,
   MarksGridResponse,
+  ModuleSettings,
   NoticeAudienceType,
   NoticePayload,
   NoticeReadsResponse,
@@ -22,6 +26,8 @@ import type {
   StudentMarkCellEdit,
   StudentRecord,
   Subject,
+  TeacherAttendanceRecord,
+  TeacherAttendanceState,
   TeacherBulkPreview,
   TeacherLeaveAllocation,
   TeacherLeaveRecord,
@@ -462,7 +468,7 @@ export const api = {
   getNotices: (params?: {
     page?: number;
     pageSize?: number;
-    filter?: 'all' | 'mine';
+    filter?: 'all' | 'mine' | 'expired';
   }): Promise<PaginatedResult<NoticeRecord>> => {
     if (USE_MOCK) return runMock(() => mock.apiGetNotices(params));
     const qs = new URLSearchParams();
@@ -556,12 +562,15 @@ export const api = {
       ? runMock(() => mock.apiDeleteNotice(id))
       : http<void>(`/api/v1/notices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  bulkDeleteNotices: (scope: 'expired' | 'all'): Promise<{ deletedCount: number }> =>
+  bulkDeleteNotices: (
+    scope: 'expired' | 'all' | 'ids',
+    ids?: string[]
+  ): Promise<{ deletedCount: number }> =>
     USE_MOCK
-      ? runMock(() => mock.apiBulkDeleteNotices(scope))
+      ? runMock(() => mock.apiBulkDeleteNotices(scope, ids))
       : http<{ deletedCount: number }>('/api/v1/notices/bulk-delete', {
           method: 'POST',
-          body: JSON.stringify({ scope }),
+          body: JSON.stringify({ scope, ids }),
         }),
 
   getNoticeReads: (id: string): Promise<NoticeReadsResponse> =>
@@ -658,5 +667,101 @@ export const api = {
       : http<void>(`/api/v1/admin/leaves/${encodeURIComponent(id)}/decline`, {
           method: 'POST',
           body: JSON.stringify({ reason: reason ?? null }),
+        }),
+
+  // Module feature settings & Teacher Attendance (Geo-Fence + WFH)
+  getModuleSettings: (): Promise<ModuleSettings> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetModuleSettings())
+      : http<ModuleSettings>('/api/v1/settings/modules'),
+
+  updateModuleSettings: (patch: Partial<ModuleSettings>): Promise<ModuleSettings> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateModuleSettings(patch))
+      : http<ModuleSettings>('/api/v1/admin/settings/modules', {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        }),
+
+  getAttendanceLocations: (): Promise<{ allowWfh: boolean; items: AttendanceLocation[] }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetAttendanceLocations())
+      : http<{ allowWfh: boolean; items: AttendanceLocation[] }>(
+          '/api/v1/admin/attendance/locations'
+        ),
+
+  createAttendanceLocation: (input: {
+    name: string;
+    latitude: number;
+    longitude: number;
+    radiusMeters: number;
+    isActive?: boolean;
+  }): Promise<AttendanceLocation> =>
+    USE_MOCK
+      ? runMock(() => mock.apiCreateAttendanceLocation(input))
+      : http<AttendanceLocation>('/api/v1/admin/attendance/locations', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }),
+
+  updateAttendanceLocation: (
+    id: string,
+    patch: Partial<{
+      name: string;
+      latitude: number;
+      longitude: number;
+      radiusMeters: number;
+      isActive: boolean;
+    }>
+  ): Promise<AttendanceLocation> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateAttendanceLocation(id, patch))
+      : http<AttendanceLocation>(`/api/v1/admin/attendance/locations/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        }),
+
+  deleteAttendanceLocation: (id: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiDeleteAttendanceLocation(id))
+      : http<void>(`/api/v1/admin/attendance/locations/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+        }),
+
+  getAdminAttendance: (date?: string): Promise<AdminAttendanceResponse> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetAdminAttendance(date));
+    const qs = date ? `?date=${encodeURIComponent(date)}` : '';
+    return http<AdminAttendanceResponse>(`/api/v1/admin/attendance${qs}`);
+  },
+
+  getMyAttendance: (): Promise<TeacherAttendanceState> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetMyAttendance())
+      : http<TeacherAttendanceState>('/api/v1/me/attendance'),
+
+  punchInAttendance: (input: {
+    mode: AttendanceMode;
+    latitude?: number | null;
+    longitude?: number | null;
+    accuracy?: number | null;
+    wfhNote?: string;
+  }): Promise<TeacherAttendanceRecord> =>
+    USE_MOCK
+      ? runMock(() => mock.apiPunchInAttendance(input))
+      : http<TeacherAttendanceRecord>('/api/v1/me/attendance/punch-in', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }),
+
+  punchOutAttendance: (input: {
+    latitude?: number | null;
+    longitude?: number | null;
+    accuracy?: number | null;
+  }): Promise<TeacherAttendanceRecord> =>
+    USE_MOCK
+      ? runMock(() => mock.apiPunchOutAttendance(input))
+      : http<TeacherAttendanceRecord>('/api/v1/me/attendance/punch-out', {
+          method: 'POST',
+          body: JSON.stringify(input),
         }),
 };

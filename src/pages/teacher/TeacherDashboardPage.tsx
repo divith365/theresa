@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { CalendarOff, ClipboardCheck, GraduationCap, Plus, Upload } from 'lucide-react';
+import { CalendarOff, ClipboardCheck, GraduationCap, MapPin, Plus, Upload } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
@@ -13,6 +13,7 @@ import { StudentFormModal } from '../../components/students/StudentFormModal';
 import { Button } from '../../components/ui/Button';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useAuth } from '../../context/AuthContext';
+import { formatISTShort } from '../../utils/date';
 
 export function TeacherDashboardPage() {
   const { session } = useAuth();
@@ -22,6 +23,10 @@ export function TeacherDashboardPage() {
   const [uploadStudentsOpen, setUploadStudentsOpen] = useState(false);
   const [uploadMarksOpen, setUploadMarksOpen] = useState(false);
   const [noticesOpen, setNoticesOpen] = useState(false);
+
+  const modulesQuery = useModuleSettings();
+  const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
+  const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
 
   const studentsQuery = useQuery({
     queryKey: queryKeys.students({ year: 1, page: 1 }),
@@ -33,19 +38,28 @@ export function TeacherDashboardPage() {
     queryFn: () => api.getMyTeacherProfile(),
   });
 
+  const myAttendanceQuery = useQuery({
+    queryKey: queryKeys.myAttendance,
+    queryFn: () => api.getMyAttendance(),
+    enabled: attendanceEnabled,
+  });
+
   const myLeavesQuery = useQuery({
     queryKey: queryKeys.myLeaves,
     queryFn: () => api.getMyLeaves(),
+    enabled: leaveEnabled,
   });
 
   const todayLeavesQuery = useQuery({
     queryKey: queryKeys.todayLeaves,
     queryFn: () => api.getTodayLeaves(),
+    enabled: leaveEnabled,
   });
 
   const otherOnLeaveToday = (todayLeavesQuery.data?.items ?? []).filter(
     (item) => item.userId !== session?.userId
   );
+  const todayAtt = myAttendanceQuery.data?.todayRecord;
 
   return (
     <AppShell
@@ -99,32 +113,68 @@ export function TeacherDashboardPage() {
           </button>
         )}
 
+        {/* Today's Geo-Fence / WFH Attendance Card */}
+        {attendanceEnabled && (
+          <button
+            type="button"
+            onClick={() => navigate('/teacher/attendance')}
+            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left transition-colors hover:bg-slate-50"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Today&apos;s Attendance
+              </p>
+              <p className="text-lg font-bold text-slate-900">
+                {!todayAtt
+                  ? 'Not punched in yet'
+                  : !todayAtt.punchOutAt
+                    ? `Punched in (${todayAtt.mode === 'WFH' ? 'WFH' : todayAtt.punchInLocationName || 'Campus'})`
+                    : `Completed (${todayAtt.mode === 'WFH' ? 'WFH' : 'Campus'})`}
+              </p>
+              <p className="truncate text-xs text-slate-500">
+                {!todayAtt
+                  ? 'Tap to punch in via Campus Geo-Fence or WFH'
+                  : `In: ${formatISTShort(todayAtt.punchInAt)}${
+                      todayAtt.punchOutAt
+                        ? ` · Out: ${formatISTShort(todayAtt.punchOutAt)}`
+                        : ' · Tap to punch out'
+                    }`}
+              </p>
+            </div>
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+              <MapPin className="h-5 w-5" />
+            </div>
+          </button>
+        )}
+
         {/* Leave Balance & Colleagues on Leave Today */}
-        <button
-          type="button"
-          onClick={() => navigate('/teacher/leave')}
-          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left transition-colors hover:bg-slate-50"
-        >
-          <div className="min-w-0 space-y-0.5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              My Leave Balance
-            </p>
-            <p className="text-lg font-bold text-slate-900 tabular-nums">
-              {myLeavesQuery.data?.balance.availableDays ?? '—'} days available
-              {myLeavesQuery.data?.balance
-                ? ` · ${myLeavesQuery.data.balance.approvedUsedDays}/${myLeavesQuery.data.balance.allocatedDays} used`
-                : ''}
-            </p>
-            <p className="truncate text-xs text-slate-500">
-              {otherOnLeaveToday.length > 0
-                ? `On leave today: ${otherOnLeaveToday.map((t) => t.teacherName).join(', ')}`
-                : 'No other teachers on leave today · Tap to apply'}
-            </p>
-          </div>
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
-            <CalendarOff className="h-5 w-5" />
-          </div>
-        </button>
+        {leaveEnabled && (
+          <button
+            type="button"
+            onClick={() => navigate('/teacher/leave')}
+            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left transition-colors hover:bg-slate-50"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                My Leave Balance
+              </p>
+              <p className="text-lg font-bold text-slate-900 tabular-nums">
+                {myLeavesQuery.data?.balance.availableDays ?? '—'} days available
+                {myLeavesQuery.data?.balance
+                  ? ` · ${myLeavesQuery.data.balance.approvedUsedDays}/${myLeavesQuery.data.balance.allocatedDays} used`
+                  : ''}
+              </p>
+              <p className="truncate text-xs text-slate-500">
+                {otherOnLeaveToday.length > 0
+                  ? `On leave today: ${otherOnLeaveToday.map((t) => t.teacherName).join(', ')}`
+                  : 'No other teachers on leave today · Tap to apply'}
+              </p>
+            </div>
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+              <CalendarOff className="h-5 w-5" />
+            </div>
+          </button>
+        )}
 
         {/* Quick Actions */}
         <section className="space-y-2.5">
@@ -140,14 +190,26 @@ export function TeacherDashboardPage() {
             >
               Open Marks Grid
             </Button>
-            <Button
-              variant="outline"
-              fullWidth
-              leftIcon={<CalendarOff className="h-4 w-4" />}
-              onClick={() => navigate('/teacher/leave')}
-            >
-              Apply / View Leave
-            </Button>
+            {attendanceEnabled && (
+              <Button
+                variant="outline"
+                fullWidth
+                leftIcon={<MapPin className="h-4 w-4" />}
+                onClick={() => navigate('/teacher/attendance')}
+              >
+                Punch Attendance
+              </Button>
+            )}
+            {leaveEnabled && (
+              <Button
+                variant="outline"
+                fullWidth
+                leftIcon={<CalendarOff className="h-4 w-4" />}
+                onClick={() => navigate('/teacher/leave')}
+              >
+                Apply / View Leave
+              </Button>
+            )}
             <Button
               variant="outline"
               fullWidth

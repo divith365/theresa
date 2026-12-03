@@ -28,6 +28,10 @@ export const queryKeys = {
   todayLeaves: ['leaves', 'today'] as const,
   adminLeaves: (status?: string) => ['leaves', 'admin', status ?? 'ALL'] as const,
   adminLeaveAllocations: ['leaves', 'admin', 'allocations'] as const,
+  moduleSettings: ['settings', 'modules'] as const,
+  myAttendance: ['attendance', 'me'] as const,
+  adminAttendance: (date?: string) => ['attendance', 'admin', date ?? 'today'] as const,
+  adminAttendanceLocations: ['attendance', 'admin', 'locations'] as const,
 };
 
 export function useExamsAndSubjects(year = 1) {
@@ -35,6 +39,15 @@ export function useExamsAndSubjects(year = 1) {
     queryKey: queryKeys.examsAndSubjects(year),
     queryFn: () => api.getExamsAndSubjects(year),
     staleTime: 5 * 60 * 1000,
+  });
+}
+
+export function useModuleSettings(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.moduleSettings,
+    queryFn: () => api.getModuleSettings(),
+    enabled,
+    staleTime: 60 * 1000,
   });
 }
 

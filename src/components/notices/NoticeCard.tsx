@@ -10,9 +10,20 @@ interface NoticeCardProps {
   compact?: boolean;
   onOpenReads?: (notice: NoticeRecord) => void;
   onDelete?: (notice: NoticeRecord) => void;
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (notice: NoticeRecord) => void;
 }
 
-export function NoticeCard({ notice, compact = false, onOpenReads, onDelete }: NoticeCardProps) {
+export function NoticeCard({
+  notice,
+  compact = false,
+  onOpenReads,
+  onDelete,
+  selectable = false,
+  selected = false,
+  onToggleSelect,
+}: NoticeCardProps) {
   const firstLine = notice.message.split(/\r?\n/)[0]?.trim() ?? '';
   const showReadsAction = Boolean(notice.canSeeReads && onOpenReads);
   const showDeleteAction = Boolean(notice.canDelete && onDelete);
@@ -20,18 +31,36 @@ export function NoticeCard({ notice, compact = false, onOpenReads, onDelete }: N
   return (
     <div
       className={`group relative rounded-2xl border bg-white transition-colors ${
-        !notice.isRead
-          ? 'border-teal-300 bg-teal-50/20 shadow-xs'
-          : 'border-slate-200 hover:border-slate-300'
+        selected
+          ? 'border-teal-600 bg-teal-50/40 ring-1 ring-teal-500'
+          : !notice.isRead
+            ? 'border-teal-300 bg-teal-50/20 shadow-xs'
+            : 'border-slate-200 hover:border-slate-300'
       }`}
     >
       <Link
         to={`/notices/${notice.id}`}
+        onClick={(e) => {
+          if (selectable && onToggleSelect) {
+            e.preventDefault();
+            onToggleSelect(notice);
+          }
+        }}
         className={`block ${compact ? 'p-3.5' : 'p-4'} focus:outline-none`}
       >
         <div className="flex items-start justify-between gap-2.5">
           <div className="flex min-w-0 items-start gap-2">
-            {!notice.isRead && (
+            {selectable && (
+              <input
+                type="checkbox"
+                checked={selected}
+                onChange={() => onToggleSelect?.(notice)}
+                onClick={(e) => e.stopPropagation()}
+                aria-label={`Select notice ${notice.title}`}
+                className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+              />
+            )}
+            {!selectable && !notice.isRead && (
               <span
                 className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-teal-600 ring-2 ring-teal-100"
                 aria-label="Unread notice"

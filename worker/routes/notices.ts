@@ -464,13 +464,16 @@ export async function handleNoticeRoutes(
     const url = new URL(request.url);
     const page = Math.max(1, Number(url.searchParams.get('page') ?? 1) || 1);
     const pageSize = Math.min(50, Math.max(1, Number(url.searchParams.get('pageSize') ?? 20) || 20));
-    const filter = url.searchParams.get('filter') ?? 'all'; // 'all' | 'mine'
+    const filter = url.searchParams.get('filter') ?? 'all'; // 'all' | 'mine' | 'expired'
     const nowIso = new Date().toISOString();
 
     const conditions: string[] = ['n.deleted_at IS NULL'];
     const bindings: unknown[] = [];
 
-    if (user.userType !== 'ADMIN') {
+    if (filter === 'expired' && user.userType === 'ADMIN') {
+      conditions.push('n.expires_at IS NOT NULL AND n.expires_at <= ?');
+      bindings.push(nowIso);
+    } else {
       conditions.push('(n.expires_at IS NULL OR n.expires_at > ?)');
       bindings.push(nowIso);
     }
@@ -478,6 +481,8 @@ export async function handleNoticeRoutes(
     if (filter === 'mine' && (user.userType === 'ADMIN' || user.userType === 'TEACHER')) {
       conditions.push('n.created_by = ?');
       bindings.push(user.id);
+    } else if (filter === 'expired' && user.userType !== 'ADMIN') {
+      return json({ items: [], total: 0, page, pageSize, totalPages: 1 });
     } else if (user.userType === 'TEACHER') {
       conditions.push("(n.audience_type IN ('EVERYONE', 'ALL_TEACHERS') OR n.created_by = ?)");
       bindings.push(user.id);
@@ -796,46 +801,81 @@ export async function handleNoticeRoutes(
     });
   }
 
-  // Admin: bulk delete notices (expired or all)
+  // Admin: bulk delete notices (expired, all, or selected ids)
   if (path === '/api/v1/notices/bulk-delete' && method === 'POST') {
     const admin = await requireAuth(request, env, ['ADMIN']);
-    const body = await readJson<{ scope?: string }>(request);
-    const scope = body.scope === 'expired' ? 'expired' : body.scope === 'all' ? 'all' : null;
+    const body = await readJson<{ scope?: string; ids?: string[] }>(request);
+    const scope =
+      body.scope === 'expired'
+        ? 'expired'
+        : body.scope === 'all'
+          ? 'all'
+          : body.scope === 'ids'
+            ? 'ids'
+            : null;
     if (!scope) {
-      throw new HttpError(400, "Scope must be 'expired' or 'all'.");
+      throw new HttpError(400, "Scope must be 'expired', 'all', or 'ids'.");
     }
 
     const nowIso = new Date().toISOString();
-    const targetRows =
-      scope === 'expired'
-        ? await env.DB.prepare(
-            `SELECT id, attachment_r2_key FROM notices
-             WHERE deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?`
-          )
-            .bind(nowIso)
-            .all<{ id: string; attachment_r2_key: string | null }>()
-        : await env.DB.prepare(
-            `SELECT id, attachment_r2_key FROM notices WHERE deleted_at IS NULL`
-          ).all<{ id: string; attachment_r2_key: string | null }>();
+    let targetRows: D1Result<{ id: string; attachment_r2_key: string | null }>;
+
+    if (scope === 'ids') {
+      const ids = Array.from(
+        new Set((body.ids ?? []).map((id) => String(id).trim()).filter(Boolean))
+      ).slice(0, 100);
+      if (ids.length === 0) {
+        return json({ ok: true, deletedCount: 0 });
+      }
+      const placeholders = ids.map(() => '?').join(', ');
+      targetRows = await env.DB.prepare(
+        `SELECT id, attachment_r2_key FROM notices
+         WHERE deleted_at IS NULL AND id IN (${placeholders})`
+      )
+        .bind(...ids)
+        .all<{ id: string; attachment_r2_key: string | null }>();
+
+      if (targetRows.results.length > 0) {
+        await env.DB.prepare(
+          `UPDATE notices SET deleted_at = ?, updated_at = ?
+           WHERE deleted_at IS NULL AND id IN (${placeholders})`
+        )
+          .bind(nowIso, nowIso, ...ids)
+          .run();
+      }
+    } else if (scope === 'expired') {
+      targetRows = await env.DB.prepare(
+        `SELECT id, attachment_r2_key FROM notices
+         WHERE deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?`
+      )
+        .bind(nowIso)
+        .all<{ id: string; attachment_r2_key: string | null }>();
+
+      if (targetRows.results.length > 0) {
+        await env.DB.prepare(
+          `UPDATE notices SET deleted_at = ?, updated_at = ?
+           WHERE deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?`
+        )
+          .bind(nowIso, nowIso, nowIso)
+          .run();
+      }
+    } else {
+      targetRows = await env.DB.prepare(
+        `SELECT id, attachment_r2_key FROM notices WHERE deleted_at IS NULL`
+      ).all<{ id: string; attachment_r2_key: string | null }>();
+
+      if (targetRows.results.length > 0) {
+        await env.DB.prepare(
+          `UPDATE notices SET deleted_at = ?, updated_at = ? WHERE deleted_at IS NULL`
+        )
+          .bind(nowIso, nowIso)
+          .run();
+      }
+    }
 
     const deletedCount = targetRows.results.length;
     if (deletedCount === 0) {
       return json({ ok: true, deletedCount: 0 });
-    }
-
-    if (scope === 'expired') {
-      await env.DB.prepare(
-        `UPDATE notices SET deleted_at = ?, updated_at = ?
-         WHERE deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?`
-      )
-        .bind(nowIso, nowIso, nowIso)
-        .run();
-    } else {
-      await env.DB.prepare(
-        `UPDATE notices SET deleted_at = ?, updated_at = ? WHERE deleted_at IS NULL`
-      )
-        .bind(nowIso, nowIso)
-        .run();
     }
 
     if (env.ATTACHMENTS) {
@@ -852,7 +892,11 @@ export async function handleNoticeRoutes(
       admin.id,
       'NOTICES_BULK_DELETED',
       null,
-      scope === 'expired' ? 'Expired notices' : 'All notices',
+      scope === 'expired'
+        ? 'Expired notices'
+        : scope === 'all'
+          ? 'All notices'
+          : `${deletedCount} selected notices`,
       { scope, deletedCount }
     );
 

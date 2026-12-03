@@ -1,0 +1,606 @@
+import React, { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Edit3,
+  Home,
+  LocateFixed,
+  MapPin,
+  Plus,
+  ShieldAlert,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import { api, ApiError } from '../../api/client';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
+import { AppShell } from '../../components/layout/AppShell';
+import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { Input } from '../../components/ui/Input';
+import { ConfirmDialog, Modal } from '../../components/ui/Modal';
+import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { useToast } from '../../context/ToastContext';
+import type { AttendanceLocation } from '../../types';
+import { formatISTShort, getISTDateKey } from '../../utils/date';
+
+type PageTab = 'daily' | 'geofence';
+
+export function AdminAttendancePage() {
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
+
+  const todayIST = getISTDateKey(new Date().toISOString());
+  const [tab, setTab] = useState<PageTab>('daily');
+  const [date, setDate] = useState(todayIST);
+  const [togglingSetting, setTogglingSetting] = useState(false);
+
+  // Location modal state
+  const [locModalOpen, setLocModalOpen] = useState(false);
+  const [editingLoc, setEditingLoc] = useState<AttendanceLocation | null>(null);
+  const [locName, setLocName] = useState('');
+  const [locLat, setLocLat] = useState('');
+  const [locLng, setLocLng] = useState('');
+  const [locRadius, setLocRadius] = useState('150');
+  const [locActive, setLocActive] = useState(true);
+  const [capturingGps, setCapturingGps] = useState(false);
+  const [savingLoc, setSavingLoc] = useState(false);
+  const [deleteLocTarget, setDeleteLocTarget] = useState<AttendanceLocation | null>(null);
+  const [deletingLoc, setDeletingLoc] = useState(false);
+
+  const modulesQuery = useModuleSettings();
+  const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
+  const allowWfh = modulesQuery.data?.allowWfh ?? true;
+
+  const dailyQuery = useQuery({
+    queryKey: queryKeys.adminAttendance(date),
+    queryFn: () => api.getAdminAttendance(date),
+  });
+
+  const locationsQuery = useQuery({
+    queryKey: queryKeys.adminAttendanceLocations,
+    queryFn: () => api.getAttendanceLocations(),
+  });
+
+  const handleToggleSetting = async (
+    key: 'attendanceEnabled' | 'allowWfh',
+    value: boolean
+  ) => {
+    setTogglingSetting(true);
+    try {
+      await api.updateModuleSettings({ [key]: value });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.moduleSettings });
+      void queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast(
+        key === 'attendanceEnabled'
+          ? `Teacher attendance module ${value ? 'enabled' : 'disabled'}.`
+          : `Work From Home (WFH) ${value ? 'allowed' : 'disabled'}.`
+      );
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to update setting.', 'error');
+    } finally {
+      setTogglingSetting(false);
+    }
+  };
+
+  const openNewLocation = () => {
+    setEditingLoc(null);
+    setLocName('');
+    setLocLat('');
+    setLocLng('');
+    setLocRadius('150');
+    setLocActive(true);
+    setLocModalOpen(true);
+  };
+
+  const openEditLocation = (loc: AttendanceLocation) => {
+    setEditingLoc(loc);
+    setLocName(loc.name);
+    setLocLat(String(loc.latitude));
+    setLocLng(String(loc.longitude));
+    setLocRadius(String(loc.radiusMeters));
+    setLocActive(loc.isActive);
+    setLocModalOpen(true);
+  };
+
+  const handleUseCurrentGps = () => {
+    if (!navigator.geolocation) {
+      showToast('GPS is not supported on this device/browser.', 'error');
+      return;
+    }
+    setCapturingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocLat(pos.coords.latitude.toFixed(6));
+        setLocLng(pos.coords.longitude.toFixed(6));
+        setCapturingGps(false);
+        showToast('Captured current GPS coordinates.');
+      },
+      (err) => {
+        setCapturingGps(false);
+        showToast(err.message || 'Unable to capture GPS coordinates.', 'error');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  };
+
+  const handlePasteCoords = (raw: string) => {
+    const match = raw.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+    if (match) {
+      setLocLat(match[1]);
+      setLocLng(match[2]);
+    }
+  };
+
+  const handleSaveLocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const lat = Number(locLat);
+    const lng = Number(locLng);
+    const radius = Number(locRadius);
+    if (!locName.trim()) {
+      showToast('Location name is required.', 'error');
+      return;
+    }
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+      showToast('Enter a valid latitude (-90 to 90).', 'error');
+      return;
+    }
+    if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+      showToast('Enter a valid longitude (-180 to 180).', 'error');
+      return;
+    }
+    if (!Number.isInteger(radius) || radius < 20 || radius > 5000) {
+      showToast('Radius must be between 20 and 5000 meters.', 'error');
+      return;
+    }
+
+    setSavingLoc(true);
+    try {
+      if (editingLoc) {
+        await api.updateAttendanceLocation(editingLoc.id, {
+          name: locName.trim(),
+          latitude: lat,
+          longitude: lng,
+          radiusMeters: radius,
+          isActive: locActive,
+        });
+        showToast('Location updated.');
+      } else {
+        await api.createAttendanceLocation({
+          name: locName.trim(),
+          latitude: lat,
+          longitude: lng,
+          radiusMeters: radius,
+          isActive: locActive,
+        });
+        showToast('Geo-fence location added.');
+      }
+      void queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      setLocModalOpen(false);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to save location.', 'error');
+    } finally {
+      setSavingLoc(false);
+    }
+  };
+
+  const handleToggleLocActive = async (loc: AttendanceLocation) => {
+    try {
+      await api.updateAttendanceLocation(loc.id, { isActive: !loc.isActive });
+      void queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      showToast(`${loc.name} ${loc.isActive ? 'paused' : 'activated'}.`);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to update location.', 'error');
+    }
+  };
+
+  const handleDeleteLocation = async () => {
+    if (!deleteLocTarget) return;
+    setDeletingLoc(true);
+    try {
+      await api.deleteAttendanceLocation(deleteLocTarget.id);
+      void queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast('Geo-fence location removed.');
+      setDeleteLocTarget(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to delete location.', 'error');
+    } finally {
+      setDeletingLoc(false);
+    }
+  };
+
+  const daily = dailyQuery.data;
+  const locations = locationsQuery.data?.items ?? [];
+
+  return (
+    <AppShell
+      title="Teacher Attendance"
+      subtitle="Geo-fence locations, WFH & daily punch logs"
+      showBack
+      backTo="/admin"
+    >
+      <div className="space-y-5">
+        {!modulesQuery.isLoading && !attendanceEnabled && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+            <div className="flex items-center gap-2.5 text-amber-900">
+              <ShieldAlert className="h-5 w-5 shrink-0" />
+              <div className="text-xs">
+                <p className="font-bold">Teacher Attendance Module is Disabled</p>
+                <p>Teachers cannot see or punch attendance until you enable it.</p>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              loading={togglingSetting}
+              onClick={() => void handleToggleSetting('attendanceEnabled', true)}
+            >
+              Enable Module
+            </Button>
+          </div>
+        )}
+
+        {/* Tab Bar */}
+        <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5">
+          <button
+            type="button"
+            onClick={() => setTab('daily')}
+            className={`min-h-[40px] rounded-xl text-xs font-semibold transition-colors ${
+              tab === 'daily' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            Daily Attendance
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('geofence')}
+            className={`min-h-[40px] rounded-xl text-xs font-semibold transition-colors ${
+              tab === 'geofence' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            Geo-Fence &amp; WFH ({locations.filter((l) => l.isActive).length})
+          </button>
+        </div>
+
+        {/* TAB 1: DAILY ATTENDANCE */}
+        {tab === 'daily' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3.5">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-teal-700" />
+                <span className="text-xs font-semibold text-slate-700">Attendance Date (IST)</span>
+              </div>
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                aria-label="Filter attendance date"
+                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+              />
+            </div>
+
+            {dailyQuery.isLoading ? (
+              <LoadingSkeleton rows={3} />
+            ) : dailyQuery.isError ? (
+              <ErrorBanner
+                message={
+                  dailyQuery.error instanceof ApiError
+                    ? dailyQuery.error.message
+                    : 'Failed to load attendance.'
+                }
+                onRetry={() => void dailyQuery.refetch()}
+              />
+            ) : daily ? (
+              <>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+                    <p className="text-xs font-semibold text-emerald-800">On Campus</p>
+                    <p className="mt-1 text-2xl font-bold text-emerald-900 tabular-nums">
+                      {daily.summary.campusCount}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-teal-200 bg-teal-50/70 p-3.5">
+                    <p className="text-xs font-semibold text-teal-800">Work From Home</p>
+                    <p className="mt-1 text-2xl font-bold text-teal-900 tabular-nums">
+                      {daily.summary.wfhCount}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5">
+                    <p className="text-xs font-semibold text-amber-800">On Leave</p>
+                    <p className="mt-1 text-2xl font-bold text-amber-900 tabular-nums">
+                      {daily.summary.onLeaveCount}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
+                    <p className="text-xs font-medium text-slate-500">Not Punched</p>
+                    <p className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">
+                      {daily.summary.absentCount}
+                    </p>
+                  </div>
+                </div>
+
+                {daily.items.length === 0 ? (
+                  <EmptyState title="No teachers found" description="Add teachers to track attendance." />
+                ) : (
+                  <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                    {daily.items.map((row) => (
+                      <div
+                        key={row.teacherId}
+                        className="flex flex-col justify-between gap-2 p-4 sm:flex-row sm:items-center"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-bold text-slate-900">{row.name}</p>
+                            {row.record ? (
+                              <Badge tone={row.record.mode === 'CAMPUS' ? 'emerald' : 'teal'}>
+                                {row.record.mode === 'CAMPUS' ? 'Campus' : 'WFH'}
+                              </Badge>
+                            ) : row.onApprovedLeave ? (
+                              <Badge tone="amber">Approved Leave</Badge>
+                            ) : (
+                              <Badge tone="slate">Not Punched</Badge>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-500">
+                            {row.roleLabelName || 'Faculty'} · {row.phone}
+                          </p>
+                          {row.record && (
+                            <p className="text-xs text-slate-600">
+                              In: {formatISTShort(row.record.punchInAt)} (
+                              {row.record.punchInLocationName || row.record.mode}
+                              {row.record.punchInDistanceM !== null
+                                ? ` · ${row.record.punchInDistanceM}m`
+                                : ''}
+                              )
+                              {row.record.punchOutAt
+                                ? ` · Out: ${formatISTShort(row.record.punchOutAt)} (${
+                                    row.record.punchOutLocationName || row.record.mode
+                                  })`
+                                : ''}
+                            </p>
+                          )}
+                          {row.record?.wfhNote && (
+                            <p className="text-xs text-slate-500">
+                              WFH Note: {row.record.wfhNote}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : null}
+          </div>
+        )}
+
+        {/* TAB 2: GEO-FENCE & WFH SETTINGS */}
+        {tab === 'geofence' && (
+          <div className="space-y-4">
+            {/* Allow WFH Card */}
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                  <Home className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold text-slate-900">Allow Work From Home (WFH)</p>
+                  <p className="text-xs text-slate-500">
+                    When enabled, teachers can punch in as WFH even when outside campus geo-fences.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={allowWfh}
+                disabled={togglingSetting}
+                onClick={() => void handleToggleSetting('allowWfh', !allowWfh)}
+                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                  allowWfh ? 'bg-teal-700' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+                    allowWfh ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Geo-Fence Locations Header */}
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Campus Geo-Fence Locations
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Teachers can punch in if they are inside any active location below (2–3+ supported).
+                </p>
+              </div>
+              <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={openNewLocation}>
+                Add Location
+              </Button>
+            </div>
+
+            {locationsQuery.isLoading ? (
+              <LoadingSkeleton rows={2} />
+            ) : locations.length === 0 ? (
+              <EmptyState
+                icon={<MapPin className="h-6 w-6" />}
+                title="No geo-fence locations yet"
+                description="Add 1 or more campus/hospital coordinates so teachers can punch campus attendance."
+                action={
+                  <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={openNewLocation}>
+                    Add First Location
+                  </Button>
+                }
+              />
+            ) : (
+              <div className="space-y-2.5">
+                {locations.map((loc) => (
+                  <div
+                    key={loc.id}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-bold text-slate-900">{loc.name}</p>
+                        <Badge tone={loc.isActive ? 'emerald' : 'slate'}>
+                          {loc.isActive ? 'Active' : 'Paused'}
+                        </Badge>
+                        <Badge tone="teal">{loc.radiusMeters}m radius</Badge>
+                      </div>
+                      <p className="text-xs text-slate-500 tabular-nums">
+                        {loc.latitude.toFixed(6)}, {loc.longitude.toFixed(6)}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void handleToggleLocActive(loc)}
+                      >
+                        {loc.isActive ? 'Pause' : 'Activate'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        leftIcon={<Edit3 className="h-3.5 w-3.5" />}
+                        onClick={() => openEditLocation(loc)}
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        leftIcon={<Trash2 className="h-3.5 w-3.5" />}
+                        onClick={() => setDeleteLocTarget(loc)}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Add / Edit Location Modal */}
+      <Modal
+        open={locModalOpen}
+        onClose={() => setLocModalOpen(false)}
+        title={editingLoc ? 'Edit Geo-Fence Location' : 'Add Geo-Fence Location'}
+        subtitle="Teachers within this radius can punch campus attendance"
+      >
+        <form onSubmit={(e) => void handleSaveLocation(e)} className="space-y-4">
+          <Input
+            label="Location Name"
+            required
+            maxLength={80}
+            value={locName}
+            onChange={(e) => setLocName(e.target.value)}
+            placeholder="e.g., Main Campus or Hospital Block"
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 p-3">
+            <span className="text-xs font-medium text-teal-900">
+              Standing at this campus? Capture GPS automatically:
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              loading={capturingGps}
+              leftIcon={<LocateFixed className="h-4 w-4" />}
+              onClick={handleUseCurrentGps}
+            >
+              Use My Current GPS
+            </Button>
+          </div>
+
+          <Input
+            label="Quick Paste from Google Maps (Optional)"
+            placeholder="Paste e.g. 12.9915, 77.5521"
+            onChange={(e) => handlePasteCoords(e.target.value)}
+            hint="Copy coordinates from Google Maps and paste here to auto-fill Lat & Lng."
+          />
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Input
+              label="Latitude"
+              type="number"
+              step="any"
+              required
+              value={locLat}
+              onChange={(e) => setLocLat(e.target.value)}
+              placeholder="12.991500"
+            />
+            <Input
+              label="Longitude"
+              type="number"
+              step="any"
+              required
+              value={locLng}
+              onChange={(e) => setLocLng(e.target.value)}
+              placeholder="77.552100"
+            />
+          </div>
+
+          <Input
+            label="Allowed Radius (meters)"
+            type="number"
+            min={20}
+            max={5000}
+            required
+            value={locRadius}
+            onChange={(e) => setLocRadius(e.target.value)}
+            hint="Recommended: 100m – 300m (min 20m, max 5000m)"
+          />
+
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              checked={locActive}
+              onChange={(e) => setLocActive(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+            />
+            <span>Location is active</span>
+          </label>
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setLocModalOpen(false)}
+              disabled={savingLoc}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" loading={savingLoc}>
+              {editingLoc ? 'Save Changes' : 'Add Location'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={deleteLocTarget !== null}
+        onClose={() => setDeleteLocTarget(null)}
+        onConfirm={() => void handleDeleteLocation()}
+        title="Delete Geo-Fence Location"
+        description={
+          deleteLocTarget
+            ? `Remove "${deleteLocTarget.name}" from allowed campus locations? Past attendance logs will keep the location name.`
+            : ''
+        }
+        confirmLabel="Delete Location"
+        loading={deletingLoc}
+      />
+    </AppShell>
+  );
+}

@@ -24,6 +24,13 @@ export function toDateInputIST(iso: string | null | undefined): string {
   return getISTDateKey(iso);
 }
 
+export function getDefaultExpiryDateIST(daysAhead = 14): string {
+  const todayIST = getISTDateKey(new Date().toISOString());
+  const baseMs = Date.parse(`${todayIST}T00:00:00Z`);
+  if (Number.isNaN(baseMs)) return '';
+  return new Date(baseMs + daysAhead * 86_400_000).toISOString().slice(0, 10);
+}
+
 export interface TextSegment {
   type: 'text' | 'link';
   value: string;
