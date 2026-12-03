@@ -57,6 +57,11 @@ export function AdminAttendancePage() {
   const [deleteLocTarget, setDeleteLocTarget] = useState<AttendanceLocation | null>(null);
   const [deletingLoc, setDeletingLoc] = useState(false);
 
+  // Per-teacher WFH state
+  const [wfhSearch, setWfhSearch] = useState('');
+  const [selectedWfhIds, setSelectedWfhIds] = useState<string[]>([]);
+  const [updatingWfh, setUpdatingWfh] = useState(false);
+
   const modulesQuery = useModuleSettings();
   const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
   const allowWfh = modulesQuery.data?.allowWfh ?? true;
@@ -70,6 +75,41 @@ export function AdminAttendancePage() {
     queryKey: queryKeys.adminAttendanceLocations,
     queryFn: () => api.getAttendanceLocations(),
   });
+
+  const wfhPermsQuery = useQuery({
+    queryKey: queryKeys.adminWfhPermissions,
+    queryFn: () => api.getTeacherWfhPermissions(),
+  });
+
+  const handleBulkWfhUpdate = async (
+    scope: 'selected' | 'all',
+    nextAllowWfh: boolean,
+    explicitIds?: string[]
+  ) => {
+    const teacherIds = explicitIds ?? selectedWfhIds;
+    if (scope === 'selected' && teacherIds.length === 0) return;
+    setUpdatingWfh(true);
+    try {
+      const res = await api.updateTeacherWfhPermissions({
+        scope,
+        teacherIds: scope === 'selected' ? teacherIds : undefined,
+        allowWfh: nextAllowWfh,
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminWfhPermissions });
+      void queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      if (!explicitIds) setSelectedWfhIds([]);
+      showToast(
+        `${nextAllowWfh ? 'Enabled' : 'Disabled'} WFH for ${res.updatedCount} teacher${
+          res.updatedCount === 1 ? '' : 's'
+        }.`
+      );
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to update WFH permissions.', 'error');
+    } finally {
+      setUpdatingWfh(false);
+    }
+  };
 
   const handleToggleSetting = async (
     key: 'attendanceEnabled' | 'allowWfh',
@@ -223,6 +263,25 @@ export function AdminAttendancePage() {
 
   const daily = dailyQuery.data;
   const locations = locationsQuery.data?.items ?? [];
+  const wfhTeachers = wfhPermsQuery.data?.items ?? [];
+  const filteredWfhTeachers = wfhTeachers.filter((t) => {
+    const q = wfhSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      t.name.toLowerCase().includes(q) ||
+      t.phone.includes(q) ||
+      (t.roleLabelName ?? '').toLowerCase().includes(q)
+    );
+  });
+  const filteredWfhIds = filteredWfhTeachers.map((t) => t.teacherId);
+  const allFilteredWfhSelected =
+    filteredWfhIds.length > 0 && filteredWfhIds.every((id) => selectedWfhIds.includes(id));
+
+  const toggleWfhSelect = (teacherId: string) => {
+    setSelectedWfhIds((prev) =>
+      prev.includes(teacherId) ? prev.filter((id) => id !== teacherId) : [...prev, teacherId]
+    );
+  };
 
   const handleExportRange = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -542,6 +601,164 @@ export function AdminAttendancePage() {
                 ))}
               </div>
             )}
+
+            {/* Per-Teacher WFH Permissions & Bulk Set / Reset */}
+            <div className="space-y-3 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Per-Teacher WFH Permissions (
+                    {wfhTeachers.filter((t) => t.allowWfh).length}/{wfhTeachers.length} allowed)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Select multiple teachers to enable/disable WFH in one go, or reset all.
+                  </p>
+                </div>
+                {wfhTeachers.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={updatingWfh}
+                      onClick={() => void handleBulkWfhUpdate('all', true)}
+                    >
+                      Allow All
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={updatingWfh}
+                      onClick={() => void handleBulkWfhUpdate('all', false)}
+                    >
+                      Disable All
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {!allowWfh && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+                  Global WFH switch above is currently <strong>OFF</strong>, so WFH is disabled for
+                  all teachers until you turn the global switch back on.
+                </div>
+              )}
+
+              {wfhPermsQuery.isLoading ? (
+                <LoadingSkeleton rows={2} />
+              ) : wfhTeachers.length === 0 ? (
+                <EmptyState
+                  title="No active teachers"
+                  description="Add teachers first to manage WFH permissions."
+                />
+              ) : (
+                <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <input
+                      type="search"
+                      value={wfhSearch}
+                      onChange={(e) => setWfhSearch(e.target.value)}
+                      placeholder="Filter teachers by name, role, or phone..."
+                      className="min-h-[40px] flex-1 min-w-[180px] rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {filteredWfhIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedWfhIds(allFilteredWfhSelected ? [] : filteredWfhIds)
+                          }
+                          className="min-h-[36px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          {allFilteredWfhSelected ? 'Clear Selection' : 'Select All'}
+                        </button>
+                      )}
+                      {selectedWfhIds.length > 0 && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            loading={updatingWfh}
+                            onClick={() => void handleBulkWfhUpdate('selected', true)}
+                          >
+                            Enable WFH ({selectedWfhIds.length})
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            loading={updatingWfh}
+                            onClick={() => void handleBulkWfhUpdate('selected', false)}
+                          >
+                            Disable WFH ({selectedWfhIds.length})
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-100">
+                    {filteredWfhTeachers.length === 0 ? (
+                      <p className="p-4 text-center text-xs text-slate-500">
+                        No teachers match your search.
+                      </p>
+                    ) : (
+                      filteredWfhTeachers.map((t) => {
+                        const checked = selectedWfhIds.includes(t.teacherId);
+                        return (
+                          <div
+                            key={t.teacherId}
+                            className={`flex items-center justify-between gap-3 px-3 py-2.5 ${
+                              checked ? 'bg-teal-50/40' : ''
+                            }`}
+                          >
+                            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleWfhSelect(t.teacherId)}
+                                className="h-4 w-4 shrink-0 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                              />
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold text-slate-900">
+                                  {t.name}
+                                </p>
+                                <p className="truncate text-xs text-slate-500">
+                                  {t.roleLabelName || 'Faculty'} · {t.phone}
+                                </p>
+                              </div>
+                            </label>
+
+                            <div className="flex shrink-0 items-center gap-2">
+                              <Badge tone={t.allowWfh ? 'emerald' : 'slate'}>
+                                {t.allowWfh ? 'WFH Allowed' : 'Campus Only'}
+                              </Badge>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={t.allowWfh}
+                                aria-label={`Toggle WFH for ${t.name}`}
+                                disabled={updatingWfh}
+                                onClick={() =>
+                                  void handleBulkWfhUpdate('selected', !t.allowWfh, [t.teacherId])
+                                }
+                                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                                  t.allowWfh ? 'bg-teal-700' : 'bg-slate-300'
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white transition-transform ${
+                                    t.allowWfh ? 'translate-x-5.5' : 'translate-x-1'
+                                  }`}
+                                />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

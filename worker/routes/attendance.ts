@@ -189,6 +189,19 @@ async function matchGeoFence(
   };
 }
 
+async function isTeacherWfhAllowed(
+  db: D1Database,
+  teacherId: string,
+  globalAllowWfh: boolean
+): Promise<boolean> {
+  if (!globalAllowWfh) return false;
+  const row = await db
+    .prepare('SELECT allow_wfh FROM teacher_wfh_permissions WHERE teacher_id = ?')
+    .bind(teacherId)
+    .first<{ allow_wfh: number }>();
+  return row ? row.allow_wfh === 1 : true;
+}
+
 export async function handleAttendanceRoutes(
   path: string,
   method: string,
@@ -588,6 +601,113 @@ export async function handleAttendanceRoutes(
     });
   }
 
+  // Admin: list per-teacher WFH permissions
+  if (path === '/api/v1/admin/attendance/wfh-permissions' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const [settings, rows] = await Promise.all([
+      getAppModuleSettings(env.DB),
+      env.DB.prepare(
+        `SELECT t.id AS teacher_id, t.user_id, t.name, u.phone, r.name AS role_label_name,
+                COALESCE(w.allow_wfh, 1) AS allow_wfh
+         FROM teachers t
+         JOIN users u ON u.id = t.user_id
+         LEFT JOIN role_labels r ON r.id = t.role_label_id
+         LEFT JOIN teacher_wfh_permissions w ON w.teacher_id = t.id
+         WHERE u.is_active = 1
+         ORDER BY t.name ASC`
+      ).all<{
+        teacher_id: string;
+        user_id: string;
+        name: string;
+        phone: string;
+        role_label_name: string | null;
+        allow_wfh: number;
+      }>(),
+    ]);
+
+    return json({
+      globalAllowWfh: settings.allowWfh,
+      items: rows.results.map((r) => ({
+        teacherId: r.teacher_id,
+        userId: r.user_id,
+        name: r.name,
+        phone: r.phone,
+        roleLabelName: r.role_label_name,
+        allowWfh: r.allow_wfh === 1,
+      })),
+    });
+  }
+
+  // Admin: set / reset WFH permissions for selected or all teachers in one go
+  if (path === '/api/v1/admin/attendance/wfh-permissions/bulk' && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{
+      scope?: 'selected' | 'all';
+      teacherIds?: string[];
+      allowWfh?: boolean;
+    }>(request);
+
+    if (typeof body.allowWfh !== 'boolean') {
+      throw new HttpError(400, 'allowWfh boolean is required.');
+    }
+    const scope = body.scope === 'all' ? 'all' : 'selected';
+    const allowVal = body.allowWfh ? 1 : 0;
+
+    let targetIds: string[] = [];
+    if (scope === 'all') {
+      const activeTeachers = await env.DB.prepare(
+        `SELECT t.id FROM teachers t
+         JOIN users u ON u.id = t.user_id
+         WHERE u.is_active = 1`
+      ).all<{ id: string }>();
+      targetIds = activeTeachers.results.map((t) => t.id);
+    } else {
+      const requested = Array.from(
+        new Set((body.teacherIds ?? []).map((id) => String(id).trim()).filter(Boolean))
+      );
+      if (requested.length === 0) {
+        throw new HttpError(400, 'Select at least one teacher.');
+      }
+      const placeholders = requested.map(() => '?').join(', ');
+      const validTeachers = await env.DB.prepare(
+        `SELECT t.id FROM teachers t
+         JOIN users u ON u.id = t.user_id
+         WHERE u.is_active = 1 AND t.id IN (${placeholders})`
+      )
+        .bind(...requested)
+        .all<{ id: string }>();
+      targetIds = validTeachers.results.map((t) => t.id);
+    }
+
+    if (targetIds.length === 0) {
+      return json({ ok: true, updatedCount: 0 });
+    }
+
+    const now = new Date().toISOString();
+    const stmts = targetIds.map((teacherId) =>
+      env.DB.prepare(
+        `INSERT INTO teacher_wfh_permissions (teacher_id, allow_wfh, updated_at, updated_by)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(teacher_id) DO UPDATE SET
+           allow_wfh = excluded.allow_wfh,
+           updated_at = excluded.updated_at,
+           updated_by = excluded.updated_by`
+      ).bind(teacherId, allowVal, now, admin.id)
+    );
+    await env.DB.batch(stmts);
+
+    await recordAdminAction(
+      env.DB,
+      admin.id,
+      'TEACHER_WFH_BULK_UPDATED',
+      null,
+      scope === 'all' ? 'All teachers' : `${targetIds.length} teacher(s)`,
+      { scope, allowWfh: body.allowWfh, updatedCount: targetIds.length }
+    );
+
+    return json({ ok: true, updatedCount: targetIds.length });
+  }
+
   // Teacher: get today's punch state, active campus locations, and recent history
   if (path === '/api/v1/me/attendance' && method === 'GET') {
     const user = await requireAuth(request, env, ['TEACHER']);
@@ -600,7 +720,8 @@ export async function handleAttendanceRoutes(
     if (!teacher) throw new HttpError(404, 'Teacher profile not found.');
 
     const todayDate = getISTTodayDateKey();
-    const [locationsRes, historyRes] = await Promise.all([
+    const [effectiveAllowWfh, locationsRes, historyRes] = await Promise.all([
+      isTeacherWfhAllowed(env.DB, teacher.id, settings.allowWfh),
       env.DB.prepare(
         'SELECT * FROM attendance_locations WHERE is_active = 1 ORDER BY created_at ASC'
       ).all<LocationDbRow>(),
@@ -619,7 +740,7 @@ export async function handleAttendanceRoutes(
 
     return json({
       todayDate,
-      allowWfh: settings.allowWfh,
+      allowWfh: effectiveAllowWfh,
       locations: locationsRes.results.map(mapLocation),
       todayRecord,
       history: mappedHistory,
@@ -657,6 +778,8 @@ export async function handleAttendanceRoutes(
       throw new HttpError(409, 'You have already punched in today.');
     }
 
+    const effectiveAllowWfh = await isTeacherWfhAllowed(env.DB, teacher.id, settings.allowWfh);
+
     let lat: number | null = null;
     let lng: number | null = null;
     let accuracy: number | null = null;
@@ -666,8 +789,13 @@ export async function handleAttendanceRoutes(
     let wfhNote: string | null = null;
 
     if (mode === 'WFH') {
-      if (!settings.allowWfh) {
-        throw new HttpError(403, 'Work From Home attendance is currently disabled by admin.');
+      if (!effectiveAllowWfh) {
+        throw new HttpError(
+          403,
+          settings.allowWfh
+            ? 'Work From Home attendance is disabled for your account by admin.'
+            : 'Work From Home attendance is currently disabled by admin.'
+        );
       }
       const note = (body.wfhNote ?? '').trim();
       if (note.length > 250) {
@@ -681,7 +809,7 @@ export async function handleAttendanceRoutes(
       locationName = 'Work From Home';
     } else {
       const coords = validateCoordinates(body.latitude, body.longitude);
-      const matched = await matchGeoFence(env.DB, coords.lat, coords.lng, settings.allowWfh);
+      const matched = await matchGeoFence(env.DB, coords.lat, coords.lng, effectiveAllowWfh);
       lat = coords.lat;
       lng = coords.lng;
       const accNum = Number(body.accuracy);

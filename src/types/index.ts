@@ -516,4 +516,14 @@ export interface AdminAttendanceExportResponse {
   >;
 }
 
+export interface TeacherWfhPermission {
+  teacherId: string;
+  userId: string;
+  name: string;
+  phone: string;
+  roleLabelName: string | null;
+  allowWfh: boolean;
+}
+
+
 

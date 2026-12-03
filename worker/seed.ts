@@ -173,6 +173,14 @@ export async function ensureSeeded(env: Env): Promise<void> {
         UNIQUE(teacher_id, attendance_date)
       )`
     ),
+    env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS teacher_wfh_permissions (
+        teacher_id TEXT PRIMARY KEY REFERENCES teachers(id),
+        allow_wfh INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT REFERENCES users(id)
+      )`
+    ),
   ]);
 
   const existingAdmin = await env.DB.prepare(

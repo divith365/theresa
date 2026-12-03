@@ -33,6 +33,7 @@ import type {
   TeacherLeaveAllocation,
   TeacherLeaveRecord,
   TeacherProfile,
+  TeacherWfhPermission,
   TodayLeaveResponse,
   UploadLog,
 } from '../types';
@@ -745,6 +746,31 @@ export const api = {
       `/api/v1/admin/attendance/export?${qs.toString()}`
     );
   },
+
+  getTeacherWfhPermissions: (): Promise<{
+    globalAllowWfh: boolean;
+    items: TeacherWfhPermission[];
+  }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetTeacherWfhPermissions())
+      : http<{ globalAllowWfh: boolean; items: TeacherWfhPermission[] }>(
+          '/api/v1/admin/attendance/wfh-permissions'
+        ),
+
+  updateTeacherWfhPermissions: (input: {
+    scope: 'selected' | 'all';
+    teacherIds?: string[];
+    allowWfh: boolean;
+  }): Promise<{ ok: boolean; updatedCount: number }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateTeacherWfhPermissions(input))
+      : http<{ ok: boolean; updatedCount: number }>(
+          '/api/v1/admin/attendance/wfh-permissions/bulk',
+          {
+            method: 'POST',
+            body: JSON.stringify(input),
+          }
+        ),
 
   getMyAttendance: (): Promise<TeacherAttendanceState> =>
     USE_MOCK

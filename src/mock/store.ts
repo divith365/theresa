@@ -38,6 +38,7 @@ import {
   type TeacherLeaveAllocation,
   type TeacherLeaveRecord,
   type TeacherProfile,
+  type TeacherWfhPermission,
   type TodayLeaveResponse,
   type UploadLog,
   type UploadRowError,
@@ -2551,6 +2552,23 @@ export async function apiDeclineLeave(id: string, reason?: string): Promise<void
 const MOCK_MODULE_SETTINGS_KEY = 'theresa_mock_module_settings_v1';
 const MOCK_ATT_LOCATIONS_KEY = 'theresa_mock_att_locations_v1';
 const MOCK_ATTENDANCE_KEY = 'theresa_mock_attendance_v1';
+const MOCK_WFH_PERMS_KEY = 'theresa_mock_wfh_perms_v1';
+
+function loadMockWfhPerms(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(MOCK_WFH_PERMS_KEY);
+    if (raw) return JSON.parse(raw) as Record<string, boolean>;
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+function isMockTeacherWfhAllowed(teacherId: string, globalAllowWfh: boolean): boolean {
+  if (!globalAllowWfh) return false;
+  const map = loadMockWfhPerms();
+  return map[teacherId] !== false;
+}
 
 function loadMockModuleSettings(): ModuleSettings {
   try {
@@ -2772,7 +2790,8 @@ export async function apiGetMyAttendance(): Promise<TeacherAttendanceState> {
     .sort((a, b) => b.attendanceDate.localeCompare(a.attendanceDate))
     .slice(0, 30);
   const todayRecord = history.find((r) => r.attendanceDate === todayDate) ?? null;
-  return { todayDate, allowWfh: settings.allowWfh, locations, todayRecord, history };
+  const effectiveAllowWfh = isMockTeacherWfhAllowed(t.id, settings.allowWfh);
+  return { todayDate, allowWfh: effectiveAllowWfh, locations, todayRecord, history };
 }
 
 export async function apiPunchInAttendance(input: {
@@ -2796,12 +2815,19 @@ export async function apiPunchInAttendance(input: {
     throw new ApiError(409, 'You have already punched in today.');
   }
 
+  const effectiveAllowWfh = isMockTeacherWfhAllowed(t.id, settings.allowWfh);
+
   let locId: string | null = null;
   let locName: string | null = null;
   let distM: number | null = null;
   if (input.mode === 'WFH') {
-    if (!settings.allowWfh) {
-      throw new ApiError(403, 'Work From Home attendance is currently disabled by admin.');
+    if (!effectiveAllowWfh) {
+      throw new ApiError(
+        403,
+        settings.allowWfh
+          ? 'Work From Home attendance is disabled for your account by admin.'
+          : 'Work From Home attendance is currently disabled by admin.'
+      );
     }
     locName = 'Work From Home';
   } else {
@@ -2972,5 +2998,48 @@ export async function apiExportAdminAttendance(
 
   return { startDate, endDate, teachers, logs };
 }
+
+export async function apiGetTeacherWfhPermissions(): Promise<{
+  globalAllowWfh: boolean;
+  items: TeacherWfhPermission[];
+}> {
+  const { db } = requireSession(['ADMIN']);
+  const settings = loadMockModuleSettings();
+  const perms = loadMockWfhPerms();
+  const items: TeacherWfhPermission[] = db.teachers
+    .map((t) => {
+      const u = db.users.find((x) => x.id === t.userId);
+      const role = db.roleLabels.find((r) => r.id === t.roleLabelId);
+      return {
+        teacherId: t.id,
+        userId: t.userId,
+        name: t.name,
+        phone: u?.phone ?? '',
+        roleLabelName: role?.name ?? null,
+        allowWfh: perms[t.id] !== false,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return { globalAllowWfh: settings.allowWfh, items };
+}
+
+export async function apiUpdateTeacherWfhPermissions(input: {
+  scope: 'selected' | 'all';
+  teacherIds?: string[];
+  allowWfh: boolean;
+}): Promise<{ ok: boolean; updatedCount: number }> {
+  const { db } = requireSession(['ADMIN']);
+  const perms = loadMockWfhPerms();
+  const ids =
+    input.scope === 'all'
+      ? db.teachers.map((t) => t.id)
+      : Array.from(new Set(input.teacherIds ?? []));
+  for (const id of ids) {
+    perms[id] = input.allowWfh;
+  }
+  localStorage.setItem(MOCK_WFH_PERMS_KEY, JSON.stringify(perms));
+  return { ok: true, updatedCount: ids.length };
+}
+
 
 
