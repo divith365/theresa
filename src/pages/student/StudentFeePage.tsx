@@ -126,14 +126,18 @@ export function StudentFeePage() {
       setUploadError('Only JPG, PNG, WebP images or PDF receipts are allowed.');
       return;
     }
-    if (picked.size > 5 * 1024 * 1024) {
-      setUploadError('Receipt file must be 5 MB or smaller.');
+    const isPdf = mime === 'application/pdf' || picked.name.toLowerCase().endsWith('.pdf');
+    if (isPdf) {
+      if (picked.size > 5 * 1024 * 1024) {
+        setUploadError('PDF receipt must be 5 MB or smaller.');
+        return;
+      }
+      setFile(picked);
       return;
     }
 
-    const isPdf = mime === 'application/pdf' || picked.name.toLowerCase().endsWith('.pdf');
-    if (isPdf) {
-      setFile(picked);
+    if (picked.size > 15 * 1024 * 1024) {
+      setUploadError('Receipt photo must be 15 MB or smaller.');
       return;
     }
 
@@ -142,7 +146,7 @@ export function StudentFeePage() {
       const compressed = await compressReceiptImageToWebp(picked);
       setFile(compressed);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Failed to compress receipt image.');
+      setUploadError(err instanceof Error ? err.message : 'Failed to prepare receipt image.');
     } finally {
       setCompressing(false);
     }
@@ -174,7 +178,9 @@ export function StudentFeePage() {
       showToast('Fee receipt uploaded. Pending admin verification.');
       setUploadOpen(false);
     } catch (err) {
-      setUploadError(err instanceof ApiError ? err.message : 'Failed to upload receipt.');
+      setUploadError(
+        err instanceof Error && err.message ? err.message : 'Failed to upload receipt.'
+      );
     } finally {
       setUploading(false);
     }

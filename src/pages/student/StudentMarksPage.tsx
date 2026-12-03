@@ -1,16 +1,24 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Download } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { AppShell } from '../../components/layout/AppShell';
 import { LatestNoticesWidget, NoticeBellButton } from '../../components/notices/LatestNoticesWidget';
 import { StudentMarksMatrix } from '../../components/students/StudentMarksMatrix';
 import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { downloadStudentMarksPdf } from '../../utils/marksPdf';
 
 export function StudentMarksPage() {
   const [noticesOpen, setNoticesOpen] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const { session } = useAuth();
+  const { showToast } = useToast();
 
   const modulesQuery = useModuleSettings();
   const notificationsEnabled = modulesQuery.data?.studentNotificationsEnabled ?? true;
@@ -21,6 +29,29 @@ export function StudentMarksPage() {
   });
 
   const data = query.data;
+
+  const handleDownloadPdf = async () => {
+    if (!data || pdfBusy) return;
+    setPdfBusy(true);
+    try {
+      await downloadStudentMarksPdf({
+        student: data.student,
+        subjects: data.subjects,
+        exams: data.exams,
+        marks: data.marks,
+        downloadedBy: {
+          name: session?.name || data.student.name,
+          id: data.student.rollNumber,
+          role: 'Student',
+        },
+      });
+      showToast('Marks sheet PDF downloaded.', 'success');
+    } catch {
+      showToast('Failed to generate marks PDF.', 'error');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
 
   return (
     <AppShell
@@ -46,7 +77,7 @@ export function StudentMarksPage() {
         />
       ) : data ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
             <div>
               <p className="text-sm font-bold text-slate-900">{data.student.name}</p>
               <p className="text-xs text-slate-500 tabular-nums">
@@ -54,7 +85,18 @@ export function StudentMarksPage() {
                 {data.student.registrationNumber ? ` · Reg: ${data.student.registrationNumber}` : ''}
               </p>
             </div>
-            <Badge tone="teal">Read-Only · Max 75 / Subject</Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="teal">Read-Only · Max 75 / Subject</Badge>
+              <Button
+                size="sm"
+                variant="outline"
+                loading={pdfBusy}
+                leftIcon={<Download className="h-3.5 w-3.5" />}
+                onClick={() => void handleDownloadPdf()}
+              >
+                Download PDF
+              </Button>
+            </div>
           </div>
 
           <StudentMarksMatrix subjects={data.subjects} exams={data.exams} marks={data.marks} />

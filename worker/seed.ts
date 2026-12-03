@@ -213,6 +213,7 @@ export async function ensureSeeded(env: Env): Promise<void> {
         payment_date TEXT,
         receipt_url TEXT NOT NULL,
         receipt_r2_key TEXT NOT NULL,
+        receipt_data TEXT,
         receipt_type TEXT NOT NULL CHECK (receipt_type IN ('IMAGE', 'PDF')),
         receipt_name TEXT NOT NULL,
         student_comment TEXT,
@@ -228,6 +229,11 @@ export async function ensureSeeded(env: Env): Promise<void> {
       )`
     ),
   ]);
+
+  // Safe migration for pre-existing tables created by 0007_student_fees.sql
+  await env.DB.prepare('ALTER TABLE student_fee_receipts ADD COLUMN receipt_data TEXT')
+    .run()
+    .catch(() => {});
 
   const existingAdmin = await env.DB.prepare(
     "SELECT id FROM users WHERE user_type = 'ADMIN' LIMIT 1"

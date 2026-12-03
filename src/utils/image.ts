@@ -107,17 +107,34 @@ export async function compressNoticeImageToWebp(file: File): Promise<File> {
   });
 }
 
+const MAX_RECEIPT_RAW_BYTES = 15 * 1024 * 1024; // 15 MB raw camera photo before resize/compression
+
 /**
- * Resizes (<= 1600px) and compresses student fee receipt images (JPG/PNG/WebP) into WebP
- * before upload.
+ * Resizes (<= 1400px) and compresses student fee receipt images (JPG/PNG/WebP) into WebP
+ * before upload, retrying at smaller dimensions if still > 850 KB.
  */
 export async function compressReceiptImageToWebp(file: File): Promise<File> {
-  return compressImageToWebp(file, {
-    maxDim: NOTICE_TARGET_MAX_DIM,
-    maxBytes: MAX_NOTICE_IMAGE_BYTES,
-    quality: 0.8,
+  if (file.size > MAX_RECEIPT_RAW_BYTES) {
+    throw new Error('Image file must be 15 MB or smaller.');
+  }
+
+  let out = await compressImageToWebp(file, {
+    maxDim: 1400,
+    maxBytes: MAX_RECEIPT_RAW_BYTES,
+    quality: 0.78,
     fallbackName: 'fee-receipt',
     convertNonWebp: true,
   });
+
+  if (out.size > 850 * 1024) {
+    out = await compressImageToWebp(file, {
+      maxDim: 1080,
+      maxBytes: MAX_RECEIPT_RAW_BYTES,
+      quality: 0.68,
+      fallbackName: 'fee-receipt',
+      convertNonWebp: true,
+    });
+  }
+  return out;
 }
 

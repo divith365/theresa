@@ -14,6 +14,7 @@ import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/Modal';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { exportStudentAllExamsToExcel } from '../../utils/excel';
+import { downloadStudentMarksPdf } from '../../utils/marksPdf';
 import { formatPhoneDisplay } from '../../utils/phone';
 
 export function StudentDetailPage() {
@@ -27,6 +28,7 @@ export function StudentDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'DELETE' | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   const query = useQuery({
     queryKey: queryKeys.student(id),
@@ -160,7 +162,33 @@ export function StudentDetailPage() {
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                 Marks Summary (Out of 75)
               </h3>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={pdfBusy}
+                  leftIcon={<Download className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    if (!data || pdfBusy) return;
+                    setPdfBusy(true);
+                    void downloadStudentMarksPdf({
+                      student,
+                      subjects: data.subjects,
+                      exams: data.exams,
+                      marks: data.marks,
+                      downloadedBy: {
+                        name: session?.name || 'Staff',
+                        id: session?.phone || session?.userId || '',
+                        role: session?.userType === 'ADMIN' ? 'Admin' : 'Teacher',
+                      },
+                    })
+                      .then(() => showToast('Marks sheet PDF downloaded.', 'success'))
+                      .catch(() => showToast('Failed to generate marks PDF.', 'error'))
+                      .finally(() => setPdfBusy(false));
+                  }}
+                >
+                  Download PDF
+                </Button>
                 <Button
                   size="sm"
                   variant="outline"

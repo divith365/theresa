@@ -119,6 +119,104 @@ export async function readR2ObjectBytes(obj: R2ObjectBody): Promise<Uint8Array> 
   return new Uint8Array(await obj.arrayBuffer());
 }
 
+export function decodeDataUriBytes(dataUri: string): { contentType: string; bytes: Uint8Array } | null {
+  const match = dataUri.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) return null;
+  const binStr = atob(match[2]);
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return { contentType: match[1], bytes };
+}
+
+function encodeBase64Bytes(bytes: Uint8Array): string {
+  let bin = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(bin);
+}
+
+const MAX_D1_FALLBACK_BYTES = 950 * 1024;
+
+export async function storeReceiptFileWithFallback(
+  env: Env,
+  r2Prefix: string,
+  file: File
+): Promise<{
+  r2Key: string;
+  receiptData: string | null;
+  attachmentType: AttachmentType;
+  attachmentName: string;
+  contentType: string;
+}> {
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new HttpError(400, 'File exceeds the 5 MB size limit.');
+  }
+  const buffer = await file.arrayBuffer();
+  const rawBytes = new Uint8Array(buffer);
+  const detected = detectFileSignature(rawBytes);
+  if (!detected) {
+    throw new HttpError(400, 'Invalid file type. Only JPG, PNG, WebP, and PDF files are allowed.');
+  }
+
+  let dataToStore: ArrayBuffer = buffer;
+  let storedEncoding = 'identity';
+  if (detected.attachmentType === 'PDF' && typeof CompressionStream !== 'undefined') {
+    try {
+      const compressedStream = new Blob([buffer])
+        .stream()
+        .pipeThrough(new CompressionStream('gzip'));
+      const compressedBuf = await new Response(compressedStream).arrayBuffer();
+      if (compressedBuf.byteLength < buffer.byteLength) {
+        dataToStore = compressedBuf;
+        storedEncoding = 'gzip';
+      }
+    } catch {
+      // Fallback to uncompressed PDF
+    }
+  }
+
+  const safeName = sanitizeFilename(file.name, 'fee-receipt');
+  const r2Key = `${r2Prefix}/${Date.now()}-${safeName}`;
+
+  if (env.ATTACHMENTS) {
+    try {
+      await env.ATTACHMENTS.put(r2Key, dataToStore, {
+        httpMetadata: { contentType: detected.contentType },
+        customMetadata: { originalName: safeName, storedEncoding },
+      });
+      return {
+        r2Key,
+        receiptData: null,
+        attachmentType: detected.attachmentType,
+        attachmentName: safeName,
+        contentType: detected.contentType,
+      };
+    } catch (err) {
+      console.warn('R2 put failed, falling back to D1 inline receipt storage:', err);
+    }
+  }
+
+  // Fallback to D1 inline storage if R2 is not bound or failed
+  if (rawBytes.byteLength > MAX_D1_FALLBACK_BYTES) {
+    throw new HttpError(
+      500,
+      'Attachment storage is not configured and file exceeds 950 KB inline fallback limit.'
+    );
+  }
+  const receiptData = `data:${detected.contentType};base64,${encodeBase64Bytes(rawBytes)}`;
+  return {
+    r2Key: '',
+    receiptData,
+    attachmentType: detected.attachmentType,
+    attachmentName: safeName,
+    contentType: detected.contentType,
+  };
+}
+
 export function serveR2ObjectResponse(
   obj: R2ObjectBody,
   filename: string,

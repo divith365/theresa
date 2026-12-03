@@ -1,4 +1,10 @@
-import { readR2ObjectBytes, sanitizeFilename, saveCompressedFileToR2, serveR2ObjectResponse } from '../files';
+import {
+  decodeDataUriBytes,
+  readR2ObjectBytes,
+  sanitizeFilename,
+  serveR2ObjectResponse,
+  storeReceiptFileWithFallback,
+} from '../files';
 import { json, readJson, recordAdminAction, requireAuth } from '../helpers';
 import { assertStudentFeeEnabled, getAppModuleSettings, upsertAppSetting } from '../settings';
 import { type AttachmentType, type Env, HttpError, uid } from '../types';
@@ -6,6 +12,16 @@ import { buildZipArchive, type ZipEntry } from '../zip';
 
 export type FeeType = 'COLLEGE' | 'HOSTEL';
 export type FeeReceiptStatus = 'PENDING' | 'RECEIVED' | 'REJECTED';
+
+const FEE_RECEIPT_COLS = `id, student_id, user_id, fee_type, hostel_month, payment_date,
+  receipt_url, receipt_r2_key, receipt_type, receipt_name, student_comment,
+  status, received_amount, balance_amount, received_date, admin_comment,
+  reviewed_by, reviewed_at, created_at, updated_at`;
+
+const FEE_RECEIPT_R_COLS = `r.id, r.student_id, r.user_id, r.fee_type, r.hostel_month, r.payment_date,
+  r.receipt_url, r.receipt_r2_key, r.receipt_type, r.receipt_name, r.student_comment,
+  r.status, r.received_amount, r.balance_amount, r.received_date, r.admin_comment,
+  r.reviewed_by, r.reviewed_at, r.created_at, r.updated_at`;
 
 interface FeeReceiptDbRow {
   id: string;
@@ -34,6 +50,7 @@ interface AdminFeeReceiptDbRow extends FeeReceiptDbRow {
   student_name: string;
   roll_number: string;
   student_year: number;
+  receipt_data?: string | null;
 }
 
 function getISTTodayDate(): string {
@@ -393,17 +410,17 @@ export async function handleFeeRoutes(
     }
 
     const receiptId = uid('fee');
-    const saved = await saveCompressedFileToR2(env, `fees/${stu.id}/${receiptId}`, file);
+    const saved = await storeReceiptFileWithFallback(env, `fees/${stu.id}/${receiptId}`, file);
     const now = new Date().toISOString();
     const receiptUrl = `/api/v1/fees/receipts/${receiptId}/file?v=${Date.now()}`;
 
     await env.DB.prepare(
       `INSERT INTO student_fee_receipts (
         id, student_id, user_id, fee_type, hostel_month, payment_date,
-        receipt_url, receipt_r2_key, receipt_type, receipt_name, student_comment,
+        receipt_url, receipt_r2_key, receipt_data, receipt_type, receipt_name, student_comment,
         status, received_amount, balance_amount, received_date, admin_comment,
         reviewed_by, reviewed_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`
     )
       .bind(
         receiptId,
@@ -414,6 +431,7 @@ export async function handleFeeRoutes(
         paymentDate,
         receiptUrl,
         saved.r2Key,
+        saved.receiptData,
         saved.attachmentType,
         saved.attachmentName,
         studentComment,
@@ -423,10 +441,7 @@ export async function handleFeeRoutes(
       .run();
 
     const created = await env.DB.prepare(
-      `SELECT id, student_id, user_id, fee_type, hostel_month, payment_date,
-              receipt_url, receipt_r2_key, receipt_type, receipt_name, student_comment,
-              status, received_amount, balance_amount, received_date, admin_comment,
-              reviewed_by, reviewed_at, created_at, updated_at
+      `SELECT ${FEE_RECEIPT_COLS}
        FROM student_fee_receipts WHERE id = ?`
     )
       .bind(receiptId)
@@ -471,7 +486,7 @@ export async function handleFeeRoutes(
     const id = decodeURIComponent(receiptFileMatch[1]);
     const row = await env.DB.prepare(
       `SELECT r.id, r.user_id, r.fee_type, r.hostel_month, r.payment_date, r.received_date, r.created_at,
-              r.receipt_r2_key, r.receipt_type, r.receipt_name,
+              r.receipt_r2_key, r.receipt_data, r.receipt_type, r.receipt_name,
               s.roll_number, s.name AS student_name, s.year AS student_year
        FROM student_fee_receipts r
        JOIN students s ON s.id = r.student_id
@@ -487,6 +502,7 @@ export async function handleFeeRoutes(
         received_date: string | null;
         created_at: string;
         receipt_r2_key: string;
+        receipt_data: string | null;
         receipt_type: AttachmentType;
         receipt_name: string;
         roll_number: string;
@@ -498,12 +514,6 @@ export async function handleFeeRoutes(
     if (user.userType === 'STUDENT' && row.user_id !== user.id) {
       throw new HttpError(403, 'You do not have permission to view this receipt.');
     }
-    if (!env.ATTACHMENTS) {
-      throw new HttpError(500, 'Attachment storage (R2 ATTACHMENTS) is not configured.');
-    }
-
-    const obj = await env.ATTACHMENTS.get(row.receipt_r2_key);
-    if (!obj) throw new HttpError(404, 'Receipt file is missing from storage.');
 
     const url = new URL(request.url);
     const forceDownload = url.searchParams.get('download') === '1';
@@ -520,20 +530,41 @@ export async function handleFeeRoutes(
       receiptName: row.receipt_name,
       receiptType: row.receipt_type,
     });
-    return serveR2ObjectResponse(obj, downloadFilename, fallbackMime, forceDownload);
+
+    if (row.receipt_r2_key && env.ATTACHMENTS) {
+      const obj = await env.ATTACHMENTS.get(row.receipt_r2_key);
+      if (obj) {
+        return serveR2ObjectResponse(obj, downloadFilename, fallbackMime, forceDownload);
+      }
+    }
+
+    if (row.receipt_data) {
+      const decoded = decodeDataUriBytes(row.receipt_data);
+      if (decoded) {
+        const disposition = forceDownload ? 'attachment' : 'inline';
+        return new Response(decoded.bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': decoded.contentType || fallbackMime,
+            'Content-Disposition': `${disposition}; filename="${downloadFilename.replace(/"/g, '')}"`,
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'private, max-age=300',
+          },
+        });
+      }
+    }
+
+    throw new HttpError(404, 'Receipt file is missing from storage.');
   }
 
   // Admin: download filtered receipts + CSV summary as ZIP
   if (path === '/api/v1/admin/fees/download-zip' && method === 'GET') {
     await requireAuth(request, env, ['ADMIN']);
-    if (!env.ATTACHMENTS) {
-      throw new HttpError(500, 'Attachment storage (R2 ATTACHMENTS) is not configured.');
-    }
     const filters = parseAdminFeeFilters(new URL(request.url));
     const { whereSql, bindings } = buildFilteredSql(filters);
 
     const rows = await env.DB.prepare(
-      `SELECT r.*, s.name AS student_name, s.roll_number, s.year AS student_year
+      `SELECT ${FEE_RECEIPT_R_COLS}, r.receipt_data, s.name AS student_name, s.roll_number, s.year AS student_year
        FROM student_fee_receipts r
        JOIN students s ON s.id = r.student_id
        ${whereSql}
@@ -569,9 +600,16 @@ export async function handleFeeRoutes(
 
     for (let idx = 0; idx < rows.results.length; idx++) {
       const r = rows.results[idx];
-      const obj = await env.ATTACHMENTS.get(r.receipt_r2_key);
-      if (!obj) continue;
-      const bytes = await readR2ObjectBytes(obj);
+      let bytes: Uint8Array | null = null;
+      if (r.receipt_r2_key && env.ATTACHMENTS) {
+        const obj = await env.ATTACHMENTS.get(r.receipt_r2_key);
+        if (obj) bytes = await readR2ObjectBytes(obj);
+      }
+      if (!bytes && r.receipt_data) {
+        const decoded = decodeDataUriBytes(r.receipt_data);
+        if (decoded) bytes = decoded.bytes;
+      }
+      if (!bytes) continue;
 
       const baseName = buildReceiptDownloadName({
         rollNumber: r.roll_number,
@@ -667,7 +705,7 @@ export async function handleFeeRoutes(
           .bind(filters.feeType)
           .all<{ student_id: string; total_fee: number }>(),
         env.DB.prepare(
-          `SELECT r.*, s.name AS student_name, s.roll_number, s.year AS student_year
+          `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number, s.year AS student_year
            FROM student_fee_receipts r
            JOIN students s ON s.id = r.student_id
            WHERE r.fee_type = ?`
@@ -675,7 +713,7 @@ export async function handleFeeRoutes(
           .bind(filters.feeType)
           .all<AdminFeeReceiptDbRow>(),
         env.DB.prepare(
-          `SELECT r.*, s.name AS student_name, s.roll_number, s.year AS student_year
+          `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number, s.year AS student_year
            FROM student_fee_receipts r
            JOIN students s ON s.id = r.student_id
            ${whereSql}
