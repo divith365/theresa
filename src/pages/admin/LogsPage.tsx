@@ -1,24 +1,47 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { Download, Eye, FileSpreadsheet, History, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Download,
+  Eye,
+  FileSpreadsheet,
+  History,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import type { UploadLog } from '../../types';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { Modal } from '../../components/ui/Modal';
+import { ConfirmDialog, Modal } from '../../components/ui/Modal';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { useToast } from '../../context/ToastContext';
 import { formatIST, formatMarksValue } from '../../utils/date';
 import { downloadErrorReport } from '../../utils/excel';
 
 type LogTab = 'uploads' | 'marks' | 'logins' | 'actions';
+type ClearScope = LogTab | 'all';
+
+const TAB_LABELS: Record<LogTab, string> = {
+  uploads: 'Upload Logs',
+  marks: 'Marks Edit Logs',
+  logins: 'Login Logs',
+  actions: 'Admin Action Logs',
+};
 
 export function LogsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
+  const { showToast } = useToast();
   const initialTab = (searchParams.get('tab') as LogTab) || 'uploads';
   const [tab, setTab] = useState<LogTab>(initialTab);
+
+  // Clear confirmation state
+  const [clearScope, setClearScope] = useState<ClearScope | null>(null);
+  const [clearing, setClearing] = useState(false);
 
   // Filters
   const [uploadType, setUploadType] = useState('ALL');
@@ -62,6 +85,39 @@ export function LogsPage() {
     enabled: tab === 'actions',
   });
 
+  const activeListLength =
+    tab === 'uploads'
+      ? (uploadsQuery.data?.length ?? 0)
+      : tab === 'marks'
+        ? (marksLogsQuery.data?.length ?? 0)
+        : tab === 'logins'
+          ? (loginLogsQuery.data?.length ?? 0)
+          : (adminActionsQuery.data?.length ?? 0);
+
+  const handleConfirmClear = async () => {
+    if (!clearScope) return;
+    setClearing(true);
+    try {
+      const res = await api.clearLogs(clearScope);
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'logs'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminStats });
+      if (res.deletedCount === 0) {
+        showToast('No logs to clear.', 'info');
+      } else {
+        showToast(
+          clearScope === 'all'
+            ? `Cleared ${res.deletedCount} audit & system log entries.`
+            : `Cleared ${res.deletedCount} ${TAB_LABELS[clearScope].toLowerCase()} entries.`
+        );
+      }
+      setClearScope(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to clear logs.', 'error');
+    } finally {
+      setClearing(false);
+    }
+  };
+
   const tabs: Array<{ id: LogTab; label: string; icon: typeof FileSpreadsheet }> = [
     { id: 'uploads', label: 'Uploads', icon: FileSpreadsheet },
     { id: 'marks', label: 'Marks Edits', icon: History },
@@ -70,27 +126,54 @@ export function LogsPage() {
   ];
 
   return (
-    <AppShell title="Audit & System Logs" subtitle="All timestamps displayed in IST" showBack backTo="/admin">
+    <AppShell
+      title="Audit & System Logs"
+      subtitle="All timestamps displayed in IST"
+      showBack
+      backTo="/admin"
+      headerRight={
+        <Button
+          size="sm"
+          variant="danger"
+          leftIcon={<Trash2 className="h-4 w-4" />}
+          onClick={() => setClearScope('all')}
+        >
+          Clear All
+        </Button>
+      }
+    >
       <div className="space-y-4">
-        {/* Scrollable Tab Bar */}
-        <div className="flex gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5">
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => switchTab(t.id)}
-                className={`flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
-                  active ? 'bg-teal-700 text-white' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
+        {/* Scrollable Tab Bar + Clear Active Tab */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-1 gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5">
+            {tabs.map((t) => {
+              const Icon = t.icon;
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => switchTab(t.id)}
+                  className={`flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                    active ? 'bg-teal-700 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={activeListLength === 0}
+            leftIcon={<Trash2 className="h-3.5 w-3.5 text-rose-600" />}
+            onClick={() => setClearScope(tab)}
+          >
+            Clear {tabs.find((t) => t.id === tab)?.label}
+          </Button>
         </div>
 
         {/* UPLOAD LOGS */}
@@ -382,6 +465,23 @@ export function LogsPage() {
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={clearScope !== null}
+        onClose={() => setClearScope(null)}
+        onConfirm={() => void handleConfirmClear()}
+        title={clearScope === 'all' ? 'Clear All Audit & System Logs?' : `Clear ${clearScope ? TAB_LABELS[clearScope] : 'Logs'}?`}
+        description={
+          clearScope === 'all'
+            ? 'Permanently delete ALL Upload Logs, Marks Edit Logs, Login Logs, and Admin Action Logs? This cannot be undone.'
+            : clearScope
+              ? `Permanently delete all ${TAB_LABELS[clearScope].toLowerCase()}? This cannot be undone.`
+              : ''
+        }
+        confirmLabel={clearScope === 'all' ? 'Clear All Logs' : 'Clear Logs'}
+        loading={clearing}
+        variant="danger"
+      />
     </AppShell>
   );
 }

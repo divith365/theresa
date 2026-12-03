@@ -1942,6 +1942,46 @@ export async function apiGetAdminActionLogs(): Promise<AdminActionLog[]> {
   return [...db.adminActionLogs].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
+export async function apiClearLogs(
+  scope: 'uploads' | 'marks' | 'logins' | 'actions' | 'all'
+): Promise<{ deletedCount: number }> {
+  const { db, session } = requireSession(['ADMIN']);
+  let deletedCount = 0;
+
+  if (scope === 'uploads' || scope === 'all') {
+    deletedCount += db.uploadLogs.length;
+    db.uploadLogs = [];
+  }
+  if (scope === 'marks' || scope === 'all') {
+    deletedCount += db.marksChangeLogs.length;
+    db.marksChangeLogs = [];
+  }
+  if (scope === 'logins' || scope === 'all') {
+    deletedCount += db.loginLogs.length;
+    db.loginLogs = [];
+  }
+  if (scope === 'actions' || scope === 'all') {
+    deletedCount += db.adminActionLogs.length;
+    db.adminActionLogs = [];
+  }
+
+  if (scope !== 'actions' && scope !== 'all' && deletedCount > 0) {
+    db.adminActionLogs.unshift({
+      id: uid('aal'),
+      adminId: session.userId,
+      adminName: session.name,
+      action: 'LOGS_CLEARED',
+      targetUserId: null,
+      targetName: `${scope} logs`,
+      createdAt: new Date().toISOString(),
+      details: { scope, deletedCount },
+    });
+  }
+
+  saveDb(db);
+  return { deletedCount };
+}
+
 // Mock Notices & Push (for VITE_USE_MOCK=true)
 const MOCK_NOTICES_KEY = 'theresa_mock_notices_v1';
 

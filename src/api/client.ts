@@ -469,6 +469,16 @@ export const api = {
       ? runMock(() => mock.apiGetAdminActionLogs())
       : http<AdminActionLog[]>('/api/v1/admin/logs/actions'),
 
+  clearLogs: (
+    scope: 'uploads' | 'marks' | 'logins' | 'actions' | 'all'
+  ): Promise<{ deletedCount: number }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiClearLogs(scope))
+      : http<{ deletedCount: number }>('/api/v1/admin/logs/clear', {
+          method: 'POST',
+          body: JSON.stringify({ scope }),
+        }),
+
   // Notices
   getNotices: (params?: {
     page?: number;

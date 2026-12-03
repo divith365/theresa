@@ -761,6 +761,37 @@ export async function handleAdminRoutes(
     );
   }
 
+  if (path === '/api/v1/admin/logs/clear' && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{ scope?: string }>(request);
+    const scope = body.scope;
+
+    const TABLE_BY_SCOPE: Record<string, string[]> = {
+      uploads: ['upload_logs'],
+      marks: ['marks_change_log'],
+      logins: ['login_logs'],
+      actions: ['admin_action_logs'],
+      all: ['upload_logs', 'marks_change_log', 'login_logs', 'admin_action_logs'],
+    };
+
+    const tables = scope ? TABLE_BY_SCOPE[scope] : undefined;
+    if (!tables) {
+      throw new HttpError(400, "Scope must be 'uploads', 'marks', 'logins', 'actions', or 'all'.");
+    }
+
+    const results = await env.DB.batch(tables.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+    const deletedCount = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
+
+    if (scope !== 'actions' && scope !== 'all' && deletedCount > 0) {
+      await recordAdminAction(env.DB, admin.id, 'LOGS_CLEARED', null, `${scope} logs`, {
+        scope,
+        deletedCount,
+      });
+    }
+
+    return json({ ok: true, deletedCount });
+  }
+
   return null;
 }
 
