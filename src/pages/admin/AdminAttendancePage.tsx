@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Download,
   Edit3,
   Home,
   LocateFixed,
@@ -21,6 +22,10 @@ import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/St
 import { useToast } from '../../context/ToastContext';
 import type { AttendanceLocation } from '../../types';
 import { formatISTShort, getISTDateKey } from '../../utils/date';
+import {
+  exportAttendanceRangeToExcel,
+  exportDailyAttendanceToExcel,
+} from '../../utils/excel';
 
 type PageTab = 'daily' | 'geofence';
 
@@ -32,6 +37,12 @@ export function AdminAttendancePage() {
   const [tab, setTab] = useState<PageTab>('daily');
   const [date, setDate] = useState(todayIST);
   const [togglingSetting, setTogglingSetting] = useState(false);
+
+  // Export modal state
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportStart, setExportStart] = useState(`${todayIST.slice(0, 7)}-01`);
+  const [exportEnd, setExportEnd] = useState(todayIST);
+  const [exporting, setExporting] = useState(false);
 
   // Location modal state
   const [locModalOpen, setLocModalOpen] = useState(false);
@@ -213,12 +224,45 @@ export function AdminAttendancePage() {
   const daily = dailyQuery.data;
   const locations = locationsQuery.data?.items ?? [];
 
+  const handleExportRange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!exportStart || !exportEnd) {
+      showToast('Select both start and end dates.', 'error');
+      return;
+    }
+    if (exportEnd < exportStart) {
+      showToast('End date cannot be earlier than start date.', 'error');
+      return;
+    }
+    setExporting(true);
+    try {
+      const res = await api.exportAdminAttendance(exportStart, exportEnd);
+      await exportAttendanceRangeToExcel(res);
+      showToast(`Exported attendance (${exportStart} to ${exportEnd}).`);
+      setExportModalOpen(false);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Export failed.', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <AppShell
       title="Teacher Attendance"
       subtitle="Geo-fence locations, WFH & daily punch logs"
       showBack
       backTo="/admin"
+      headerRight={
+        <Button
+          size="sm"
+          variant="outline"
+          leftIcon={<Download className="h-4 w-4" />}
+          onClick={() => setExportModalOpen(true)}
+        >
+          Export .xlsx
+        </Button>
+      }
     >
       <div className="space-y-5">
         {!modulesQuery.isLoading && !attendanceEnabled && (
@@ -271,13 +315,25 @@ export function AdminAttendancePage() {
                 <Users className="h-4 w-4 text-teal-700" />
                 <span className="text-xs font-semibold text-slate-700">Attendance Date (IST)</span>
               </div>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                aria-label="Filter attendance date"
-                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  aria-label="Filter attendance date"
+                  className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+                />
+                {daily && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    leftIcon={<Download className="h-3.5 w-3.5" />}
+                    onClick={() => void exportDailyAttendanceToExcel(daily)}
+                  >
+                    Export Day
+                  </Button>
+                )}
+              </div>
             </div>
 
             {dailyQuery.isLoading ? (
@@ -601,6 +657,65 @@ export function AdminAttendancePage() {
         confirmLabel="Delete Location"
         loading={deletingLoc}
       />
+
+      {/* Export Attendance Date Range Modal */}
+      <Modal
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        title="Export Attendance (.xlsx)"
+        subtitle="Includes per-teacher summary & daily punch-in/out logs"
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={(e) => void handleExportRange(e)} className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="att-export-start" className="mb-1 block text-sm font-medium text-slate-700">
+                Start Date <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id="att-export-start"
+                type="date"
+                required
+                value={exportStart}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setExportStart(val);
+                  if (exportEnd < val) setExportEnd(val);
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
+              />
+            </div>
+            <div>
+              <label htmlFor="att-export-end" className="mb-1 block text-sm font-medium text-slate-700">
+                End Date <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id="att-export-end"
+                type="date"
+                required
+                min={exportStart}
+                value={exportEnd}
+                onChange={(e) => setExportEnd(e.target.value)}
+                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setExportModalOpen(false)}
+              disabled={exporting}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" loading={exporting} leftIcon={<Download className="h-4 w-4" />}>
+              Download .xlsx
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </AppShell>
   );
 }

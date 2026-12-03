@@ -1,4 +1,12 @@
-import type { UploadRowError } from '../types';
+import type {
+  AdminAttendanceExportResponse,
+  AdminAttendanceResponse,
+  AdminLeaveRecord,
+  TeacherAttendanceRecord,
+  TeacherLeaveAllocation,
+  UploadRowError,
+} from '../types';
+import { formatIST } from './date';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_UPLOAD_ROWS = 1000;
@@ -327,3 +335,307 @@ export async function exportTeachersToExcel(
   XLSX.utils.book_append_sheet(wb, ws, 'Teachers');
   XLSX.writeFile(wb, 'st_theresa_teachers.xlsx', { bookType: 'xlsx' });
 }
+
+function formatDurationCell(inIso: string | null | undefined, outIso: string | null | undefined): string {
+  if (!inIso || !outIso) return '';
+  const mins = Math.max(0, Math.round((Date.parse(outIso) - Date.parse(inIso)) / 60000));
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return hrs === 0 ? `${rem}m` : `${hrs}h ${rem}m`;
+}
+
+export async function exportDailyAttendanceToExcel(data: AdminAttendanceResponse) {
+  const XLSX = await getXlsx();
+  const headers = [
+    'Date',
+    'Teacher Name',
+    'Role',
+    'Phone',
+    'Status',
+    'Mode',
+    'Punch In (IST)',
+    'Punch In Location',
+    'In Distance (m)',
+    'Punch Out (IST)',
+    'Punch Out Location',
+    'Out Distance (m)',
+    'Duration',
+    'WFH Note',
+  ];
+  const rows = data.items.map((row) => {
+    const rec = row.record;
+    const status = rec
+      ? rec.mode === 'CAMPUS'
+        ? 'Present (Campus)'
+        : 'Present (WFH)'
+      : row.onApprovedLeave
+        ? 'Approved Leave'
+        : 'Not Punched';
+    return [
+      data.date,
+      row.name,
+      row.roleLabelName ?? '',
+      row.phone,
+      status,
+      rec?.mode ?? '',
+      rec ? formatIST(rec.punchInAt) : '',
+      rec?.punchInLocationName ?? '',
+      rec?.punchInDistanceM ?? '',
+      rec?.punchOutAt ? formatIST(rec.punchOutAt) : '',
+      rec?.punchOutLocationName ?? '',
+      rec?.punchOutDistanceM ?? '',
+      rec ? formatDurationCell(rec.punchInAt, rec.punchOutAt) : '',
+      rec?.wfhNote ?? '',
+    ];
+  });
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  ws['!cols'] = [
+    { wch: 12 },
+    { wch: 24 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 10 },
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 14 },
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 14 },
+    { wch: 10 },
+    { wch: 30 },
+  ];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, `Attendance ${data.date}`.slice(0, 31));
+  XLSX.writeFile(wb, `st_theresa_attendance_${data.date}.xlsx`, { bookType: 'xlsx' });
+}
+
+export async function exportAttendanceRangeToExcel(data: AdminAttendanceExportResponse) {
+  const XLSX = await getXlsx();
+  const summaryHeaders = [
+    'Teacher Name',
+    'Role',
+    'Phone',
+    'Total Punched Days',
+    'Campus Days',
+    'WFH Days',
+    'Missing Punch-Out',
+    'Approved Leave Days (Range)',
+  ];
+  const summaryRows = data.teachers.map((t) => [
+    t.name,
+    t.roleLabelName ?? '',
+    t.phone,
+    t.totalPunchedDays,
+    t.campusDays,
+    t.wfhDays,
+    t.missingPunchOutDays,
+    t.approvedLeaveDaysInRange,
+  ]);
+  const summaryWs = XLSX.utils.aoa_to_sheet([
+    [`Attendance Summary (${data.startDate} to ${data.endDate})`],
+    [],
+    summaryHeaders,
+    ...summaryRows,
+  ]);
+  summaryWs['!cols'] = [
+    { wch: 24 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 12 },
+    { wch: 18 },
+    { wch: 24 },
+  ];
+
+  const logHeaders = [
+    'Date',
+    'Teacher Name',
+    'Role',
+    'Phone',
+    'Mode',
+    'Punch In (IST)',
+    'Punch In Location',
+    'In Distance (m)',
+    'Punch Out (IST)',
+    'Punch Out Location',
+    'Out Distance (m)',
+    'Duration',
+    'WFH Note',
+  ];
+  const logRows = data.logs.map((r) => [
+    r.attendanceDate,
+    r.teacherName,
+    r.roleLabelName ?? '',
+    r.teacherPhone,
+    r.mode,
+    formatIST(r.punchInAt),
+    r.punchInLocationName ?? '',
+    r.punchInDistanceM ?? '',
+    r.punchOutAt ? formatIST(r.punchOutAt) : '',
+    r.punchOutLocationName ?? '',
+    r.punchOutDistanceM ?? '',
+    formatDurationCell(r.punchInAt, r.punchOutAt),
+    r.wfhNote ?? '',
+  ]);
+  const logWs = XLSX.utils.aoa_to_sheet([logHeaders, ...logRows]);
+  logWs['!cols'] = [
+    { wch: 12 },
+    { wch: 24 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 10 },
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 14 },
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 14 },
+    { wch: 10 },
+    { wch: 30 },
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, summaryWs, 'Summary');
+  XLSX.utils.book_append_sheet(wb, logWs, 'Punch Logs');
+  XLSX.writeFile(
+    wb,
+    `st_theresa_attendance_${data.startDate}_to_${data.endDate}.xlsx`,
+    { bookType: 'xlsx' }
+  );
+}
+
+export async function exportMyAttendanceToExcel(
+  teacherName: string,
+  records: TeacherAttendanceRecord[]
+) {
+  const XLSX = await getXlsx();
+  const headers = [
+    'Date',
+    'Mode',
+    'Punch In (IST)',
+    'Punch In Location',
+    'In Distance (m)',
+    'Punch Out (IST)',
+    'Punch Out Location',
+    'Out Distance (m)',
+    'Duration',
+    'WFH Note',
+  ];
+  const rows = records.map((r) => [
+    r.attendanceDate,
+    r.mode,
+    formatIST(r.punchInAt),
+    r.punchInLocationName ?? '',
+    r.punchInDistanceM ?? '',
+    r.punchOutAt ? formatIST(r.punchOutAt) : '',
+    r.punchOutLocationName ?? '',
+    r.punchOutDistanceM ?? '',
+    formatDurationCell(r.punchInAt, r.punchOutAt),
+    r.wfhNote ?? '',
+  ]);
+  const ws = XLSX.utils.aoa_to_sheet([
+    [`Attendance History - ${teacherName}`],
+    [],
+    headers,
+    ...rows,
+  ]);
+  ws['!cols'] = [
+    { wch: 12 },
+    { wch: 10 },
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 14 },
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 14 },
+    { wch: 10 },
+    { wch: 30 },
+  ];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'My Attendance');
+  XLSX.writeFile(wb, 'my_attendance.xlsx', { bookType: 'xlsx' });
+}
+
+export async function exportAdminLeavesToExcel(
+  requests: AdminLeaveRecord[],
+  allocations: TeacherLeaveAllocation[]
+) {
+  const XLSX = await getXlsx();
+  const reqHeaders = [
+    'Teacher Name',
+    'Role',
+    'Phone',
+    'Start Date',
+    'End Date',
+    'Days',
+    'Status',
+    'Teacher Reason',
+    'Admin Note',
+    'Applied At (IST)',
+    'Reviewed At (IST)',
+  ];
+  const reqRows = requests.map((l) => [
+    l.teacherName,
+    l.roleLabelName ?? '',
+    l.teacherPhone,
+    l.startDate,
+    l.endDate,
+    l.daysCount,
+    l.status,
+    l.reason ?? '',
+    l.adminReason ?? '',
+    formatIST(l.createdAt),
+    l.reviewedAt ? formatIST(l.reviewedAt) : '',
+  ]);
+  const reqWs = XLSX.utils.aoa_to_sheet([reqHeaders, ...reqRows]);
+  reqWs['!cols'] = [
+    { wch: 24 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 8 },
+    { wch: 12 },
+    { wch: 30 },
+    { wch: 30 },
+    { wch: 22 },
+    { wch: 22 },
+  ];
+
+  const allocHeaders = [
+    'Teacher Name',
+    'Role',
+    'Phone',
+    'Allocated Days',
+    'Approved Used',
+    'Pending',
+    'Available',
+  ];
+  const allocRows = allocations.map((a) => [
+    a.name,
+    a.roleLabelName ?? '',
+    a.phone,
+    a.allocatedDays,
+    a.approvedUsedDays,
+    a.pendingDays,
+    a.availableDays,
+  ]);
+  const allocWs = XLSX.utils.aoa_to_sheet([allocHeaders, ...allocRows]);
+  allocWs['!cols'] = [
+    { wch: 24 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 10 },
+    { wch: 12 },
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, reqWs, 'Leave Requests');
+  XLSX.utils.book_append_sheet(wb, allocWs, 'Leave Balances');
+  XLSX.writeFile(wb, 'st_theresa_teacher_leaves.xlsx', { bookType: 'xlsx' });
+}
+

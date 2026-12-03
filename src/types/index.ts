@@ -493,3 +493,27 @@ export interface AdminAttendanceResponse {
   items: AdminTeacherAttendanceRow[];
 }
 
+export interface AdminAttendanceExportResponse {
+  startDate: string;
+  endDate: string;
+  teachers: Array<{
+    teacherId: string;
+    name: string;
+    phone: string;
+    roleLabelName: string | null;
+    campusDays: number;
+    wfhDays: number;
+    totalPunchedDays: number;
+    missingPunchOutDays: number;
+    approvedLeaveDaysInRange: number;
+  }>;
+  logs: Array<
+    TeacherAttendanceRecord & {
+      teacherName: string;
+      teacherPhone: string;
+      roleLabelName: string | null;
+    }
+  >;
+}
+
+

@@ -1,6 +1,7 @@
 import {
   type AccountStatus,
   type AdminActionLog,
+  type AdminAttendanceExportResponse,
   type AdminAttendanceResponse,
   type AdminLeaveRecord,
   type AdminStats,
@@ -2909,4 +2910,67 @@ export async function apiPunchOutAttendance(input: {
   localStorage.setItem(MOCK_ATTENDANCE_KEY, JSON.stringify(list));
   return rec;
 }
+
+export async function apiExportAdminAttendance(
+  startDate: string,
+  endDate: string
+): Promise<AdminAttendanceExportResponse> {
+  const { db } = requireSession(['ADMIN']);
+  const recs = loadMockAttendance().filter(
+    (r) => r.attendanceDate >= startDate && r.attendanceDate <= endDate
+  );
+  const leaves = loadMockLeaves().filter(
+    (l) => l.status === 'APPROVED' && !(l.endDate < startDate || l.startDate > endDate)
+  );
+  const rangeStartMs = Date.parse(`${startDate}T00:00:00Z`);
+  const rangeEndMs = Date.parse(`${endDate}T00:00:00Z`);
+
+  const teachers = db.teachers.map((t) => {
+    const u = db.users.find((x) => x.id === t.userId);
+    const role = db.roleLabels.find((r) => r.id === t.roleLabelId);
+    const tRecs = recs.filter((r) => r.teacherId === t.id);
+    const campusDays = tRecs.filter((r) => r.mode === 'CAMPUS').length;
+    const wfhDays = tRecs.filter((r) => r.mode === 'WFH').length;
+    const missingPunchOutDays = tRecs.filter((r) => !r.punchOutAt).length;
+    let approvedLeaveDaysInRange = 0;
+    for (const l of leaves.filter((x) => x.teacherId === t.id)) {
+      const sMs = Math.max(rangeStartMs, Date.parse(`${l.startDate}T00:00:00Z`));
+      const eMs = Math.min(rangeEndMs, Date.parse(`${l.endDate}T00:00:00Z`));
+      if (eMs >= sMs) {
+        approvedLeaveDaysInRange += Math.floor((eMs - sMs) / 86_400_000) + 1;
+      }
+    }
+    return {
+      teacherId: t.id,
+      name: t.name,
+      phone: u?.phone ?? '',
+      roleLabelName: role?.name ?? null,
+      campusDays,
+      wfhDays,
+      totalPunchedDays: tRecs.length,
+      missingPunchOutDays,
+      approvedLeaveDaysInRange,
+    };
+  });
+
+  const logs = recs
+    .map((r) => {
+      const t = db.teachers.find((x) => x.id === r.teacherId);
+      const u = db.users.find((x) => x.id === r.userId);
+      const role = db.roleLabels.find((rl) => rl.id === t?.roleLabelId);
+      return {
+        ...r,
+        teacherName: t?.name ?? 'Teacher',
+        teacherPhone: u?.phone ?? '',
+        roleLabelName: role?.name ?? null,
+      };
+    })
+    .sort((a, b) => {
+      const dCmp = b.attendanceDate.localeCompare(a.attendanceDate);
+      return dCmp !== 0 ? dCmp : a.teacherName.localeCompare(b.teacherName);
+    });
+
+  return { startDate, endDate, teachers, logs };
+}
+
 

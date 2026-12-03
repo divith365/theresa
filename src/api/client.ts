@@ -1,6 +1,7 @@
 import * as mock from '../mock/store';
 import type {
   AdminActionLog,
+  AdminAttendanceExportResponse,
   AdminAttendanceResponse,
   AdminLeaveRecord,
   AdminStats,
@@ -732,6 +733,17 @@ export const api = {
     if (USE_MOCK) return runMock(() => mock.apiGetAdminAttendance(date));
     const qs = date ? `?date=${encodeURIComponent(date)}` : '';
     return http<AdminAttendanceResponse>(`/api/v1/admin/attendance${qs}`);
+  },
+
+  exportAdminAttendance: (
+    startDate: string,
+    endDate: string
+  ): Promise<AdminAttendanceExportResponse> => {
+    if (USE_MOCK) return runMock(() => mock.apiExportAdminAttendance(startDate, endDate));
+    const qs = new URLSearchParams({ startDate, endDate });
+    return http<AdminAttendanceExportResponse>(
+      `/api/v1/admin/attendance/export?${qs.toString()}`
+    );
   },
 
   getMyAttendance: (): Promise<TeacherAttendanceState> =>

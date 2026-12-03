@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarCheck2, Check, Edit3, ShieldAlert, Users, X } from 'lucide-react';
+import { CalendarCheck2, Check, Download, Edit3, ShieldAlert, Users, X } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
@@ -12,6 +12,7 @@ import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/St
 import { useToast } from '../../context/ToastContext';
 import type { AdminLeaveRecord, LeaveStatus, TeacherLeaveAllocation } from '../../types';
 import { formatISTShort } from '../../utils/date';
+import { exportAdminLeavesToExcel } from '../../utils/excel';
 
 type PageTab = 'requests' | 'allocations';
 
@@ -45,6 +46,7 @@ export function AdminLeavesPage() {
   const modulesQuery = useModuleSettings();
   const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
   const [enablingModule, setEnablingModule] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const todayQuery = useQuery({
     queryKey: queryKeys.todayLeaves,
@@ -60,6 +62,22 @@ export function AdminLeavesPage() {
     queryKey: queryKeys.adminLeaveAllocations,
     queryFn: () => api.getAdminLeaveAllocations(),
   });
+
+  const handleExportLeaves = async () => {
+    setExporting(true);
+    try {
+      const [allRequests, allAllocs] = await Promise.all([
+        api.getAdminLeaves('ALL'),
+        api.getAdminLeaveAllocations(),
+      ]);
+      await exportAdminLeavesToExcel(allRequests, allAllocs);
+      showToast('Exported leave requests and balances to .xlsx.');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Export failed.', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const handleEnableLeaveModule = async () => {
     setEnablingModule(true);
@@ -137,6 +155,17 @@ export function AdminLeavesPage() {
       subtitle="Approve/decline requests & allocate leave days"
       showBack
       backTo="/admin"
+      headerRight={
+        <Button
+          size="sm"
+          variant="outline"
+          loading={exporting}
+          leftIcon={<Download className="h-4 w-4" />}
+          onClick={() => void handleExportLeaves()}
+        >
+          Export .xlsx
+        </Button>
+      }
     >
       <div className="space-y-5">
         {!modulesQuery.isLoading && !leaveEnabled && (

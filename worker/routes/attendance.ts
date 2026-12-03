@@ -391,6 +391,123 @@ export async function handleAttendanceRoutes(
     }
   }
 
+  // Admin: export attendance summary & punch logs for a date range
+  if (path === '/api/v1/admin/attendance/export' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const url = new URL(request.url);
+    const today = getISTTodayDateKey();
+    const defaultStart = `${today.slice(0, 7)}-01`;
+    const rawStart = (url.searchParams.get('startDate') ?? '').trim();
+    const rawEnd = (url.searchParams.get('endDate') ?? '').trim();
+    const startDate = /^\d{4}-\d{2}-\d{2}$/.test(rawStart) ? rawStart : defaultStart;
+    const endDate = /^\d{4}-\d{2}-\d{2}$/.test(rawEnd) ? rawEnd : today;
+    if (endDate < startDate) {
+      throw new HttpError(400, 'End date cannot be earlier than start date.');
+    }
+    const rangeDays =
+      Math.floor((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000) + 1;
+    if (rangeDays > 366) {
+      throw new HttpError(400, 'Export date range cannot exceed 366 days.');
+    }
+
+    const [teachersRes, attRes, leavesRes] = await Promise.all([
+      env.DB.prepare(
+        `SELECT t.id AS teacher_id, t.user_id, t.name, u.phone, r.name AS role_label_name
+         FROM teachers t
+         JOIN users u ON u.id = t.user_id
+         LEFT JOIN role_labels r ON r.id = t.role_label_id
+         WHERE u.is_active = 1
+         ORDER BY t.name ASC`
+      ).all<{
+        teacher_id: string;
+        user_id: string;
+        name: string;
+        phone: string;
+        role_label_name: string | null;
+      }>(),
+      env.DB.prepare(
+        `SELECT * FROM teacher_attendance
+         WHERE attendance_date >= ? AND attendance_date <= ?
+         ORDER BY attendance_date DESC, created_at DESC`
+      )
+        .bind(startDate, endDate)
+        .all<AttendanceDbRow>(),
+      env.DB.prepare(
+        `SELECT teacher_id, start_date, end_date FROM teacher_leaves
+         WHERE status = 'APPROVED' AND NOT (end_date < ? OR start_date > ?)`
+      )
+        .bind(startDate, endDate)
+        .all<{ teacher_id: string; start_date: string; end_date: string }>(),
+    ]);
+
+    const teacherById = new Map(teachersRes.results.map((t) => [t.teacher_id, t]));
+    const summaryMap = new Map<
+      string,
+      {
+        campusDays: number;
+        wfhDays: number;
+        totalPunchedDays: number;
+        missingPunchOutDays: number;
+        approvedLeaveDaysInRange: number;
+      }
+    >();
+    for (const t of teachersRes.results) {
+      summaryMap.set(t.teacher_id, {
+        campusDays: 0,
+        wfhDays: 0,
+        totalPunchedDays: 0,
+        missingPunchOutDays: 0,
+        approvedLeaveDaysInRange: 0,
+      });
+    }
+
+    for (const r of attRes.results) {
+      const s = summaryMap.get(r.teacher_id);
+      if (!s) continue;
+      s.totalPunchedDays += 1;
+      if (r.mode === 'CAMPUS') s.campusDays += 1;
+      else s.wfhDays += 1;
+      if (!r.punch_out_at) s.missingPunchOutDays += 1;
+    }
+
+    const rangeStartMs = Date.parse(`${startDate}T00:00:00Z`);
+    const rangeEndMs = Date.parse(`${endDate}T00:00:00Z`);
+    for (const l of leavesRes.results) {
+      const s = summaryMap.get(l.teacher_id);
+      if (!s) continue;
+      const lStartMs = Math.max(rangeStartMs, Date.parse(`${l.start_date}T00:00:00Z`));
+      const lEndMs = Math.min(rangeEndMs, Date.parse(`${l.end_date}T00:00:00Z`));
+      if (lEndMs >= lStartMs) {
+        s.approvedLeaveDaysInRange += Math.floor((lEndMs - lStartMs) / 86_400_000) + 1;
+      }
+    }
+
+    const teachers = teachersRes.results.map((t) => ({
+      teacherId: t.teacher_id,
+      name: t.name,
+      phone: t.phone,
+      roleLabelName: t.role_label_name,
+      ...(summaryMap.get(t.teacher_id)!),
+    }));
+
+    const logs = attRes.results
+      .map((r) => {
+        const t = teacherById.get(r.teacher_id);
+        return {
+          ...mapAttendanceRecord(r),
+          teacherName: t?.name ?? 'Teacher',
+          teacherPhone: t?.phone ?? '',
+          roleLabelName: t?.role_label_name ?? null,
+        };
+      })
+      .sort((a, b) => {
+        const dCmp = b.attendanceDate.localeCompare(a.attendanceDate);
+        return dCmp !== 0 ? dCmp : a.teacherName.localeCompare(b.teacherName);
+      });
+
+    return json({ startDate, endDate, teachers, logs });
+  }
+
   // Admin: daily attendance roster
   if (path === '/api/v1/admin/attendance' && method === 'GET') {
     await requireAuth(request, env, ['ADMIN']);

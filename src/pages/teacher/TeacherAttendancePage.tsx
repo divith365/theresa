@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
   Clock,
+  Download,
   Home,
   LocateFixed,
   LogIn,
@@ -16,9 +17,11 @@ import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import type { AttendanceLocation, AttendanceMode } from '../../types';
 import { formatISTShort } from '../../utils/date';
+import { exportMyAttendanceToExcel } from '../../utils/excel';
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371000;
@@ -69,6 +72,7 @@ function formatDuration(inIso: string, outIso: string | null): string | null {
 }
 
 export function TeacherAttendancePage() {
+  const { session } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
@@ -239,6 +243,18 @@ export function TeacherAttendancePage() {
       subtitle="Geo-fence campus punch & Work From Home"
       showBack
       backTo="/teacher"
+      headerRight={
+        attendanceEnabled && history.length > 0 ? (
+          <Button
+            size="sm"
+            variant="outline"
+            leftIcon={<Download className="h-4 w-4" />}
+            onClick={() => void exportMyAttendanceToExcel(session?.name ?? 'Teacher', history)}
+          >
+            Export
+          </Button>
+        ) : undefined
+      }
     >
       {modulesQuery.isLoading ? (
         <LoadingSkeleton rows={3} />
