@@ -443,7 +443,6 @@ export function StudentFeePage() {
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
         title="Upload Fee Receipt"
-        subtitle="Images are automatically compressed to WebP before upload"
         maxWidthClass="max-w-md"
       >
         <form onSubmit={(e) => void handleUploadSubmit(e)} className="space-y-4">
@@ -529,7 +528,7 @@ export function StudentFeePage() {
               <Upload className="h-4 w-4 text-teal-700" />
               <span>
                 {compressing
-                  ? 'Compressing image to WebP...'
+                  ? 'Preparing receipt...'
                   : file
                     ? 'Change Receipt File'
                     : 'Choose Screenshot / Photo / PDF'}
