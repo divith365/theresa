@@ -33,7 +33,7 @@ export function AdminLeavesPage() {
   // Review modal state
   const [reviewTarget, setReviewTarget] = useState<{
     leave: AdminLeaveRecord;
-    action: 'approve' | 'decline';
+    action: 'approve' | 'decline' | 'cancel';
   } | null>(null);
   const [reviewReason, setReviewReason] = useState('');
   const [reviewing, setReviewing] = useState(false);
@@ -93,7 +93,7 @@ export function AdminLeavesPage() {
     }
   };
 
-  const openReview = (leave: AdminLeaveRecord, action: 'approve' | 'decline') => {
+  const openReview = (leave: AdminLeaveRecord, action: 'approve' | 'decline' | 'cancel') => {
     setReviewTarget({ leave, action });
     setReviewReason('');
   };
@@ -106,9 +106,15 @@ export function AdminLeavesPage() {
       if (reviewTarget.action === 'approve') {
         await api.approveLeave(reviewTarget.leave.id, reviewReason.trim() || undefined);
         showToast(`Approved leave for ${reviewTarget.leave.teacherName}.`);
-      } else {
+      } else if (reviewTarget.action === 'decline') {
         await api.declineLeave(reviewTarget.leave.id, reviewReason.trim() || undefined);
         showToast(`Declined leave for ${reviewTarget.leave.teacherName}.`, 'info');
+      } else {
+        await api.adminCancelLeave(reviewTarget.leave.id, reviewReason.trim() || undefined);
+        showToast(
+          `Cancelled leave for ${reviewTarget.leave.teacherName} and restored leave balance.`,
+          'info'
+        );
       }
       void queryClient.invalidateQueries({ queryKey: ['leaves'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
@@ -351,6 +357,19 @@ export function AdminLeavesPage() {
                         </Button>
                       </div>
                     )}
+
+                    {leave.status === 'APPROVED' && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          leftIcon={<X className="h-4 w-4 text-rose-600" />}
+                          onClick={() => openReview(leave, 'cancel')}
+                        >
+                          Cancel Approved Leave
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -418,11 +437,17 @@ export function AdminLeavesPage() {
         )}
       </div>
 
-      {/* Approve / Decline Modal (reason optional) */}
+      {/* Approve / Decline / Cancel Modal (reason optional) */}
       <Modal
         open={reviewTarget !== null}
         onClose={() => setReviewTarget(null)}
-        title={reviewTarget?.action === 'approve' ? 'Approve Leave Request' : 'Decline Leave Request'}
+        title={
+          reviewTarget?.action === 'approve'
+            ? 'Approve Leave Request'
+            : reviewTarget?.action === 'decline'
+              ? 'Decline Leave Request'
+              : 'Cancel Approved Leave'
+        }
         subtitle={
           reviewTarget
             ? `${reviewTarget.leave.teacherName} · ${reviewTarget.leave.daysCount} day(s) (${reviewTarget.leave.startDate} to ${reviewTarget.leave.endDate})`
@@ -432,6 +457,13 @@ export function AdminLeavesPage() {
       >
         {reviewTarget && (
           <form onSubmit={(e) => void handleReviewConfirm(e)} className="space-y-4">
+            {reviewTarget.action === 'cancel' && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                Cancelling this leave will restore{' '}
+                <strong>{reviewTarget.leave.daysCount} day(s)</strong> back to{' '}
+                {reviewTarget.leave.teacherName}&apos;s available leave balance.
+              </div>
+            )}
             <div>
               <label htmlFor="admin-leave-reason" className="mb-1 block text-sm font-medium text-slate-700">
                 Reason / Note (Optional)
@@ -454,14 +486,18 @@ export function AdminLeavesPage() {
                 onClick={() => setReviewTarget(null)}
                 disabled={reviewing}
               >
-                Cancel
+                Close
               </Button>
               <Button
                 type="submit"
                 variant={reviewTarget.action === 'approve' ? 'primary' : 'danger'}
                 loading={reviewing}
               >
-                {reviewTarget.action === 'approve' ? 'Confirm Approve' : 'Confirm Decline'}
+                {reviewTarget.action === 'approve'
+                  ? 'Confirm Approve'
+                  : reviewTarget.action === 'decline'
+                    ? 'Confirm Decline'
+                    : 'Confirm Cancel Leave'}
               </Button>
             </div>
           </form>

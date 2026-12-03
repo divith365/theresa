@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Clock,
   Download,
   Edit3,
   Home,
@@ -20,7 +21,12 @@ import { Input } from '../../components/ui/Input';
 import { ConfirmDialog, Modal } from '../../components/ui/Modal';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useToast } from '../../context/ToastContext';
-import type { AttendanceLocation } from '../../types';
+import type {
+  AdminTeacherAttendanceRow,
+  AttendanceLocation,
+  AttendanceMode,
+  TeacherAttendanceRecord,
+} from '../../types';
 import { formatISTShort, getISTDateKey } from '../../utils/date';
 import {
   exportAttendanceRangeToExcel,
@@ -28,6 +34,18 @@ import {
 } from '../../utils/excel';
 
 type PageTab = 'daily' | 'geofence';
+
+function toISTTimeInput(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+}
 
 export function AdminAttendancePage() {
   const { showToast } = useToast();
@@ -61,6 +79,20 @@ export function AdminAttendancePage() {
   const [wfhSearch, setWfhSearch] = useState('');
   const [selectedWfhIds, setSelectedWfhIds] = useState<string[]>([]);
   const [updatingWfh, setUpdatingWfh] = useState(false);
+
+  // Admin mark / adjust / delete attendance state
+  const [attModalTarget, setAttModalTarget] = useState<{
+    row: AdminTeacherAttendanceRow;
+    record: TeacherAttendanceRecord | null;
+  } | null>(null);
+  const [attMode, setAttMode] = useState<AttendanceMode>('CAMPUS');
+  const [attInTime, setAttInTime] = useState('');
+  const [attOutTime, setAttOutTime] = useState('');
+  const [attLocationId, setAttLocationId] = useState('');
+  const [attNote, setAttNote] = useState('');
+  const [savingAtt, setSavingAtt] = useState(false);
+  const [deleteAttTarget, setDeleteAttTarget] = useState<AdminTeacherAttendanceRow | null>(null);
+  const [deletingAtt, setDeletingAtt] = useState(false);
 
   const modulesQuery = useModuleSettings();
   const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
@@ -306,6 +338,84 @@ export function AdminAttendancePage() {
     }
   };
 
+  const openAttModal = (row: AdminTeacherAttendanceRow) => {
+    const rec = row.record;
+    setAttModalTarget({ row, record: rec });
+    if (rec) {
+      setAttMode(rec.mode);
+      setAttInTime(toISTTimeInput(rec.punchInAt));
+      setAttOutTime(toISTTimeInput(rec.punchOutAt));
+      setAttLocationId(rec.punchInLocationId ?? '');
+      setAttNote(rec.wfhNote ?? '');
+    } else {
+      setAttMode('CAMPUS');
+      setAttInTime(toISTTimeInput(new Date().toISOString()) || '09:00');
+      setAttOutTime('');
+      setAttLocationId(locations.find((l) => l.isActive)?.id ?? '');
+      setAttNote('');
+    }
+  };
+
+  const handleSaveAtt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!attModalTarget) return;
+    if (!attInTime) {
+      showToast('Punch In time is required.', 'error');
+      return;
+    }
+    if (attOutTime && attOutTime < attInTime) {
+      showToast('Punch Out time cannot be earlier than Punch In time.', 'error');
+      return;
+    }
+    setSavingAtt(true);
+    try {
+      if (attModalTarget.record) {
+        await api.adminAdjustAttendance(attModalTarget.record.id, {
+          mode: attMode,
+          punchInTime: attInTime,
+          punchOutTime: attOutTime || null,
+          locationId: attMode === 'CAMPUS' ? attLocationId || null : null,
+          note: attNote.trim() || null,
+        });
+        showToast(`Updated attendance for ${attModalTarget.row.name}.`);
+      } else {
+        await api.adminMarkAttendance({
+          teacherId: attModalTarget.row.teacherId,
+          attendanceDate: date,
+          mode: attMode,
+          punchInTime: attInTime,
+          punchOutTime: attOutTime || null,
+          locationId: attMode === 'CAMPUS' ? attLocationId || null : null,
+          note: attNote.trim() || null,
+        });
+        showToast(`Marked attendance for ${attModalTarget.row.name}.`);
+      }
+      void queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      setAttModalTarget(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to save attendance.', 'error');
+    } finally {
+      setSavingAtt(false);
+    }
+  };
+
+  const handleDeleteAtt = async () => {
+    if (!deleteAttTarget?.record) return;
+    setDeletingAtt(true);
+    try {
+      await api.adminDeleteAttendance(deleteAttTarget.record.id);
+      void queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast(`Deleted attendance punch for ${deleteAttTarget.name}.`, 'info');
+      setDeleteAttTarget(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to delete punch.', 'error');
+    } finally {
+      setDeletingAtt(false);
+    }
+  };
+
   return (
     <AppShell
       title="Teacher Attendance"
@@ -462,23 +572,59 @@ export function AdminAttendancePage() {
                           </p>
                           {row.record && (
                             <p className="text-xs text-slate-600">
-                              In: {formatISTShort(row.record.punchInAt)} (
-                              {row.record.punchInLocationName || row.record.mode}
-                              {row.record.punchInDistanceM !== null
-                                ? ` · ${row.record.punchInDistanceM}m`
-                                : ''}
-                              )
-                              {row.record.punchOutAt
-                                ? ` · Out: ${formatISTShort(row.record.punchOutAt)} (${
-                                    row.record.punchOutLocationName || row.record.mode
+                              In: {formatISTShort(row.record.punchInAt)}
+                              {row.record.mode === 'CAMPUS' && row.record.punchInLocationName
+                                ? ` (${row.record.punchInLocationName}${
+                                    row.record.punchInDistanceM !== null
+                                      ? ` · ${row.record.punchInDistanceM}m`
+                                      : ''
                                   })`
+                                : ''}
+                              {row.record.punchOutAt
+                                ? ` · Out: ${formatISTShort(row.record.punchOutAt)}${
+                                    row.record.mode === 'CAMPUS' && row.record.punchOutLocationName
+                                      ? ` (${row.record.punchOutLocationName})`
+                                      : ''
+                                  }`
                                 : ''}
                             </p>
                           )}
                           {row.record?.wfhNote && (
                             <p className="text-xs text-slate-500">
-                              WFH Note: {row.record.wfhNote}
+                              Note: {row.record.wfhNote}
                             </p>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          {row.record ? (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                leftIcon={<Edit3 className="h-3.5 w-3.5" />}
+                                onClick={() => openAttModal(row)}
+                              >
+                                Adjust
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                leftIcon={<Trash2 className="h-3.5 w-3.5" />}
+                                onClick={() => setDeleteAttTarget(row)}
+                              >
+                                Delete
+                              </Button>
+                            </>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              leftIcon={<Clock className="h-3.5 w-3.5" />}
+                              onClick={() => openAttModal(row)}
+                            >
+                              Mark Punch
+                            </Button>
                           )}
                         </div>
                       </div>
@@ -933,6 +1079,145 @@ export function AdminAttendancePage() {
           </div>
         </form>
       </Modal>
+
+      {/* Mark / Adjust Teacher Attendance Modal */}
+      <Modal
+        open={attModalTarget !== null}
+        onClose={() => setAttModalTarget(null)}
+        title={attModalTarget?.record ? 'Adjust Teacher Attendance' : 'Mark Attendance for Teacher'}
+        subtitle={
+          attModalTarget ? `${attModalTarget.row.name} · ${date} (IST)` : undefined
+        }
+        maxWidthClass="max-w-md"
+      >
+        {attModalTarget && (
+          <form onSubmit={(e) => void handleSaveAtt(e)} className="space-y-4">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setAttMode('CAMPUS')}
+                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors ${
+                  attMode === 'CAMPUS'
+                    ? 'border-teal-700 bg-teal-50 text-teal-800'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <MapPin className="h-4 w-4" />
+                Campus
+              </button>
+              <button
+                type="button"
+                onClick={() => setAttMode('WFH')}
+                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors ${
+                  attMode === 'WFH'
+                    ? 'border-teal-700 bg-teal-50 text-teal-800'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <Home className="h-4 w-4" />
+                WFH
+              </button>
+            </div>
+
+            {attMode === 'CAMPUS' && locations.length > 0 && (
+              <div>
+                <label htmlFor="admin-att-loc" className="mb-1 block text-sm font-medium text-slate-700">
+                  Campus Location (Optional)
+                </label>
+                <select
+                  id="admin-att-loc"
+                  value={attLocationId}
+                  onChange={(e) => setAttLocationId(e.target.value)}
+                  className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
+                >
+                  <option value="">Campus (Marked/Adjusted by Admin)</option>
+                  {locations.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="admin-att-in" className="mb-1 block text-sm font-medium text-slate-700">
+                  Punch In Time (IST) <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  id="admin-att-in"
+                  type="time"
+                  required
+                  value={attInTime}
+                  onChange={(e) => setAttInTime(e.target.value)}
+                  className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label htmlFor="admin-att-out" className="block text-sm font-medium text-slate-700">
+                    Punch Out (IST)
+                  </label>
+                  {attOutTime && (
+                    <button
+                      type="button"
+                      onClick={() => setAttOutTime('')}
+                      className="text-xs font-semibold text-teal-700 hover:underline"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="admin-att-out"
+                  type="time"
+                  value={attOutTime}
+                  onChange={(e) => setAttOutTime(e.target.value)}
+                  className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
+                />
+              </div>
+            </div>
+
+            <Input
+              label="Note (Optional)"
+              maxLength={250}
+              value={attNote}
+              onChange={(e) => setAttNote(e.target.value)}
+              placeholder="e.g., GPS issue / marked by admin"
+            />
+
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setAttModalTarget(null)}
+                disabled={savingAtt}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" loading={savingAtt}>
+                {attModalTarget.record ? 'Save Changes' : 'Save Attendance'}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={deleteAttTarget !== null}
+        onClose={() => setDeleteAttTarget(null)}
+        onConfirm={() => void handleDeleteAtt()}
+        title="Delete Attendance Punch"
+        description={
+          deleteAttTarget
+            ? `Delete ${deleteAttTarget.name}'s attendance punch for ${date}? They will be marked as Not Punched and can punch again if needed.`
+            : ''
+        }
+        confirmLabel="Delete Punch"
+        loading={deletingAtt}
+      />
     </AppShell>
   );
 }

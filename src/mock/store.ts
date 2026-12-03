@@ -2548,6 +2548,20 @@ export async function apiDeclineLeave(id: string, reason?: string): Promise<void
   localStorage.setItem(MOCK_LEAVES_KEY, JSON.stringify(list));
 }
 
+export async function apiAdminCancelLeave(id: string, reason?: string): Promise<void> {
+  requireSession(['ADMIN']);
+  const list = loadMockLeaves();
+  const item = list.find((l) => l.id === id);
+  if (!item || (item.status !== 'APPROVED' && item.status !== 'PENDING')) {
+    throw new ApiError(400, 'Only approved or pending leaves can be cancelled.');
+  }
+  item.status = 'CANCELLED';
+  if (reason?.trim()) item.adminReason = reason.trim();
+  item.reviewedAt = new Date().toISOString();
+  item.updatedAt = item.reviewedAt;
+  localStorage.setItem(MOCK_LEAVES_KEY, JSON.stringify(list));
+}
+
 // Mock Module Settings & Teacher Attendance (for VITE_USE_MOCK=true)
 const MOCK_MODULE_SETTINGS_KEY = 'theresa_mock_module_settings_v1';
 const MOCK_ATT_LOCATIONS_KEY = 'theresa_mock_att_locations_v1';
@@ -3040,6 +3054,117 @@ export async function apiUpdateTeacherWfhPermissions(input: {
   localStorage.setItem(MOCK_WFH_PERMS_KEY, JSON.stringify(perms));
   return { ok: true, updatedCount: ids.length };
 }
+
+export async function apiAdminMarkAttendance(input: {
+  teacherId: string;
+  attendanceDate: string;
+  mode: AttendanceMode;
+  punchInTime: string;
+  punchOutTime?: string | null;
+  locationId?: string | null;
+  note?: string | null;
+}): Promise<TeacherAttendanceRecord> {
+  const { db } = requireSession(['ADMIN']);
+  const t = db.teachers.find((x) => x.id === input.teacherId);
+  if (!t) throw new ApiError(404, 'Teacher not found.');
+  const list = loadMockAttendance();
+  if (list.some((r) => r.teacherId === t.id && r.attendanceDate === input.attendanceDate)) {
+    throw new ApiError(409, 'Attendance already exists for this date.');
+  }
+  const punchInAt = new Date(`${input.attendanceDate}T${input.punchInTime}:00.000+05:30`).toISOString();
+  const punchOutAt = input.punchOutTime
+    ? new Date(`${input.attendanceDate}T${input.punchOutTime}:00.000+05:30`).toISOString()
+    : null;
+  if (punchOutAt && Date.parse(punchOutAt) < Date.parse(punchInAt)) {
+    throw new ApiError(400, 'Punch Out time cannot be earlier than Punch In time.');
+  }
+  let locName = 'Work From Home';
+  if (input.mode === 'CAMPUS') {
+    const loc = input.locationId
+      ? loadMockAttLocations().find((l) => l.id === input.locationId)
+      : null;
+    locName = loc?.name ?? 'Campus (Marked by Admin)';
+  }
+  const created: TeacherAttendanceRecord = {
+    id: uid('att'),
+    teacherId: t.id,
+    userId: t.userId,
+    attendanceDate: input.attendanceDate,
+    mode: input.mode,
+    punchInAt,
+    punchInLat: null,
+    punchInLng: null,
+    punchInAccuracy: null,
+    punchInLocationId: input.mode === 'CAMPUS' ? (input.locationId ?? null) : null,
+    punchInLocationName: locName,
+    punchInDistanceM: null,
+    punchOutAt,
+    punchOutLat: null,
+    punchOutLng: null,
+    punchOutAccuracy: null,
+    punchOutLocationId: punchOutAt && input.mode === 'CAMPUS' ? (input.locationId ?? null) : null,
+    punchOutLocationName: punchOutAt ? locName : null,
+    punchOutDistanceM: null,
+    wfhNote: input.note?.trim() || null,
+  };
+  list.unshift(created);
+  localStorage.setItem(MOCK_ATTENDANCE_KEY, JSON.stringify(list));
+  return created;
+}
+
+export async function apiAdminAdjustAttendance(
+  id: string,
+  input: {
+    mode?: AttendanceMode;
+    punchInTime?: string;
+    punchOutTime?: string | null;
+    locationId?: string | null;
+    note?: string | null;
+  }
+): Promise<TeacherAttendanceRecord> {
+  requireSession(['ADMIN']);
+  const list = loadMockAttendance();
+  const rec = list.find((r) => r.id === id);
+  if (!rec) throw new ApiError(404, 'Attendance record not found.');
+  const mode = input.mode ?? rec.mode;
+  const punchInAt = input.punchInTime
+    ? new Date(`${rec.attendanceDate}T${input.punchInTime}:00.000+05:30`).toISOString()
+    : rec.punchInAt;
+  const punchOutAt =
+    input.punchOutTime === undefined
+      ? rec.punchOutAt
+      : input.punchOutTime
+        ? new Date(`${rec.attendanceDate}T${input.punchOutTime}:00.000+05:30`).toISOString()
+        : null;
+  if (punchOutAt && Date.parse(punchOutAt) < Date.parse(punchInAt)) {
+    throw new ApiError(400, 'Punch Out time cannot be earlier than Punch In time.');
+  }
+  rec.mode = mode;
+  rec.punchInAt = punchInAt;
+  rec.punchOutAt = punchOutAt;
+  if (mode === 'WFH') {
+    rec.punchInLocationName = 'Work From Home';
+    rec.punchOutLocationName = punchOutAt ? 'Work From Home' : null;
+  } else if (input.locationId !== undefined) {
+    const loc = input.locationId
+      ? loadMockAttLocations().find((l) => l.id === input.locationId)
+      : null;
+    rec.punchInLocationId = loc?.id ?? null;
+    rec.punchInLocationName = loc?.name ?? 'Campus (Adjusted by Admin)';
+    rec.punchOutLocationId = punchOutAt ? (loc?.id ?? null) : null;
+    rec.punchOutLocationName = punchOutAt ? (loc?.name ?? 'Campus (Adjusted by Admin)') : null;
+  }
+  if (input.note !== undefined) rec.wfhNote = input.note?.trim() || null;
+  localStorage.setItem(MOCK_ATTENDANCE_KEY, JSON.stringify(list));
+  return rec;
+}
+
+export async function apiAdminDeleteAttendance(id: string): Promise<void> {
+  requireSession(['ADMIN']);
+  const list = loadMockAttendance().filter((r) => r.id !== id);
+  localStorage.setItem(MOCK_ATTENDANCE_KEY, JSON.stringify(list));
+}
+
 
 
 

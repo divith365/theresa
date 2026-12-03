@@ -708,6 +708,307 @@ export async function handleAttendanceRoutes(
     return json({ ok: true, updatedCount: targetIds.length });
   }
 
+  // Admin: mark / punch attendance on behalf of a teacher
+  if (path === '/api/v1/admin/attendance' && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{
+      teacherId?: string;
+      attendanceDate?: string;
+      mode?: string;
+      punchInTime?: string;
+      punchOutTime?: string | null;
+      locationId?: string | null;
+      note?: string | null;
+    }>(request);
+
+    const teacherId = (body.teacherId ?? '').trim();
+    if (!teacherId) throw new HttpError(400, 'Teacher is required.');
+    const teacher = await env.DB.prepare(
+      `SELECT t.id, t.user_id, t.name FROM teachers t
+       JOIN users u ON u.id = t.user_id
+       WHERE t.id = ? AND u.is_active = 1`
+    )
+      .bind(teacherId)
+      .first<{ id: string; user_id: string; name: string }>();
+    if (!teacher) throw new HttpError(404, 'Teacher not found.');
+
+    const attendanceDate = (body.attendanceDate ?? '').trim() || getISTTodayDateKey();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(attendanceDate)) {
+      throw new HttpError(400, 'Attendance date must be YYYY-MM-DD.');
+    }
+
+    const existing = await env.DB.prepare(
+      'SELECT id FROM teacher_attendance WHERE teacher_id = ? AND attendance_date = ?'
+    )
+      .bind(teacher.id, attendanceDate)
+      .first<{ id: string }>();
+    if (existing) {
+      throw new HttpError(409, 'Attendance already exists for this date. Use Adjust instead.');
+    }
+
+    const mode: AttendanceMode = body.mode === 'WFH' ? 'WFH' : 'CAMPUS';
+    const inTime = (body.punchInTime ?? '').trim();
+    if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(inTime)) {
+      throw new HttpError(400, 'Valid Punch In time (HH:MM) is required.');
+    }
+    const punchInAt = new Date(`${attendanceDate}T${inTime}:00.000+05:30`).toISOString();
+
+    let punchOutAt: string | null = null;
+    const outTime = (body.punchOutTime ?? '').trim();
+    if (outTime) {
+      if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(outTime)) {
+        throw new HttpError(400, 'Punch Out time must be HH:MM.');
+      }
+      punchOutAt = new Date(`${attendanceDate}T${outTime}:00.000+05:30`).toISOString();
+      if (Date.parse(punchOutAt) < Date.parse(punchInAt)) {
+        throw new HttpError(400, 'Punch Out time cannot be earlier than Punch In time.');
+      }
+    }
+
+    const note = (body.note ?? '').trim();
+    if (note.length > 250) {
+      throw new HttpError(400, 'Note must be 250 characters or fewer.');
+    }
+
+    let locId: string | null = null;
+    let locName = 'Work From Home';
+    if (mode === 'CAMPUS') {
+      const requestedLocId = (body.locationId ?? '').trim();
+      if (requestedLocId) {
+        const loc = await env.DB.prepare('SELECT id, name FROM attendance_locations WHERE id = ?')
+          .bind(requestedLocId)
+          .first<{ id: string; name: string }>();
+        if (loc) {
+          locId = loc.id;
+          locName = loc.name;
+        } else {
+          locName = 'Campus (Marked by Admin)';
+        }
+      } else {
+        locName = 'Campus (Marked by Admin)';
+      }
+    }
+
+    const id = uid('att');
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `INSERT INTO teacher_attendance (
+        id, teacher_id, user_id, attendance_date, mode,
+        punch_in_at, punch_in_location_id, punch_in_location_name,
+        punch_out_at, punch_out_location_id, punch_out_location_name,
+        wfh_note, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        id,
+        teacher.id,
+        teacher.user_id,
+        attendanceDate,
+        mode,
+        punchInAt,
+        locId,
+        locName,
+        punchOutAt,
+        punchOutAt ? locId : null,
+        punchOutAt ? locName : null,
+        note || null,
+        now,
+        now
+      )
+      .run();
+
+    await recordAdminAction(
+      env.DB,
+      admin.id,
+      'ATTENDANCE_MARKED_BY_ADMIN',
+      teacher.user_id,
+      teacher.name,
+      { attendanceDate, mode, punchInTime: inTime, punchOutTime: outTime || null }
+    );
+
+    const created = await env.DB.prepare('SELECT * FROM teacher_attendance WHERE id = ?')
+      .bind(id)
+      .first<AttendanceDbRow>();
+    return json(created ? mapAttendanceRecord(created) : { id }, 201);
+  }
+
+  // Admin: adjust punch time / mode / note or delete attendance punch
+  const adminAttMatch = path.match(/^\/api\/v1\/admin\/attendance\/([^/]+)$/);
+  if (adminAttMatch) {
+    const attId = decodeURIComponent(adminAttMatch[1]);
+
+    if (method === 'PATCH') {
+      const admin = await requireAuth(request, env, ['ADMIN']);
+      const existing = await env.DB.prepare(
+        `SELECT a.*, t.name AS teacher_name
+         FROM teacher_attendance a
+         JOIN teachers t ON t.id = a.teacher_id
+         WHERE a.id = ?`
+      )
+        .bind(attId)
+        .first<AttendanceDbRow & { teacher_name: string }>();
+      if (!existing) throw new HttpError(404, 'Attendance record not found.');
+
+      const body = await readJson<{
+        mode?: string;
+        punchInTime?: string;
+        punchOutTime?: string | null;
+        locationId?: string | null;
+        note?: string | null;
+      }>(request);
+
+      const mode: AttendanceMode =
+        body.mode === 'WFH' ? 'WFH' : body.mode === 'CAMPUS' ? 'CAMPUS' : existing.mode;
+
+      let punchInAt = existing.punch_in_at;
+      if (body.punchInTime !== undefined) {
+        const inTime = body.punchInTime.trim();
+        if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(inTime)) {
+          throw new HttpError(400, 'Valid Punch In time (HH:MM) is required.');
+        }
+        punchInAt = new Date(`${existing.attendance_date}T${inTime}:00.000+05:30`).toISOString();
+      }
+
+      let punchOutAt = existing.punch_out_at;
+      if (body.punchOutTime !== undefined) {
+        const outTime = (body.punchOutTime ?? '').trim();
+        if (!outTime) {
+          punchOutAt = null;
+        } else {
+          if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(outTime)) {
+            throw new HttpError(400, 'Punch Out time must be HH:MM.');
+          }
+          punchOutAt = new Date(`${existing.attendance_date}T${outTime}:00.000+05:30`).toISOString();
+        }
+      }
+
+      if (punchOutAt && Date.parse(punchOutAt) < Date.parse(punchInAt)) {
+        throw new HttpError(400, 'Punch Out time cannot be earlier than Punch In time.');
+      }
+
+      let note = existing.wfh_note;
+      if (body.note !== undefined) {
+        const trimmed = (body.note ?? '').trim();
+        if (trimmed.length > 250) {
+          throw new HttpError(400, 'Note must be 250 characters or fewer.');
+        }
+        note = trimmed || null;
+      }
+
+      let inLocId = existing.punch_in_location_id;
+      let inLocName = existing.punch_in_location_name;
+      let outLocId = existing.punch_out_location_id;
+      let outLocName = existing.punch_out_location_name;
+
+      if (mode === 'WFH') {
+        inLocId = null;
+        inLocName = 'Work From Home';
+        outLocId = null;
+        outLocName = punchOutAt ? 'Work From Home' : null;
+      } else {
+        if (body.locationId !== undefined) {
+          const reqLocId = (body.locationId ?? '').trim();
+          if (reqLocId) {
+            const loc = await env.DB.prepare('SELECT id, name FROM attendance_locations WHERE id = ?')
+              .bind(reqLocId)
+              .first<{ id: string; name: string }>();
+            if (loc) {
+              inLocId = loc.id;
+              inLocName = loc.name;
+              if (punchOutAt) {
+                outLocId = loc.id;
+                outLocName = loc.name;
+              }
+            }
+          } else {
+            inLocId = null;
+            inLocName = 'Campus (Adjusted by Admin)';
+            if (punchOutAt) {
+              outLocId = null;
+              outLocName = 'Campus (Adjusted by Admin)';
+            }
+          }
+        } else if (existing.mode === 'WFH') {
+          inLocId = null;
+          inLocName = 'Campus (Adjusted by Admin)';
+        }
+        if (!punchOutAt) {
+          outLocId = null;
+          outLocName = null;
+        } else if (!outLocName) {
+          outLocId = inLocId;
+          outLocName = inLocName || 'Campus (Adjusted by Admin)';
+        }
+      }
+
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `UPDATE teacher_attendance
+         SET mode = ?, punch_in_at = ?, punch_in_location_id = ?, punch_in_location_name = ?,
+             punch_out_at = ?, punch_out_location_id = ?, punch_out_location_name = ?,
+             wfh_note = ?, updated_at = ?
+         WHERE id = ?`
+      )
+        .bind(
+          mode,
+          punchInAt,
+          inLocId,
+          inLocName,
+          punchOutAt,
+          outLocId,
+          outLocName,
+          note,
+          now,
+          attId
+        )
+        .run();
+
+      await recordAdminAction(
+        env.DB,
+        admin.id,
+        'ATTENDANCE_ADJUSTED',
+        existing.user_id,
+        existing.teacher_name,
+        { attendanceDate: existing.attendance_date, mode }
+      );
+
+      const updated = await env.DB.prepare('SELECT * FROM teacher_attendance WHERE id = ?')
+        .bind(attId)
+        .first<AttendanceDbRow>();
+      return json(updated ? mapAttendanceRecord(updated) : { id: attId });
+    }
+
+    if (method === 'DELETE') {
+      const admin = await requireAuth(request, env, ['ADMIN']);
+      const existing = await env.DB.prepare(
+        `SELECT a.id, a.user_id, a.attendance_date, a.mode, t.name AS teacher_name
+         FROM teacher_attendance a
+         JOIN teachers t ON t.id = a.teacher_id
+         WHERE a.id = ?`
+      )
+        .bind(attId)
+        .first<{
+          id: string;
+          user_id: string;
+          attendance_date: string;
+          mode: AttendanceMode;
+          teacher_name: string;
+        }>();
+      if (!existing) throw new HttpError(404, 'Attendance record not found.');
+
+      await env.DB.prepare('DELETE FROM teacher_attendance WHERE id = ?').bind(attId).run();
+      await recordAdminAction(
+        env.DB,
+        admin.id,
+        'ATTENDANCE_DELETED',
+        existing.user_id,
+        existing.teacher_name,
+        { attendanceDate: existing.attendance_date, mode: existing.mode }
+      );
+      return json({ ok: true });
+    }
+  }
+
   // Teacher: get today's punch state, active campus locations, and recent history
   if (path === '/api/v1/me/attendance' && method === 'GET') {
     const user = await requireAuth(request, env, ['TEACHER']);

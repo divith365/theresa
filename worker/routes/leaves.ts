@@ -588,5 +588,69 @@ export async function handleLeaveRoutes(
     return json({ ok: true });
   }
 
+  // Admin: cancel an APPROVED (or PENDING) leave (restores leave balance if approved)
+  const adminCancelMatch = path.match(/^\/api\/v1\/admin\/leaves\/([^/]+)\/cancel$/);
+  if (adminCancelMatch && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const leaveId = decodeURIComponent(adminCancelMatch[1]);
+    const body = await readJson<{ reason?: string | null }>(request).catch(() => ({
+      reason: null,
+    }));
+    const adminReason = (body.reason ?? '').trim() || null;
+    if (adminReason && adminReason.length > MAX_REASON_LEN) {
+      throw new HttpError(400, `Reason must be ${MAX_REASON_LEN} characters or fewer.`);
+    }
+
+    const existing = await env.DB.prepare(
+      `SELECT l.id, l.teacher_id, l.user_id, l.start_date, l.end_date, l.days_count, l.status, t.name AS teacher_name
+       FROM teacher_leaves l
+       JOIN teachers t ON t.id = l.teacher_id
+       WHERE l.id = ?`
+    )
+      .bind(leaveId)
+      .first<{
+        id: string;
+        teacher_id: string;
+        user_id: string;
+        start_date: string;
+        end_date: string;
+        days_count: number;
+        status: LeaveStatus;
+        teacher_name: string;
+      }>();
+
+    if (!existing) throw new HttpError(404, 'Leave request not found.');
+    if (existing.status !== 'APPROVED' && existing.status !== 'PENDING') {
+      throw new HttpError(400, 'Only approved or pending leave requests can be cancelled.');
+    }
+
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `UPDATE teacher_leaves
+       SET status = 'CANCELLED', admin_reason = COALESCE(?, admin_reason),
+           reviewed_by = ?, reviewed_at = ?, updated_at = ?
+       WHERE id = ?`
+    )
+      .bind(adminReason, admin.id, now, now, leaveId)
+      .run();
+
+    await recordAdminAction(
+      env.DB,
+      admin.id,
+      'LEAVE_CANCELLED',
+      existing.user_id,
+      existing.teacher_name,
+      {
+        leaveId,
+        previousStatus: existing.status,
+        startDate: existing.start_date,
+        endDate: existing.end_date,
+        daysCount: existing.days_count,
+      }
+    );
+
+    return json({ ok: true });
+  }
+
   return null;
 }

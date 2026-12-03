@@ -671,6 +671,14 @@ export const api = {
           body: JSON.stringify({ reason: reason ?? null }),
         }),
 
+  adminCancelLeave: (id: string, reason?: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiAdminCancelLeave(id, reason))
+      : http<void>(`/api/v1/admin/leaves/${encodeURIComponent(id)}/cancel`, {
+          method: 'POST',
+          body: JSON.stringify({ reason: reason ?? null }),
+        }),
+
   // Module feature settings & Teacher Attendance (Geo-Fence + WFH)
   getModuleSettings: (): Promise<ModuleSettings> =>
     USE_MOCK
@@ -735,6 +743,46 @@ export const api = {
     const qs = date ? `?date=${encodeURIComponent(date)}` : '';
     return http<AdminAttendanceResponse>(`/api/v1/admin/attendance${qs}`);
   },
+
+  adminMarkAttendance: (input: {
+    teacherId: string;
+    attendanceDate: string;
+    mode: AttendanceMode;
+    punchInTime: string;
+    punchOutTime?: string | null;
+    locationId?: string | null;
+    note?: string | null;
+  }): Promise<TeacherAttendanceRecord> =>
+    USE_MOCK
+      ? runMock(() => mock.apiAdminMarkAttendance(input))
+      : http<TeacherAttendanceRecord>('/api/v1/admin/attendance', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }),
+
+  adminAdjustAttendance: (
+    id: string,
+    input: {
+      mode?: AttendanceMode;
+      punchInTime?: string;
+      punchOutTime?: string | null;
+      locationId?: string | null;
+      note?: string | null;
+    }
+  ): Promise<TeacherAttendanceRecord> =>
+    USE_MOCK
+      ? runMock(() => mock.apiAdminAdjustAttendance(id, input))
+      : http<TeacherAttendanceRecord>(`/api/v1/admin/attendance/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(input),
+        }),
+
+  adminDeleteAttendance: (id: string): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiAdminDeleteAttendance(id))
+      : http<void>(`/api/v1/admin/attendance/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+        }),
 
   exportAdminAttendance: (
     startDate: string,

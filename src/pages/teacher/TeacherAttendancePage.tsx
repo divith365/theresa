@@ -545,12 +545,16 @@ export function TeacherAttendancePage() {
                           {dur && <Badge tone="slate">{dur}</Badge>}
                         </div>
                         <p className="text-xs text-slate-600">
-                          In: {formatISTShort(rec.punchInAt)} (
-                          {rec.punchInLocationName || rec.mode})
+                          In: {formatISTShort(rec.punchInAt)}
+                          {rec.mode === 'CAMPUS' && rec.punchInLocationName
+                            ? ` (${rec.punchInLocationName})`
+                            : ''}
                           {rec.punchOutAt
-                            ? ` · Out: ${formatISTShort(rec.punchOutAt)} (${
-                                rec.punchOutLocationName || rec.mode
-                              })`
+                            ? ` · Out: ${formatISTShort(rec.punchOutAt)}${
+                                rec.mode === 'CAMPUS' && rec.punchOutLocationName
+                                  ? ` (${rec.punchOutLocationName})`
+                                  : ''
+                              }`
                             : ' · Open'}
                         </p>
                         {rec.wfhNote && (
