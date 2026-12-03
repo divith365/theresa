@@ -9,6 +9,7 @@ import { LoginPage } from './pages/auth/LoginPage';
 import { AdminAttendancePage } from './pages/admin/AdminAttendancePage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 import { AdminLeavesPage } from './pages/admin/AdminLeavesPage';
+import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 import { TeachersPage } from './pages/admin/TeachersPage';
 import { TeacherDetailPage } from './pages/admin/TeacherDetailPage';
 import { RolesPage } from './pages/admin/RolesPage';
@@ -95,6 +96,7 @@ const router = createBrowserRouter([
       { path: '/admin/logs', element: <LogsPage /> },
       { path: '/admin/leaves', element: <AdminLeavesPage /> },
       { path: '/admin/attendance', element: <AdminAttendancePage /> },
+      { path: '/admin/settings', element: <AdminSettingsPage /> },
     ],
   },
   // Teacher-only routes

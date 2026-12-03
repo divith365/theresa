@@ -215,13 +215,14 @@ export async function handleAttendanceRoutes(
     return json(settings);
   }
 
-  // Admin: update module feature settings (enable/disable Attendance, Leave, WFH)
+  // Admin: update module feature settings (enable/disable Attendance, Leave, WFH, Notifications)
   if (path === '/api/v1/admin/settings/modules' && method === 'PATCH') {
     const admin = await requireAuth(request, env, ['ADMIN']);
     const body = await readJson<{
       attendanceEnabled?: boolean;
       leaveEnabled?: boolean;
       allowWfh?: boolean;
+      notificationsEnabled?: boolean;
     }>(request);
 
     if (typeof body.attendanceEnabled === 'boolean') {
@@ -245,6 +246,14 @@ export async function handleAttendanceRoutes(
         env.DB,
         SETTING_KEYS.ALLOW_WFH,
         String(body.allowWfh),
+        admin.id
+      );
+    }
+    if (typeof body.notificationsEnabled === 'boolean') {
+      await upsertAppSetting(
+        env.DB,
+        SETTING_KEYS.NOTIFICATIONS_ENABLED,
+        String(body.notificationsEnabled),
         admin.id
       );
     }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { AppShell } from '../../components/layout/AppShell';
 import { LatestNoticesWidget, NoticeBellButton } from '../../components/notices/LatestNoticesWidget';
@@ -11,6 +11,9 @@ import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 
 export function StudentMarksPage() {
   const [noticesOpen, setNoticesOpen] = useState(false);
+
+  const modulesQuery = useModuleSettings();
+  const notificationsEnabled = modulesQuery.data?.notificationsEnabled ?? true;
 
   const query = useQuery({
     queryKey: queryKeys.myStudentMarks,
@@ -24,11 +27,15 @@ export function StudentMarksPage() {
       title="My Marks"
       subtitle={data ? `${data.student.rollNumber} · ${data.student.program} (Year ${data.student.year})` : 'BSc Nursing · 1st Year'}
       headerRight={
-        <NoticeBellButton open={noticesOpen} onToggle={() => setNoticesOpen((v) => !v)} />
+        notificationsEnabled ? (
+          <NoticeBellButton open={noticesOpen} onToggle={() => setNoticesOpen((v) => !v)} />
+        ) : undefined
       }
     >
       <div className="space-y-4">
-        {noticesOpen && <LatestNoticesWidget onClose={() => setNoticesOpen(false)} />}
+        {notificationsEnabled && noticesOpen && (
+          <LatestNoticesWidget onClose={() => setNoticesOpen(false)} />
+        )}
         <CollegeBanner compact />
       {query.isLoading ? (
         <LoadingSkeleton rows={3} />

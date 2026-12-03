@@ -62,7 +62,7 @@ export function useUnreadNoticeCount(enabled = true) {
     staleTime: 15 * 1000,
   });
 
-  const unreadCount = query.data?.unreadCount ?? 0;
+  const unreadCount = enabled ? (query.data?.unreadCount ?? 0) : 0;
 
   useEffect(() => {
     const nav = navigator as Navigator & {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Bell, BellOff } from 'lucide-react';
+import { useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import {
   disablePushNotifications,
@@ -14,6 +15,9 @@ import { Badge } from '../ui/Badge';
 
 export function PushSettingsCard() {
   const { showToast } = useToast();
+  const modulesQuery = useModuleSettings();
+  const notificationsEnabled = modulesQuery.data?.notificationsEnabled ?? true;
+
   const [supported] = useState(() => isPushSupported());
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     getNotificationPermission()
@@ -31,7 +35,7 @@ export function PushSettingsCard() {
   }, [supported]);
 
   const handleToggle = async () => {
-    if (busy) return;
+    if (busy || !notificationsEnabled) return;
     setBusy(true);
     try {
       if (isSubscribed) {
@@ -61,6 +65,27 @@ export function PushSettingsCard() {
       setBusy(false);
     }
   };
+
+  if (!modulesQuery.isLoading && !notificationsEnabled) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="flex items-start gap-2.5">
+          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
+            <BellOff className="h-4.5 w-4.5" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-bold text-slate-900">Push Notifications</h3>
+              <Badge tone="slate">Disabled by Admin</Badge>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Notifications and notices are currently turned off by the college admin.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const isEnabled = isSubscribed && permission === 'granted';
 

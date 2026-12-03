@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  BellOff,
   CalendarClock,
   Download,
   Edit3,
@@ -12,14 +13,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
 import { NoticeFormModal } from '../../components/notices/NoticeFormModal';
 import { NoticeReadsModal } from '../../components/notices/NoticeReadsModal';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/Modal';
-import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useToast } from '../../context/ToastContext';
 import { formatIST } from '../../utils/date';
 import { formatAudienceLabel, splitPlainTextWithLinks } from '../../utils/notices';
@@ -30,6 +31,9 @@ export function NoticeDetailPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
+  const modulesQuery = useModuleSettings();
+  const notificationsEnabled = modulesQuery.data?.notificationsEnabled ?? true;
+
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [readsOpen, setReadsOpen] = useState(false);
@@ -38,7 +42,7 @@ export function NoticeDetailPage() {
   const noticeQuery = useQuery({
     queryKey: queryKeys.notice(id ?? ''),
     queryFn: () => api.getNoticeById(id!),
-    enabled: Boolean(id),
+    enabled: Boolean(id) && notificationsEnabled,
     retry: false,
   });
 
@@ -67,6 +71,18 @@ export function NoticeDetailPage() {
       setDeleting(false);
     }
   };
+
+  if (!modulesQuery.isLoading && !notificationsEnabled) {
+    return (
+      <AppShell title="Notice Details" showBack backTo="/">
+        <EmptyState
+          icon={<BellOff className="h-6 w-6" />}
+          title="Notifications & Notices Disabled"
+          description="This module has been disabled by the college admin."
+        />
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell

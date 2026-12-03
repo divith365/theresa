@@ -17,6 +17,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  Settings,
   ShieldAlert,
   Tags,
   User,
@@ -57,10 +58,11 @@ export function AppShell({
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [dismissInstall, setDismissInstall] = useState(false);
-  const { unreadCount } = useUnreadNoticeCount(Boolean(session));
   const moduleSettingsQuery = useModuleSettings(Boolean(session));
   const attendanceEnabled = moduleSettingsQuery.data?.attendanceEnabled ?? true;
   const leaveEnabled = moduleSettingsQuery.data?.leaveEnabled ?? true;
+  const notificationsEnabled = moduleSettingsQuery.data?.notificationsEnabled ?? true;
+  const { unreadCount } = useUnreadNoticeCount(Boolean(session) && notificationsEnabled);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -128,13 +130,16 @@ export function AppShell({
   ];
 
   const adminMoreNav: NavItem[] = [
-    { to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount },
+    ...(notificationsEnabled
+      ? [{ to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount }]
+      : []),
     ...(attendanceEnabled
       ? [{ to: '/admin/attendance', label: 'Teacher Attendance', icon: MapPin }]
       : []),
     ...(leaveEnabled
       ? [{ to: '/admin/leaves', label: 'Teacher Leaves', icon: CalendarOff }]
       : []),
+    { to: '/admin/settings', label: 'Portal Settings', icon: Settings },
     { to: '/admin/locked', label: 'Locked Accounts', icon: Lock },
     { to: '/admin/roles', label: 'Teacher Roles', icon: Tags },
     { to: '/admin/logs?tab=uploads', label: 'Upload Logs', icon: FileSpreadsheet },
@@ -145,7 +150,9 @@ export function AppShell({
 
   const teacherNav: NavItem[] = [
     { to: '/teacher', label: 'Home', icon: Home, end: true },
-    { to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount },
+    ...(notificationsEnabled
+      ? [{ to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount }]
+      : []),
     ...(attendanceEnabled
       ? [{ to: '/teacher/attendance', label: 'Punch', icon: MapPin }]
       : []),
@@ -159,7 +166,9 @@ export function AppShell({
 
   const studentNav: NavItem[] = [
     { to: '/student/marks', label: 'My Marks', icon: Award },
-    { to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount },
+    ...(notificationsEnabled
+      ? [{ to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount }]
+      : []),
     { to: '/student/attendance', label: 'Attendance', icon: CalendarCheck },
     { to: '/student/fee', label: 'Fee', icon: IndianRupee },
     { to: '/profile', label: 'Profile', icon: User },
@@ -305,7 +314,7 @@ export function AppShell({
             </div>
           )}
 
-          <IosInstallBanner />
+          {notificationsEnabled && <IosInstallBanner />}
 
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -448,7 +457,7 @@ export function AppShell({
         </div>
       )}
 
-      <PushNotificationPrompt />
+      {notificationsEnabled && <PushNotificationPrompt />}
     </div>
   );
 }

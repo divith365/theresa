@@ -4,12 +4,14 @@ export interface AppModuleSettings {
   attendanceEnabled: boolean;
   leaveEnabled: boolean;
   allowWfh: boolean;
+  notificationsEnabled: boolean;
 }
 
 export const SETTING_KEYS = {
   ATTENDANCE_ENABLED: 'teacher_attendance_enabled',
   LEAVE_ENABLED: 'teacher_leave_enabled',
   ALLOW_WFH: 'attendance_allow_wfh',
+  NOTIFICATIONS_ENABLED: 'notifications_enabled',
   WEEKLY_OFF_DAYS: 'weekly_off_days',
 } as const;
 
@@ -30,11 +32,12 @@ export async function getWeeklyOffDays(db: D1Database): Promise<number[]> {
 
 export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSettings> {
   const rows = await db
-    .prepare('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?)')
+    .prepare('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?, ?)')
     .bind(
       SETTING_KEYS.ATTENDANCE_ENABLED,
       SETTING_KEYS.LEAVE_ENABLED,
-      SETTING_KEYS.ALLOW_WFH
+      SETTING_KEYS.ALLOW_WFH,
+      SETTING_KEYS.NOTIFICATIONS_ENABLED
     )
     .all<{ key: string; value: string }>();
 
@@ -49,6 +52,7 @@ export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSet
     attendanceEnabled: readBool(SETTING_KEYS.ATTENDANCE_ENABLED, true),
     leaveEnabled: readBool(SETTING_KEYS.LEAVE_ENABLED, true),
     allowWfh: readBool(SETTING_KEYS.ALLOW_WFH, true),
+    notificationsEnabled: readBool(SETTING_KEYS.NOTIFICATIONS_ENABLED, true),
   };
 }
 
@@ -81,5 +85,11 @@ export function assertLeaveEnabled(settings: AppModuleSettings): void {
 export function assertAttendanceEnabled(settings: AppModuleSettings): void {
   if (!settings.attendanceEnabled) {
     throw new HttpError(403, 'Teacher attendance module is currently disabled by admin.');
+  }
+}
+
+export function assertNotificationsEnabled(settings: AppModuleSettings): void {
+  if (!settings.notificationsEnabled) {
+    throw new HttpError(403, 'Notifications & notices module is currently disabled by admin.');
   }
 }

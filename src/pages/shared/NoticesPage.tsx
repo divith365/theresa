@@ -1,8 +1,9 @@
 import React, { useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, CheckSquare, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Bell, BellOff, CheckSquare, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
 import { NoticeCard } from '../../components/notices/NoticeCard';
 import { NoticeFormModal } from '../../components/notices/NoticeFormModal';
@@ -16,11 +17,15 @@ import type { NoticeRecord } from '../../types';
 
 export function NoticesPage() {
   const { session } = useAuth();
+  const navigate = useNavigate();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
   const isAdmin = session?.userType === 'ADMIN';
   const canPost = isAdmin || session?.userType === 'TEACHER';
+
+  const modulesQuery = useModuleSettings();
+  const notificationsEnabled = modulesQuery.data?.notificationsEnabled ?? true;
 
   const [filter, setFilter] = useState<'all' | 'mine' | 'expired'>('all');
   const [page, setPage] = useState(1);
@@ -39,9 +44,11 @@ export function NoticesPage() {
   const noticesQuery = useQuery({
     queryKey: queryKeys.notices({ filter, page, pageSize: 20 }),
     queryFn: () => api.getNotices({ filter, page, pageSize: 20 }),
+    enabled: notificationsEnabled,
   });
 
   const handleRefresh = async () => {
+    if (!notificationsEnabled) return;
     await Promise.all([
       noticesQuery.refetch(),
       queryClient.invalidateQueries({ queryKey: queryKeys.unreadNoticeCount }),
@@ -138,6 +145,29 @@ export function NoticesPage() {
   const data = noticesQuery.data;
   const pageIds = data?.items.map((n) => n.id) ?? [];
   const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
+
+  if (!modulesQuery.isLoading && !notificationsEnabled) {
+    return (
+      <AppShell title="Notices" subtitle="College announcements & circulars">
+        <EmptyState
+          icon={<BellOff className="h-6 w-6" />}
+          title="Notifications & Notices Disabled"
+          description="The notifications and notice board module has been turned off by the college admin."
+          action={
+            isAdmin ? (
+              <Button
+                variant="primary"
+                leftIcon={<Settings className="h-4 w-4" />}
+                onClick={() => navigate('/admin/settings')}
+              >
+                Open Portal Settings
+              </Button>
+            ) : undefined
+          }
+        />
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell

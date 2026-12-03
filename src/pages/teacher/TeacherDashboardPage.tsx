@@ -27,6 +27,7 @@ export function TeacherDashboardPage() {
   const modulesQuery = useModuleSettings();
   const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
   const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
+  const notificationsEnabled = modulesQuery.data?.notificationsEnabled ?? true;
 
   const studentsQuery = useQuery({
     queryKey: queryKeys.students({ year: 1, page: 1 }),
@@ -70,11 +71,15 @@ export function TeacherDashboardPage() {
           : 'Faculty · BSc Nursing'
       }
       headerRight={
-        <NoticeBellButton open={noticesOpen} onToggle={() => setNoticesOpen((v) => !v)} />
+        notificationsEnabled ? (
+          <NoticeBellButton open={noticesOpen} onToggle={() => setNoticesOpen((v) => !v)} />
+        ) : undefined
       }
     >
       <div className="space-y-5">
-        {noticesOpen && <LatestNoticesWidget onClose={() => setNoticesOpen(false)} />}
+        {notificationsEnabled && noticesOpen && (
+          <LatestNoticesWidget onClose={() => setNoticesOpen(false)} />
+        )}
 
         <CollegeBanner compact />
 

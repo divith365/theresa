@@ -1,4 +1,5 @@
 import { json, readJson, requireAuth } from '../helpers';
+import { assertNotificationsEnabled, getAppModuleSettings } from '../settings';
 import { type Env, HttpError, uid } from '../types';
 
 export async function handlePushRoutes(
@@ -9,6 +10,7 @@ export async function handlePushRoutes(
 ): Promise<Response | null> {
   if (path === '/api/v1/push/public-key' && method === 'GET') {
     await requireAuth(request, env);
+    assertNotificationsEnabled(await getAppModuleSettings(env.DB));
     const publicKey = env.VAPID_PUBLIC_KEY?.trim() || '';
     if (!publicKey) {
       throw new HttpError(503, 'Push notifications are not configured on the server.');
@@ -18,6 +20,7 @@ export async function handlePushRoutes(
 
   if (path === '/api/v1/push/subscribe' && method === 'POST') {
     const user = await requireAuth(request, env);
+    assertNotificationsEnabled(await getAppModuleSettings(env.DB));
     const body = await readJson<{
       endpoint?: string;
       keys?: { p256dh?: string; auth?: string };

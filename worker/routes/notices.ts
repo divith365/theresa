@@ -1,5 +1,6 @@
 import { json, readJson, recordAdminAction, requireAuth } from '../helpers';
 import { sendNoticePushNotifications } from '../push';
+import { assertNotificationsEnabled, getAppModuleSettings } from '../settings';
 import {
   type AttachmentType,
   type AudienceType,
@@ -389,9 +390,17 @@ export async function handleNoticeRoutes(
   env: Env,
   ctx: ExecutionContext
 ): Promise<Response | null> {
+  if (path !== '/api/v1/notices' && !path.startsWith('/api/v1/notices/')) {
+    return null;
+  }
+
   // Unread count for badge (excludes expired & deleted notices)
   if (path === '/api/v1/notices/unread-count' && method === 'GET') {
     const user = await requireAuth(request, env);
+    const settings = await getAppModuleSettings(env.DB);
+    if (!settings.notificationsEnabled) {
+      return json({ unreadCount: 0 });
+    }
     const nowIso = new Date().toISOString();
 
     let row: { c: number } | null = null;
@@ -444,6 +453,8 @@ export async function handleNoticeRoutes(
 
     return json({ unreadCount: row?.c ?? 0 });
   }
+
+  assertNotificationsEnabled(await getAppModuleSettings(env.DB));
 
   // Audience count preview for confirmation summary
   if (path === '/api/v1/notices/audience-count' && method === 'GET') {
