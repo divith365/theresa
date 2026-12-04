@@ -135,10 +135,11 @@ export async function downloadCurriculumTemplate(
 ) {
   const XLSX = await getXlsx();
   const workbook = XLSX.utils.book_new();
+  const rows = subjects.map((subject) => [semester, subject.name, subject.maxMarks ?? defaultMaximum ?? '']);
   const sheet = XLSX.utils.aoa_to_sheet([
     [semesterTemplateTitle(semester, 'Curriculum')],
     ['Semester', 'Subject', 'Maximum Marks'],
-    ...subjects.map((subject) => [semester, subject.name, subject.maxMarks ?? defaultMaximum ?? '']),
+    ...(rows.length > 0 ? rows : [[semester, '', '']]),
   ]);
   sheet['!merges'] = [XLSX.utils.decode_range('A1:C1')];
   sheet['!cols'] = [{ wch: 14 }, { wch: 32 }, { wch: 18 }];

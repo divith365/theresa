@@ -43,12 +43,20 @@ export function CurriculumSettingsCard() {
     setError('');
     try {
       const sheet = await parseSpreadsheetFile(file);
+      if (sheet.templateSemester !== undefined && sheet.templateSemester !== semester) {
+        throw new Error(`This template is for Semester ${sheet.templateSemester}. Select that semester before uploading.`);
+      }
       if (!['semester', 'subject', 'maximum marks'].every((header) => sheet.headers.includes(header))) {
         throw new Error('Use the template headers Semester, Subject, and Maximum Marks.');
       }
+      const entries = sheet.rows.filter(({ values }) => !(
+        sheet.templateSemester !== undefined && Number(values.semester) === sheet.templateSemester &&
+        !values.subject && !values['maximum marks']
+      ));
+      if (entries.length === 0) throw new Error('Add at least one subject and its maximum marks before uploading.');
       const seen = new Set<string>();
-      setRows(sheet.rows.map(({ rowNumber, values }) => {
-        const semester = Number(values.semester);
+      setRows(entries.map(({ rowNumber, values }) => {
+        const semester = Number(values.semester || sheet.templateSemester);
         const subject = values.subject ?? '';
         const maxMarks = Number(values['maximum marks']);
         const key = `${semester}:${subject.toLowerCase()}`;
@@ -206,6 +214,7 @@ export function CurriculumSettingsCard() {
       <Button variant="outline" disabled={curriculum.isLoading} onClick={() => void downloadTemplate()}>
         Download Excel Template
       </Button>
+      <p className="text-xs text-slate-600">Blank semester cells use the semester shown in the template title.</p>
       <label className="block text-sm font-medium text-slate-700">
         Upload curriculum spreadsheet
         <input type="file" accept=".xlsx,.xls,.csv" disabled={busy} className="mt-1 block w-full text-sm" onChange={(event) => {
