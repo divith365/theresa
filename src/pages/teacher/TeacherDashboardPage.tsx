@@ -28,6 +28,7 @@ export function TeacherDashboardPage() {
   const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
   const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
   const notificationsEnabled = modulesQuery.data?.teacherNotificationsEnabled ?? true;
+  const marksEnabled = modulesQuery.data?.marksEnabled ?? true;
 
   const studentsQuery = useQuery({
     queryKey: queryKeys.students({ year: 1, page: 1 }),
@@ -187,14 +188,14 @@ export function TeacherDashboardPage() {
             Quick Actions
           </h2>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <Button
+            {marksEnabled && <Button
               variant="primary"
               fullWidth
               leftIcon={<ClipboardCheck className="h-4 w-4" />}
               onClick={() => navigate('/marks')}
             >
               Open Marks Grid
-            </Button>
+            </Button>}
             {attendanceEnabled && (
               <Button
                 variant="outline"

@@ -1,6 +1,7 @@
 import { parseUploadedSpreadsheet } from '../excel';
 import { json, readJson, requireAuth } from '../helpers';
 import { type Env, HttpError, uid } from '../types';
+import { getAppModuleSettings } from '../settings';
 
 type CurriculumSubject = {
   id: string;
@@ -30,6 +31,13 @@ export async function handleMarksRoutes(
   request: Request,
   env: Env
 ): Promise<Response | null> {
+  if (path === '/api/v1/marks' || path.startsWith('/api/v1/marks/')) {
+    await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    if (!(await getAppModuleSettings(env.DB)).marksEnabled) {
+      throw new HttpError(403, 'Marks & Results are currently disabled by admin.');
+    }
+  }
+
   if (path === '/api/v1/curriculum' && method === 'PUT') {
     await requireAuth(request, env, ['ADMIN']);
     const rows = await readJson<Array<{ semester: number; subject: string; maxMarks: number }>>(request);

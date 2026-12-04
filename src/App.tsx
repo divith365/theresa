@@ -85,6 +85,14 @@ function RequireFeeAccess({ role, children }: { role: 'ADMIN' | 'STUDENT'; child
   return <>{children}</>;
 }
 
+function RequireMarksAccess({ children }: { children: React.ReactNode }) {
+  const { session } = useAuth();
+  const settings = useModuleSettings();
+  if (settings.isLoading) return <FullScreenLoader />;
+  if (!settings.data?.marksEnabled) return <Navigate to={session?.userType === 'STUDENT' ? '/profile' : roleHome(session?.userType ?? 'STUDENT')} replace />;
+  return <>{children}</>;
+}
+
 const router = createBrowserRouter([
   { path: '/', element: <RootRedirect /> },
   {
@@ -126,14 +134,14 @@ const router = createBrowserRouter([
     children: [
       { path: '/students', element: <StudentsPage /> },
       { path: '/students/:id', element: <StudentDetailPage /> },
-      { path: '/marks', element: <MarksPage /> },
+      { path: '/marks', element: <RequireMarksAccess><MarksPage /></RequireMarksAccess> },
     ],
   },
   // Student-only routes
   {
     element: <RequireRole allowed={['STUDENT']} />,
     children: [
-      { path: '/student/marks', element: <StudentMarksPage /> },
+      { path: '/student/marks', element: <RequireMarksAccess><StudentMarksPage /></RequireMarksAccess> },
       { path: '/student/attendance', element: <StudentPendingModulePage module="attendance" /> },
       { path: '/student/fee', element: <RequireFeeAccess role="STUDENT"><StudentFeePage /></RequireFeeAccess> },
     ],

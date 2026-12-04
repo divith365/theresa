@@ -18,6 +18,7 @@ export function StudentPendingModulePage({ module }: StudentPendingModulePagePro
   const enabled = isAttendance
     ? (modulesQuery.data?.studentAttendanceEnabled ?? true)
     : (modulesQuery.data?.studentFeeEnabled ?? true);
+  const marksEnabled = modulesQuery.data?.marksEnabled ?? true;
 
   return (
     <AppShell
@@ -38,7 +39,7 @@ export function StudentPendingModulePage({ module }: StudentPendingModulePagePro
                 ? 'Student attendance has been turned off by the college admin.'
                 : 'Student fee & payments has been turned off by the college admin.'
             }
-            action={
+            action={marksEnabled ? (
               <Button
                 variant="primary"
                 leftIcon={<Award className="h-4 w-4" />}
@@ -46,7 +47,7 @@ export function StudentPendingModulePage({ module }: StudentPendingModulePagePro
               >
                 View My Marks
               </Button>
-            }
+            ) : undefined}
           />
         ) : (
           <div className="flex flex-col items-center rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center">
@@ -75,13 +76,13 @@ export function StudentPendingModulePage({ module }: StudentPendingModulePagePro
             </p>
 
             <div className="mt-6">
-              <Button
+            {marksEnabled && <Button
                 variant="primary"
                 leftIcon={<Award className="h-4 w-4" />}
                 onClick={() => navigate('/student/marks')}
               >
                 View My Marks
-              </Button>
+            </Button>}
             </div>
           </div>
         )}

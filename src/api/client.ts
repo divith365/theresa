@@ -25,6 +25,8 @@ import type {
   MarksChangeLog,
   MarksGridResponse,
   ModuleSettings,
+  ModuleFeatureKey,
+  SuperAdminAccount,
   NoticeAudienceType,
   NoticePayload,
   NoticeReadsResponse,
@@ -814,6 +816,22 @@ export const api = {
           method: 'PATCH',
           body: JSON.stringify(patch),
         }),
+
+  setFeatureEntitlement: (feature: ModuleFeatureKey, enabled: boolean): Promise<ModuleSettings> =>
+    USE_MOCK
+      ? runMock(() => mock.apiSetFeatureEntitlement(feature, enabled))
+      : http<ModuleSettings>('/api/v1/admin/settings/feature-entitlements', {
+          method: 'PATCH', body: JSON.stringify({ feature, enabled }),
+        }),
+
+  getSuperAdminAccounts: (): Promise<SuperAdminAccount[]> =>
+    USE_MOCK ? runMock(() => mock.apiGetSuperAdminAccounts()) :
+      http<SuperAdminAccount[]>('/api/v1/superadmin/admin-accounts'),
+
+  updateCollegeAdminPhone: (userId: string, phone: string): Promise<{ ok: true; phone: string }> =>
+    http<{ ok: true; phone: string }>(`/api/v1/superadmin/admin-accounts/${encodeURIComponent(userId)}`, {
+      method: 'PATCH', body: JSON.stringify({ phone }),
+    }),
 
   getAttendanceLocations: (): Promise<{ allowWfh: boolean; items: AttendanceLocation[] }> =>
     USE_MOCK

@@ -41,7 +41,10 @@ export function getJwtSecret(env: Env): string {
 }
 
 export async function getUserDisplayName(db: D1Database, userId: string, userType: UserType): Promise<string> {
-  if (userType === 'ADMIN') return 'College Admin';
+  if (userType === 'ADMIN') {
+    const row = await db.prepare('SELECT is_super_admin FROM users WHERE id = ?').bind(userId).first<{ is_super_admin: number }>();
+    return row?.is_super_admin === 1 ? 'Super Admin' : 'College Admin';
+  }
   if (userType === 'TEACHER') {
     const row = await db.prepare('SELECT name FROM teachers WHERE user_id = ?').bind(userId).first<{ name: string }>();
     return row?.name ?? 'Teacher';
@@ -66,7 +69,7 @@ export async function requireAuth(
   }
 
   const user = await env.DB.prepare(
-    'SELECT id, phone, user_type, status, is_active FROM users WHERE id = ?'
+    'SELECT id, phone, user_type, status, is_active, is_super_admin FROM users WHERE id = ?'
   )
     .bind(claims.sub)
     .first<{
@@ -75,6 +78,7 @@ export async function requireAuth(
       user_type: UserType;
       status: 'PENDING_PIN' | 'ACTIVE' | 'LOCKED';
       is_active: number;
+      is_super_admin: number;
     }>();
 
   if (!user || user.is_active !== 1) {
@@ -94,6 +98,7 @@ export async function requireAuth(
     userType: user.user_type,
     status: user.status,
     name,
+    isSuperAdmin: user.is_super_admin === 1,
   };
 }
 

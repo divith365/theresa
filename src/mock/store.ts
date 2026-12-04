@@ -15,6 +15,8 @@ import {
   type FeeReceiptStatus,
   type FeeType,
   type ModuleSettings,
+  type ModuleFeatureKey,
+  type SuperAdminAccount,
   type TeacherAttendanceRecord,
   type TeacherAttendanceState,
   type AuthSession,
@@ -2874,6 +2876,13 @@ function loadMockModuleSettings(): ModuleSettings {
         studentFeeEnabled: parsed.studentFeeEnabled ?? true,
         studentNotificationsEnabled: parsed.studentNotificationsEnabled ?? legacyNotif,
         accountLockControlsEnabled: parsed.accountLockControlsEnabled ?? false,
+        marksEnabled: parsed.marksEnabled ?? true,
+        featureEntitlements: parsed.featureEntitlements ?? {
+          attendanceEnabled: true, leaveEnabled: true, allowWfh: true,
+          teacherNotificationsEnabled: true, studentAttendanceEnabled: true,
+          feeManagementEnabled: true, studentFeeEnabled: true, studentNotificationsEnabled: true,
+          accountLockControlsEnabled: false, marksEnabled: true,
+        },
       };
     }
   } catch {
@@ -2889,6 +2898,13 @@ function loadMockModuleSettings(): ModuleSettings {
     studentFeeEnabled: true,
     studentNotificationsEnabled: true,
     accountLockControlsEnabled: false,
+    marksEnabled: true,
+    featureEntitlements: {
+      attendanceEnabled: true, leaveEnabled: true, allowWfh: true,
+      teacherNotificationsEnabled: true, studentAttendanceEnabled: true,
+      feeManagementEnabled: true, studentFeeEnabled: true, studentNotificationsEnabled: true,
+      accountLockControlsEnabled: false, marksEnabled: true,
+    },
   };
 }
 
@@ -2969,9 +2985,26 @@ export async function apiUpdateModuleSettings(
     studentNotificationsEnabled:
       patch.studentNotificationsEnabled ?? cur.studentNotificationsEnabled,
     accountLockControlsEnabled: patch.accountLockControlsEnabled ?? cur.accountLockControlsEnabled,
+    marksEnabled: patch.marksEnabled ?? cur.marksEnabled,
+    featureEntitlements: cur.featureEntitlements,
   };
   localStorage.setItem(MOCK_MODULE_SETTINGS_KEY, JSON.stringify(next));
   return next;
+}
+
+export async function apiSetFeatureEntitlement(feature: ModuleFeatureKey, enabled: boolean): Promise<ModuleSettings> {
+  const { session } = requireSession(['ADMIN']);
+  if (!session.isSuperAdmin) throw new ApiError(403, 'Super Admin access required.');
+  const current = loadMockModuleSettings();
+  const next = { ...current, featureEntitlements: { ...current.featureEntitlements, [feature]: enabled } };
+  localStorage.setItem(MOCK_MODULE_SETTINGS_KEY, JSON.stringify(next));
+  return next;
+}
+
+export async function apiGetSuperAdminAccounts(): Promise<SuperAdminAccount[]> {
+  const { session } = requireSession(['ADMIN']);
+  if (!session.isSuperAdmin) throw new ApiError(403, 'Super Admin access required.');
+  return [];
 }
 
 export async function apiGetAttendanceLocations(): Promise<{

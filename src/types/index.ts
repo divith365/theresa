@@ -9,6 +9,7 @@ export interface AuthSession {
   name: string;
   status: AccountStatus;
   expiresAt: string;
+  isSuperAdmin?: boolean;
 }
 
 export interface UserRecord {
@@ -227,6 +228,14 @@ export interface LockedUserItem {
   phone: string;
   rollNumber?: string;
   roleLabelName?: string | null;
+  failedAttempts: number;
+  lockedAt: string | null;
+}
+
+export interface SuperAdminAccount {
+  userId: string;
+  phone: string;
+  status: AccountStatus;
   failedAttempts: number;
   lockedAt: string | null;
 }
@@ -468,7 +477,21 @@ export interface ModuleSettings {
   studentFeeEnabled: boolean;
   studentNotificationsEnabled: boolean;
   accountLockControlsEnabled: boolean;
+  marksEnabled: boolean;
+  featureEntitlements: Record<ModuleFeatureKey, boolean>;
 }
+
+export type ModuleFeatureKey =
+  | 'attendanceEnabled'
+  | 'leaveEnabled'
+  | 'allowWfh'
+  | 'teacherNotificationsEnabled'
+  | 'studentAttendanceEnabled'
+  | 'feeManagementEnabled'
+  | 'studentFeeEnabled'
+  | 'studentNotificationsEnabled'
+  | 'accountLockControlsEnabled'
+  | 'marksEnabled';
 
 export type AttendanceMode = 'CAMPUS' | 'WFH';
 

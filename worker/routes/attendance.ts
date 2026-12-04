@@ -2,6 +2,8 @@ import { json, readJson, recordAdminAction, requireAuth } from '../helpers';
 import {
   assertAttendanceEnabled,
   getAppModuleSettings,
+  ENTITLEMENT_SETTING_KEYS,
+  FEATURE_SETTING_KEYS,
   SETTING_KEYS,
   upsertAppSetting,
 } from '../settings';
@@ -215,6 +217,19 @@ export async function handleAttendanceRoutes(
     return json(settings);
   }
 
+  if (path === '/api/v1/admin/settings/feature-entitlements' && method === 'PATCH') {
+    const superAdmin = await requireAuth(request, env, ['ADMIN']);
+    if (!superAdmin.isSuperAdmin) throw new HttpError(403, 'Super Admin access required.');
+    const body = await readJson<{ feature?: string; enabled?: boolean }>(request);
+    if (!body.feature || !Object.hasOwn(FEATURE_SETTING_KEYS, body.feature) || typeof body.enabled !== 'boolean') {
+      throw new HttpError(400, 'Choose a valid feature and enabled value.');
+    }
+    const feature = body.feature as keyof typeof FEATURE_SETTING_KEYS;
+    await upsertAppSetting(env.DB, ENTITLEMENT_SETTING_KEYS[feature], String(body.enabled), superAdmin.id);
+    await recordAdminAction(env.DB, superAdmin.id, 'FEATURE_ENTITLEMENT_UPDATED', null, feature, { enabled: body.enabled });
+    return json(await getAppModuleSettings(env.DB));
+  }
+
   // Admin: update module feature settings (separate Teacher & Student toggles)
   if (path === '/api/v1/admin/settings/modules' && method === 'PATCH') {
     const admin = await requireAuth(request, env, ['ADMIN']);
@@ -228,6 +243,7 @@ export async function handleAttendanceRoutes(
       studentFeeEnabled?: boolean;
       studentNotificationsEnabled?: boolean;
       accountLockControlsEnabled?: boolean;
+      marksEnabled?: boolean;
     }>(request);
 
     const patches: Array<[keyof typeof body, string]> = [
@@ -240,10 +256,15 @@ export async function handleAttendanceRoutes(
       ['studentFeeEnabled', SETTING_KEYS.STUDENT_FEE_ENABLED],
       ['studentNotificationsEnabled', SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED],
       ['accountLockControlsEnabled', SETTING_KEYS.ACCOUNT_LOCK_CONTROLS_ENABLED],
+      ['marksEnabled', SETTING_KEYS.MARKS_ENABLED],
     ];
 
     for (const [prop, settingKey] of patches) {
       if (typeof body[prop] === 'boolean') {
+        const current = await getAppModuleSettings(env.DB);
+        if (!current.featureEntitlements[prop as keyof typeof current.featureEntitlements] && body[prop] === true) {
+          throw new HttpError(403, 'This feature is not available. Contact Super Admin.');
+        }
         await upsertAppSetting(env.DB, settingKey, String(body[prop]), admin.id);
       }
     }

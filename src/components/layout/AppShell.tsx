@@ -58,6 +58,7 @@ export function AppShell({
   const moduleSettingsQuery = useModuleSettings(Boolean(session));
   const attendanceEnabled = moduleSettingsQuery.data?.attendanceEnabled ?? true;
   const leaveEnabled = moduleSettingsQuery.data?.leaveEnabled ?? true;
+  const marksEnabled = moduleSettingsQuery.data?.marksEnabled ?? true;
   const studentAttendanceEnabled = moduleSettingsQuery.data?.studentAttendanceEnabled ?? true;
   const feeManagementEnabled = moduleSettingsQuery.data?.feeManagementEnabled === true;
   const studentFeeEnabled = feeManagementEnabled && moduleSettingsQuery.data?.studentFeeEnabled === true;
@@ -129,7 +130,7 @@ export function AppShell({
     { to: '/admin', label: 'Home', icon: Home, end: true },
     { to: '/students', label: 'Students', icon: GraduationCap },
     { to: '/admin/teachers', label: 'Teachers', icon: Users },
-    { to: '/marks', label: 'Marks', icon: ClipboardCheck },
+    ...(marksEnabled ? [{ to: '/marks', label: 'Marks', icon: ClipboardCheck }] : []),
     ...(feeManagementEnabled
       ? [{ to: '/admin/fees', label: 'Fees', icon: IndianRupee }]
       : []),
@@ -163,12 +164,12 @@ export function AppShell({
       ? [{ to: '/teacher/leave', label: 'Leave', icon: CalendarOff }]
       : []),
     { to: '/students', label: 'Students', icon: GraduationCap },
-    { to: '/marks', label: 'Marks', icon: ClipboardCheck },
+    ...(marksEnabled ? [{ to: '/marks', label: 'Marks', icon: ClipboardCheck }] : []),
     { to: '/profile', label: 'Profile', icon: User },
   ];
 
   const studentNav: NavItem[] = [
-    { to: '/student/marks', label: 'My Marks', icon: Award },
+    ...(marksEnabled ? [{ to: '/student/marks', label: 'My Marks', icon: Award }] : []),
     ...(notificationsEnabled
       ? [{ to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount }]
       : []),

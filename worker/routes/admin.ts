@@ -83,16 +83,18 @@ export async function handleAdminRoutes(
   const lockMatch = path.match(/^\/api\/v1\/users\/([^/]+)\/lock$/);
   if (lockMatch && method === 'POST') {
     const admin = await requireAuth(request, env, ['ADMIN']);
-    if (!(await getAppModuleSettings(env.DB)).accountLockControlsEnabled) {
-      throw new HttpError(403, 'Manual account lock controls are disabled by admin.');
-    }
     const targetId = decodeURIComponent(lockMatch[1]);
     const target = await env.DB.prepare(
-      `SELECT u.id, u.user_type, COALESCE(t.name, s.name, 'User') AS name
+      `SELECT u.id, u.user_type, u.is_super_admin, COALESCE(t.name, s.name, 'User') AS name
        FROM users u LEFT JOIN teachers t ON t.user_id = u.id LEFT JOIN students s ON s.user_id = u.id
-       WHERE u.id = ? AND u.is_active = 1 AND u.user_type != 'ADMIN'`
-    ).bind(targetId).first<{ id: string; user_type: UserType; name: string }>();
+       WHERE u.id = ? AND u.is_active = 1 AND (u.user_type != 'ADMIN' OR u.is_super_admin = 0)`
+    ).bind(targetId).first<{ id: string; user_type: UserType; is_super_admin: number; name: string }>();
     if (!target) throw new HttpError(404, 'User not found.');
+    if (target.user_type === 'ADMIN') {
+      if (!admin.isSuperAdmin) throw new HttpError(403, 'Super Admin access required to lock the College Admin.');
+    } else if (!(await getAppModuleSettings(env.DB)).accountLockControlsEnabled) {
+      throw new HttpError(403, 'Manual account lock controls are disabled by admin.');
+    }
     await env.DB.prepare("UPDATE users SET status = 'LOCKED', locked_at = ?, failed_attempts = 0 WHERE id = ?")
       .bind(new Date().toISOString(), target.id).run();
     await recordAdminAction(env.DB, admin.id, 'ACCOUNT_LOCKED_BY_ADMIN', target.id, target.name);
@@ -135,6 +137,33 @@ export async function handleAdminRoutes(
         lockedAt: r.locked_at,
       }))
     );
+  }
+
+  if (path === '/api/v1/superadmin/admin-accounts' && method === 'GET') {
+    const superAdmin = await requireAuth(request, env, ['ADMIN']);
+    if (!superAdmin.isSuperAdmin) throw new HttpError(403, 'Super Admin access required.');
+    const rows = await env.DB.prepare(
+      `SELECT id, phone, status, failed_attempts, locked_at FROM users
+       WHERE user_type = 'ADMIN' AND is_super_admin = 0 AND is_active = 1 ORDER BY created_at ASC`
+    ).all<{ id: string; phone: string; status: AccountStatus; failed_attempts: number; locked_at: string | null }>();
+    return json(rows.results.map((r) => ({ userId: r.id, phone: r.phone, status: r.status, failedAttempts: r.failed_attempts, lockedAt: r.locked_at })));
+  }
+
+  const superAdminAccountMatch = path.match(/^\/api\/v1\/superadmin\/admin-accounts\/([^/]+)$/);
+  if (superAdminAccountMatch && method === 'PATCH') {
+    const superAdmin = await requireAuth(request, env, ['ADMIN']);
+    if (!superAdmin.isSuperAdmin) throw new HttpError(403, 'Super Admin access required.');
+    const targetId = decodeURIComponent(superAdminAccountMatch[1]);
+    const body = await readJson<{ phone?: string }>(request);
+    const phone = normalizeIndianPhone(body.phone ?? '');
+    if (!isValidIndianPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit Indian mobile number.');
+    const target = await env.DB.prepare("SELECT id FROM users WHERE id = ? AND user_type = 'ADMIN' AND is_super_admin = 0 AND is_active = 1")
+      .bind(targetId).first<{ id: string }>();
+    if (!target) throw new HttpError(404, 'College Admin account not found.');
+    if (await isPhoneTaken(env.DB, phone, target.id)) throw new HttpError(409, 'That phone number is already used by another account.');
+    await env.DB.prepare('UPDATE users SET phone = ? WHERE id = ?').bind(phone, target.id).run();
+    await recordAdminAction(env.DB, superAdmin.id, 'COLLEGE_ADMIN_PHONE_UPDATED', target.id, phone);
+    return json({ ok: true, phone });
   }
 
   // Reset PIN
@@ -184,16 +213,19 @@ export async function handleAdminRoutes(
     const admin = await requireAuth(request, env, ['ADMIN']);
     const targetId = decodeURIComponent(unlockMatch[1]);
     const target = await env.DB.prepare(
-      `SELECT u.id, u.user_type, u.pin_hash, u.status, COALESCE(t.name, s.name, 'User') AS name
+      `SELECT u.id, u.user_type, u.is_super_admin, u.pin_hash, u.status, COALESCE(t.name, s.name, 'User') AS name
        FROM users u
        LEFT JOIN teachers t ON t.user_id = u.id
        LEFT JOIN students s ON s.user_id = u.id
        WHERE u.id = ? AND u.is_active = 1`
     )
       .bind(targetId)
-      .first<{ id: string; user_type: UserType; pin_hash: string | null; status: AccountStatus; name: string }>();
+      .first<{ id: string; user_type: UserType; is_super_admin: number; pin_hash: string | null; status: AccountStatus; name: string }>();
 
     if (!target) throw new HttpError(404, 'User not found.');
+    if (target.user_type === 'ADMIN' && (!admin.isSuperAdmin || target.is_super_admin === 1)) {
+      throw new HttpError(403, 'Only Super Admin can unlock the College Admin account.');
+    }
     if (target.status !== 'LOCKED') throw new HttpError(400, 'Account is not locked.');
 
     const nextStatus: AccountStatus = target.pin_hash ? 'ACTIVE' : 'PENDING_PIN';
@@ -755,8 +787,10 @@ export async function handleAdminRoutes(
 
     const rows = await env.DB.prepare(
       `SELECT l.id, l.phone_attempted, l.user_id, l.user_type, l.result, l.ip, l.user_agent, l.created_at,
-              CASE WHEN l.user_type = 'ADMIN' THEN 'College Admin' ELSE COALESCE(t.name, s.name) END AS user_name
+              CASE WHEN u.is_super_admin = 1 THEN 'Super Admin' WHEN l.user_type = 'ADMIN' THEN 'College Admin'
+                   ELSE COALESCE(t.name, s.name) END AS user_name
        FROM login_logs l
+       LEFT JOIN users u ON u.id = l.user_id
        LEFT JOIN teachers t ON t.user_id = l.user_id
        LEFT JOIN students s ON s.user_id = l.user_id
        ORDER BY l.created_at DESC
@@ -796,7 +830,8 @@ export async function handleAdminRoutes(
     await requireAuth(request, env, ['ADMIN']);
     const rows = await env.DB.prepare(
       `SELECT a.id, a.admin_id, a.action, a.target_user_id, a.target_name, a.created_at, a.details,
-              CASE WHEN u.user_type = 'ADMIN' THEN 'College Admin' ELSE COALESCE(t.name, 'College Admin') END AS actor_name
+              CASE WHEN u.is_super_admin = 1 THEN 'Super Admin' WHEN u.user_type = 'ADMIN' THEN 'College Admin'
+                   ELSE COALESCE(t.name, 'College Admin') END AS actor_name
        FROM admin_action_logs a
        LEFT JOIN users u ON u.id = a.admin_id
        LEFT JOIN teachers t ON t.user_id = a.admin_id

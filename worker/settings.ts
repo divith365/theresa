@@ -1,5 +1,10 @@
 import { HttpError, type UserType } from './types';
 
+export type ModuleFeatureKey =
+  | 'attendanceEnabled' | 'leaveEnabled' | 'allowWfh' | 'teacherNotificationsEnabled'
+  | 'studentAttendanceEnabled' | 'feeManagementEnabled' | 'studentFeeEnabled'
+  | 'studentNotificationsEnabled' | 'accountLockControlsEnabled' | 'marksEnabled';
+
 export interface AppModuleSettings {
   attendanceEnabled: boolean;
   leaveEnabled: boolean;
@@ -10,6 +15,8 @@ export interface AppModuleSettings {
   studentFeeEnabled: boolean;
   studentNotificationsEnabled: boolean;
   accountLockControlsEnabled: boolean;
+  marksEnabled: boolean;
+  featureEntitlements: Record<ModuleFeatureKey, boolean>;
 }
 
 export const SETTING_KEYS = {
@@ -23,8 +30,25 @@ export const SETTING_KEYS = {
   STUDENT_FEE_ENABLED: 'student_fee_enabled',
   STUDENT_NOTIFICATIONS_ENABLED: 'student_notifications_enabled',
   ACCOUNT_LOCK_CONTROLS_ENABLED: 'account_lock_controls_enabled',
+  MARKS_ENABLED: 'marks_enabled',
   WEEKLY_OFF_DAYS: 'weekly_off_days',
 } as const;
+
+export const FEATURE_SETTING_KEYS: Record<ModuleFeatureKey, string> = {
+  attendanceEnabled: SETTING_KEYS.ATTENDANCE_ENABLED,
+  leaveEnabled: SETTING_KEYS.LEAVE_ENABLED,
+  allowWfh: SETTING_KEYS.ALLOW_WFH,
+  teacherNotificationsEnabled: SETTING_KEYS.TEACHER_NOTIFICATIONS_ENABLED,
+  studentAttendanceEnabled: SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED,
+  feeManagementEnabled: SETTING_KEYS.FEE_MANAGEMENT_ENABLED,
+  studentFeeEnabled: SETTING_KEYS.STUDENT_FEE_ENABLED,
+  studentNotificationsEnabled: SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED,
+  accountLockControlsEnabled: SETTING_KEYS.ACCOUNT_LOCK_CONTROLS_ENABLED,
+  marksEnabled: SETTING_KEYS.MARKS_ENABLED,
+};
+export const ENTITLEMENT_SETTING_KEYS: Record<ModuleFeatureKey, string> = Object.fromEntries(
+  Object.entries(FEATURE_SETTING_KEYS).map(([feature, setting]) => [feature, `entitlement_${setting}`])
+) as Record<ModuleFeatureKey, string>;
 
 export async function getWeeklyOffDays(db: D1Database): Promise<number[]> {
   const row = await db
@@ -42,21 +66,7 @@ export async function getWeeklyOffDays(db: D1Database): Promise<number[]> {
 }
 
 export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSettings> {
-  const rows = await db
-    .prepare('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(
-      SETTING_KEYS.ATTENDANCE_ENABLED,
-      SETTING_KEYS.LEAVE_ENABLED,
-      SETTING_KEYS.ALLOW_WFH,
-      SETTING_KEYS.LEGACY_NOTIFICATIONS_ENABLED,
-      SETTING_KEYS.TEACHER_NOTIFICATIONS_ENABLED,
-      SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED,
-      SETTING_KEYS.FEE_MANAGEMENT_ENABLED,
-      SETTING_KEYS.STUDENT_FEE_ENABLED,
-      SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED,
-      SETTING_KEYS.ACCOUNT_LOCK_CONTROLS_ENABLED
-    )
-    .all<{ key: string; value: string }>();
+  const rows = await db.prepare('SELECT key, value FROM app_settings').all<{ key: string; value: string }>();
 
   const map = new Map(rows.results.map((r) => [r.key, r.value]));
   const readBool = (key: string, fallback: boolean) => {
@@ -66,23 +76,27 @@ export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSet
   };
 
   const legacyNotifications = readBool(SETTING_KEYS.LEGACY_NOTIFICATIONS_ENABLED, true);
+  const featureEntitlements = Object.fromEntries(
+    Object.entries(ENTITLEMENT_SETTING_KEYS).map(([feature, key]) => [
+      feature,
+      readBool(key, feature !== 'accountLockControlsEnabled'),
+    ])
+  ) as Record<ModuleFeatureKey, boolean>;
+  const enabled = (feature: ModuleFeatureKey, key: string, fallback: boolean) =>
+    readBool(key, fallback) && featureEntitlements[feature];
 
   return {
-    attendanceEnabled: readBool(SETTING_KEYS.ATTENDANCE_ENABLED, true),
-    leaveEnabled: readBool(SETTING_KEYS.LEAVE_ENABLED, true),
-    allowWfh: readBool(SETTING_KEYS.ALLOW_WFH, true),
-    teacherNotificationsEnabled: readBool(
-      SETTING_KEYS.TEACHER_NOTIFICATIONS_ENABLED,
-      legacyNotifications
-    ),
-    studentAttendanceEnabled: readBool(SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED, true),
-    feeManagementEnabled: readBool(SETTING_KEYS.FEE_MANAGEMENT_ENABLED, true),
-    studentFeeEnabled: readBool(SETTING_KEYS.STUDENT_FEE_ENABLED, true),
-    studentNotificationsEnabled: readBool(
-      SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED,
-      legacyNotifications
-    ),
-    accountLockControlsEnabled: readBool(SETTING_KEYS.ACCOUNT_LOCK_CONTROLS_ENABLED, false),
+    attendanceEnabled: enabled('attendanceEnabled', SETTING_KEYS.ATTENDANCE_ENABLED, true),
+    leaveEnabled: enabled('leaveEnabled', SETTING_KEYS.LEAVE_ENABLED, true),
+    allowWfh: enabled('allowWfh', SETTING_KEYS.ALLOW_WFH, true),
+    teacherNotificationsEnabled: enabled('teacherNotificationsEnabled', SETTING_KEYS.TEACHER_NOTIFICATIONS_ENABLED, legacyNotifications),
+    studentAttendanceEnabled: enabled('studentAttendanceEnabled', SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED, true),
+    feeManagementEnabled: enabled('feeManagementEnabled', SETTING_KEYS.FEE_MANAGEMENT_ENABLED, true),
+    studentFeeEnabled: enabled('studentFeeEnabled', SETTING_KEYS.STUDENT_FEE_ENABLED, true),
+    studentNotificationsEnabled: enabled('studentNotificationsEnabled', SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED, legacyNotifications),
+    accountLockControlsEnabled: enabled('accountLockControlsEnabled', SETTING_KEYS.ACCOUNT_LOCK_CONTROLS_ENABLED, false),
+    marksEnabled: enabled('marksEnabled', SETTING_KEYS.MARKS_ENABLED, true),
+    featureEntitlements,
   };
 }
 

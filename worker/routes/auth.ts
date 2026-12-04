@@ -52,10 +52,10 @@ export async function handleAuthRoutes(
     validatePinFormat(pin);
 
     const user = await env.DB.prepare(
-      'SELECT id, phone, user_type, status, is_active FROM users WHERE phone = ? AND is_active = 1'
+      'SELECT id, phone, user_type, status, is_active, is_super_admin FROM users WHERE phone = ? AND is_active = 1'
     )
       .bind(phone)
-      .first<{ id: string; phone: string; user_type: UserType; status: AccountStatus; is_active: number }>();
+      .first<{ id: string; phone: string; user_type: UserType; status: AccountStatus; is_active: number; is_super_admin: number }>();
 
     if (!user) {
       throw new HttpError(404, 'Phone number not registered. Contact your college admin.');
@@ -108,6 +108,7 @@ export async function handleAuthRoutes(
         name,
         status: 'ACTIVE',
         expiresAt,
+        isSuperAdmin: user.is_super_admin === 1,
       },
       200,
       { 'Set-Cookie': buildSessionCookie(token, request.url) }
@@ -126,7 +127,7 @@ export async function handleAuthRoutes(
     validatePinFormat(pin);
 
     const user = await env.DB.prepare(
-      'SELECT id, phone, user_type, pin_hash, status, failed_attempts, is_active FROM users WHERE phone = ?'
+      'SELECT id, phone, user_type, pin_hash, status, failed_attempts, is_active, is_super_admin FROM users WHERE phone = ?'
     )
       .bind(phone)
       .first<{
@@ -137,6 +138,7 @@ export async function handleAuthRoutes(
         status: AccountStatus;
         failed_attempts: number;
         is_active: number;
+        is_super_admin: number;
       }>();
 
     if (!user) {
@@ -186,7 +188,7 @@ export async function handleAuthRoutes(
         request,
       });
 
-      if (user.user_type !== 'ADMIN') {
+      if (user.user_type !== 'ADMIN' || user.is_super_admin !== 1) {
         const nextFailed = user.failed_attempts + 1;
         const remaining = Math.max(0, 3 - nextFailed);
         const nowLocked = nextFailed >= 3;
@@ -218,7 +220,9 @@ export async function handleAuthRoutes(
         }
 
         if (nowLocked) {
-          throw new HttpError(403, 'Account locked after 3 failed PIN attempts. Contact admin.', 'LOCKED', {
+          throw new HttpError(403, user.user_type === 'ADMIN'
+            ? 'Account locked after 3 failed PIN attempts. Contact Super Admin.'
+            : 'Account locked after 3 failed PIN attempts. Contact admin.', 'LOCKED', {
             remainingAttempts: 0,
           });
         }
@@ -274,6 +278,7 @@ export async function handleAuthRoutes(
         name,
         status: user.status,
         expiresAt,
+        isSuperAdmin: user.is_super_admin === 1,
       },
       200,
       { 'Set-Cookie': buildSessionCookie(token, request.url) }
@@ -338,6 +343,7 @@ export async function handleAuthRoutes(
       name: authed.name,
       status: authed.status,
       expiresAt: new Date(Date.now() + 12 * 3600 * 1000).toISOString(),
+      isSuperAdmin: authed.isSuperAdmin,
     });
   }
 

@@ -30,6 +30,7 @@ export interface AuthedUser {
   userType: UserType;
   status: AccountStatus;
   name: string;
+  isSuperAdmin: boolean;
 }
 
 export class HttpError extends Error {

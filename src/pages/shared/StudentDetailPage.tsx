@@ -243,6 +243,7 @@ export function StudentDetailPage() {
           )}
 
           {/* Marks Summary */}
+          {moduleSettings?.marksEnabled !== false && (
           <section className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -301,6 +302,7 @@ export function StudentDetailPage() {
             </div>
             <StudentMarksMatrix subjects={data.subjects} exams={data.exams} marks={data.marks} />
           </section>
+          )}
 
           {/* Admin-Only Account Controls */}
           {isAdmin && (

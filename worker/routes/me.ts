@@ -1,5 +1,6 @@
 import { json, readJson, recordStudentActivity, requireAuth } from '../helpers';
 import { type Env, HttpError } from '../types';
+import { getAppModuleSettings } from '../settings';
 
 export async function handleMeRoutes(
   path: string,
@@ -301,6 +302,9 @@ export async function handleMeRoutes(
 
   if (path === '/api/v1/me/marks' && method === 'GET') {
     const authed = await requireAuth(request, env, ['STUDENT']);
+    if (!(await getAppModuleSettings(env.DB)).marksEnabled) {
+      throw new HttpError(403, 'Marks & Results are currently disabled by admin.');
+    }
     const stuRow = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, sc.address, sc.emergency_contact, sc.email,
@@ -401,6 +405,9 @@ export async function handleMeRoutes(
 
   if (path === '/api/v1/me/marks-pdf-log' && method === 'POST') {
     const authed = await requireAuth(request, env, ['STUDENT']);
+    if (!(await getAppModuleSettings(env.DB)).marksEnabled) {
+      throw new HttpError(403, 'Marks & Results are currently disabled by admin.');
+    }
     await recordStudentActivity(env.DB, {
       studentUserId: authed.id,
       actorUserId: authed.id,
