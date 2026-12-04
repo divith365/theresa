@@ -39,6 +39,7 @@ export const queryKeys = {
   adminWfhPermissions: ['attendance', 'admin', 'wfh-permissions'] as const,
   myFees: ['fees', 'me'] as const,
   adminFees: (filters?: Record<string, unknown>) => ['fees', 'admin', filters ?? {}] as const,
+  adminFeeSummary: (feeType: 'COLLEGE' | 'HOSTEL', hostelMonth?: string) => ['fees', 'summary', feeType, hostelMonth] as const,
   feeTargets: ['fees', 'targets'] as const,
 };
 

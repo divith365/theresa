@@ -619,6 +619,7 @@ export interface StudentFeesResponse {
     rollNumber: string;
     program: string;
     year: number;
+    semester: number;
   };
   collegeSummary: {
     totalFee: number | null;
@@ -635,6 +636,7 @@ export interface StudentFeesResponse {
 export interface AdminFeeFilterParams {
   feeType: FeeType;
   year?: 'ALL' | number;
+  semester?: 'ALL' | number;
   status?: 'ALL' | FeeReceiptStatus;
   hostelMonth?: string;
   startDate?: string;
@@ -647,6 +649,7 @@ export interface AdminFeeReceiptRow extends StudentFeeReceipt {
   studentName: string;
   rollNumber: string;
   studentYear: number;
+  studentSemester: number;
   studentTotalFee: number | null;
   studentPaidTotal: number;
   studentCurrentBalance: number | null;
@@ -657,6 +660,7 @@ export interface AdminStudentFeeBalanceRow {
   name: string;
   rollNumber: string;
   year: number;
+  semester: number;
   totalFee: number | null;
   paidTotal: number;
   balanceAmount: number | null;

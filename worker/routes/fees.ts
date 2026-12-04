@@ -53,6 +53,7 @@ interface AdminFeeReceiptDbRow extends FeeReceiptDbRow {
   student_name: string;
   roll_number: string;
   student_year: number;
+  student_semester: number;
   receipt_data?: string | null;
 }
 
@@ -150,7 +151,7 @@ function csvCell(val: string | number | null | undefined): string {
 function buildReceiptDownloadName(info: {
   rollNumber: string;
   studentName: string;
-  studentYear: number;
+  studentSemester: number;
   feeType: FeeType;
   hostelMonth: string | null;
   receivedDate: string | null;
@@ -163,7 +164,7 @@ function buildReceiptDownloadName(info: {
   const ext = extMatch ? extMatch[1].toLowerCase() : info.receiptType === 'PDF' ? '.pdf' : '.webp';
   const cleanId = sanitizeFilename(info.rollNumber).replace(/\s+/g, '_');
   const cleanName = sanitizeFilename(info.studentName).replace(/\s+/g, '_');
-  const cleanClass = `BSc${info.studentYear}`;
+  const cleanClass = `BSc-Sem${info.studentSemester}`;
   const feeTag =
     info.feeType === 'HOSTEL' && info.hostelMonth
       ? `HOSTEL-${info.hostelMonth}`
@@ -175,6 +176,7 @@ function buildReceiptDownloadName(info: {
 interface ReceiptFilterParams {
   feeType: FeeType;
   year: number | null;
+  semester: number | null;
   status: FeeReceiptStatus | null;
   hostelMonth: string | null;
   startDate: string | null;
@@ -197,6 +199,12 @@ function parseAdminFeeFilters(url: URL): ReceiptFilterParams {
     year = y;
   }
 
+  const semesterRaw = url.searchParams.get('semester') ?? 'ALL';
+  const semester = semesterRaw === 'ALL' ? null : Number(semesterRaw);
+  if (semester !== null && (!Number.isInteger(semester) || semester < 1 || semester > 8)) {
+    throw new HttpError(400, 'Semester filter must be ALL or 1–8.');
+  }
+
   const statusRaw = url.searchParams.get('status') ?? 'ALL';
   const status: FeeReceiptStatus | null =
     statusRaw === 'PENDING' || statusRaw === 'RECEIVED' || statusRaw === 'REJECTED'
@@ -212,7 +220,7 @@ function parseAdminFeeFilters(url: URL): ReceiptFilterParams {
   const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
   const sort = url.searchParams.get('sort') ?? 'newest';
 
-  return { feeType, year, status, hostelMonth, startDate, endDate, q, sort };
+  return { feeType, year, semester, status, hostelMonth, startDate, endDate, q, sort };
 }
 
 function buildFilteredSql(filters: ReceiptFilterParams): { whereSql: string; bindings: unknown[] } {
@@ -222,6 +230,10 @@ function buildFilteredSql(filters: ReceiptFilterParams): { whereSql: string; bin
   if (filters.year !== null) {
     conditions.push('s.year = ?');
     bindings.push(filters.year);
+  }
+  if (filters.semester !== null) {
+    conditions.push('s.semester = ?');
+    bindings.push(filters.semester);
   }
   if (filters.status !== null) {
     conditions.push('r.status = ?');
@@ -388,10 +400,10 @@ export async function handleFeeRoutes(
     const user = await requireFeeAccess(request, env, ['STUDENT']);
 
     const stu = await env.DB.prepare(
-      'SELECT id, name, roll_number, program, year FROM students WHERE user_id = ?'
+      'SELECT id, name, roll_number, program, year, semester FROM students WHERE user_id = ?'
     )
       .bind(user.id)
-      .first<{ id: string; name: string; roll_number: string; program: string; year: number }>();
+      .first<{ id: string; name: string; roll_number: string; program: string; year: number; semester: number }>();
 
     if (!stu) throw new HttpError(404, 'Student profile not found.');
 
@@ -433,6 +445,7 @@ export async function handleFeeRoutes(
         rollNumber: stu.roll_number,
         program: stu.program,
         year: stu.year,
+        semester: stu.semester,
       },
       collegeSummary: {
         totalFee: collegeTarget,
@@ -659,7 +672,7 @@ export async function handleFeeRoutes(
     const row = await env.DB.prepare(
       `SELECT r.id, r.user_id, r.fee_type, r.hostel_month, r.payment_date, r.received_date, r.created_at,
               r.receipt_r2_key, r.receipt_data, r.receipt_type, r.receipt_name,
-              s.roll_number, s.name AS student_name, s.year AS student_year
+              s.roll_number, s.name AS student_name, s.year AS student_year, s.semester AS student_semester
        FROM student_fee_receipts r
        JOIN students s ON s.id = r.student_id
        WHERE r.id = ?`
@@ -679,7 +692,7 @@ export async function handleFeeRoutes(
         receipt_name: string;
         roll_number: string;
         student_name: string;
-        student_year: number;
+        student_semester: number;
       }>();
 
     if (!row) throw new HttpError(404, 'Receipt not found.');
@@ -693,7 +706,7 @@ export async function handleFeeRoutes(
     const downloadFilename = buildReceiptDownloadName({
       rollNumber: row.roll_number,
       studentName: row.student_name,
-      studentYear: row.student_year,
+      studentSemester: row.student_semester,
       feeType: row.fee_type,
       hostelMonth: row.hostel_month,
       receivedDate: row.received_date,
@@ -758,11 +771,11 @@ export async function handleFeeRoutes(
     const { whereSql, bindings } = buildFilteredSql(filters);
 
     const rows = await env.DB.prepare(
-      `SELECT ${FEE_RECEIPT_R_COLS}, r.receipt_data, s.name AS student_name, s.roll_number, s.year AS student_year
+      `SELECT ${FEE_RECEIPT_R_COLS}, r.receipt_data, s.name AS student_name, s.roll_number, s.year AS student_year, s.semester AS student_semester
        FROM student_fee_receipts r
        JOIN students s ON s.id = r.student_id
        ${whereSql}
-       ORDER BY s.year ASC, s.roll_number ASC, r.created_at DESC
+       ORDER BY s.semester ASC, s.roll_number ASC, r.created_at DESC
        LIMIT 150`
     )
       .bind(...bindings)
@@ -789,6 +802,7 @@ export async function handleFeeRoutes(
         'Student Comment',
         'Admin Comment',
         'Zip Filename',
+        'Semester',
       ].join(','),
     ];
 
@@ -808,7 +822,7 @@ export async function handleFeeRoutes(
       const baseName = buildReceiptDownloadName({
         rollNumber: r.roll_number,
         studentName: r.student_name,
-        studentYear: r.student_year,
+        studentSemester: r.student_semester,
         feeType: r.fee_type,
         hostelMonth: r.hostel_month,
         receivedDate: r.received_date,
@@ -845,6 +859,7 @@ export async function handleFeeRoutes(
           csvCell(r.student_comment ?? ''),
           csvCell(r.admin_comment ?? ''),
           csvCell(fileName),
+          csvCell(r.student_semester),
         ].join(',')
       );
     }
@@ -859,9 +874,9 @@ export async function handleFeeRoutes(
     });
 
     const zipBytes = buildZipArchive(entries);
-    const yearSlug = filters.year ? `BSc-${filters.year}` : 'All-Years';
+    const groupSlug = filters.semester ? `Semester-${filters.semester}` : filters.year ? `BSc-${filters.year}` : 'All-Semesters';
     const monthSlug = filters.hostelMonth ? `-${filters.hostelMonth}` : '';
-    const zipFilename = `${filters.feeType}-Receipts-${yearSlug}${monthSlug}-${getISTTodayDate()}.zip`;
+    const zipFilename = `${filters.feeType}-Receipts-${groupSlug}${monthSlug}-${getISTTodayDate()}.zip`;
 
     return new Response(zipBytes, {
       status: 200,
@@ -877,7 +892,9 @@ export async function handleFeeRoutes(
   // Admin: list separated College / Hostel receipts + student balances
   if (path === '/api/v1/admin/fees' && method === 'GET') {
     await requireFeeAccess(request, env, ['ADMIN']);
-    const filters = parseAdminFeeFilters(new URL(request.url));
+    const url = new URL(request.url);
+    const filters = parseAdminFeeFilters(url);
+    const summaryOnly = url.searchParams.get('summaryOnly') === '1';
     const { whereSql, bindings } = buildFilteredSql(filters);
 
     const stuConditions: string[] = [];
@@ -885,6 +902,10 @@ export async function handleFeeRoutes(
     if (filters.year !== null) {
       stuConditions.push('s.year = ?');
       stuBindings.push(filters.year);
+    }
+    if (filters.semester !== null) {
+      stuConditions.push('s.semester = ?');
+      stuBindings.push(filters.semester);
     }
     if (filters.q) {
       stuConditions.push('(LOWER(s.name) LIKE ? OR LOWER(s.roll_number) LIKE ?)');
@@ -899,15 +920,15 @@ export async function handleFeeRoutes(
           .bind(filters.feeType)
           .all<{ student_id: string; total_fee: number }>(),
         env.DB.prepare(
-          `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number, s.year AS student_year
+          `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number, s.year AS student_year, s.semester AS student_semester
            FROM student_fee_receipts r
            JOIN students s ON s.id = r.student_id
            WHERE r.fee_type = ?`
         )
           .bind(filters.feeType)
           .all<AdminFeeReceiptDbRow>(),
-        env.DB.prepare(
-          `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number, s.year AS student_year
+        summaryOnly ? Promise.resolve({ results: [] as AdminFeeReceiptDbRow[] }) : env.DB.prepare(
+          `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number, s.year AS student_year, s.semester AS student_semester
            FROM student_fee_receipts r
            JOIN students s ON s.id = r.student_id
            ${whereSql}
@@ -917,13 +938,13 @@ export async function handleFeeRoutes(
           .bind(...bindings)
           .all<AdminFeeReceiptDbRow>(),
         env.DB.prepare(
-          `SELECT s.id, s.name, s.roll_number, s.year
+          `SELECT s.id, s.name, s.roll_number, s.year, s.semester
            FROM students s
            ${stuWhere}
-           ORDER BY s.year ASC, s.roll_number ASC`
+           ORDER BY s.semester ASC, s.roll_number ASC`
         )
           .bind(...stuBindings)
-          .all<{ id: string; name: string; roll_number: string; year: number }>(),
+          .all<{ id: string; name: string; roll_number: string; year: number; semester: number }>(),
       ]);
 
     const targetMap = new Map(customTargetsRes.results.map((t) => [t.student_id, t.total_fee]));
@@ -972,6 +993,7 @@ export async function handleFeeRoutes(
         name: stu.name,
         rollNumber: stu.roll_number,
         year: stu.year,
+        semester: stu.semester,
         totalFee,
         paidTotal: stats.paidTotal,
         balanceAmount: stats.balanceAmount,
@@ -993,6 +1015,7 @@ export async function handleFeeRoutes(
         studentName: r.student_name,
         rollNumber: r.roll_number,
         studentYear: r.student_year,
+        studentSemester: r.student_semester,
         studentTotalFee: stuStats.totalFee,
         studentPaidTotal: stuStats.paidTotal,
         studentCurrentBalance: stuStats.balanceAmount,
@@ -1029,6 +1052,7 @@ export async function handleFeeRoutes(
     // so verifying a receipt updates both Received and Balance Due even on the Pending tab.
     const summaryReceipts = allTypeReceiptsRes.results.filter((r) => {
       if (filters.year !== null && r.student_year !== filters.year) return false;
+      if (filters.semester !== null && r.student_semester !== filters.semester) return false;
       if (filters.hostelMonth !== null && r.hostel_month !== filters.hostelMonth) return false;
       const effectiveDate = r.received_date || r.payment_date || r.created_at.slice(0, 10);
       if (filters.startDate !== null && effectiveDate < filters.startDate) return false;
@@ -1054,20 +1078,16 @@ export async function handleFeeRoutes(
       0
     );
 
-    return json({
-      feeType: filters.feeType,
-      yearDefaults: defaults,
-      summary: {
-        totalReceipts: items.length,
-        pendingCount,
-        receivedCount,
-        rejectedCount,
-        totalReceivedAmount,
-        totalPendingBalance,
-      },
-      items,
-      studentBalances,
-    });
+    const summary = {
+      totalReceipts: summaryOnly ? (filters.status === null ? summaryReceipts.length :
+        summaryReceipts.filter((receipt) => receipt.status === filters.status).length) : items.length,
+      pendingCount,
+      receivedCount,
+      rejectedCount,
+      totalReceivedAmount,
+      totalPendingBalance,
+    };
+    return summaryOnly ? json(summary) : json({ feeType: filters.feeType, yearDefaults: defaults, summary, items, studentBalances });
   }
 
   // Admin: verify/receive or reject a fee receipt

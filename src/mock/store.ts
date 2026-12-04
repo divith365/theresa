@@ -3647,6 +3647,7 @@ export async function apiGetMyFees(): Promise<StudentFeesResponse> {
       rollNumber: stu.rollNumber,
       program: stu.program,
       year: stu.year,
+      semester: stu.semester ?? 1,
     },
     collegeSummary: {
       totalFee: collegeTarget,
@@ -3721,6 +3722,7 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
   const targets = loadMockFeeTargets();
   const allReceipts = loadMockFeeReceipts().filter((r) => r.feeType === filters.feeType);
   const yearFilter = filters.year && filters.year !== 'ALL' ? Number(filters.year) : null;
+  const semesterFilter = filters.semester && filters.semester !== 'ALL' ? Number(filters.semester) : null;
   const monthFilter =
     filters.feeType === 'HOSTEL' && filters.hostelMonth && /^\d{4}-\d{2}$/.test(filters.hostelMonth)
       ? filters.hostelMonth
@@ -3736,6 +3738,7 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
 
   const studentsMatching = db.students.filter((s) => {
     if (yearFilter !== null && s.year !== yearFilter) return false;
+    if (semesterFilter !== null && (s.semester ?? 1) !== semesterFilter) return false;
     if (q && !s.name.toLowerCase().includes(q) && !s.rollNumber.toLowerCase().includes(q)) {
       return false;
     }
@@ -3752,6 +3755,7 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
       name: stu.name,
       rollNumber: stu.rollNumber,
       year: stu.year,
+      semester: stu.semester ?? 1,
       totalFee,
       paidTotal: stats.paidTotal,
       balanceAmount: stats.balanceAmount,
@@ -3773,6 +3777,7 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
       const stu = stuById.get(r.studentId);
       if (!stu) return false;
       if (yearFilter !== null && stu.year !== yearFilter) return false;
+      if (semesterFilter !== null && (stu.semester ?? 1) !== semesterFilter) return false;
       if (filters.status && filters.status !== 'ALL' && r.status !== filters.status) return false;
       if (monthFilter && r.hostelMonth !== monthFilter) return false;
       const d = r.receivedDate || r.paymentDate || r.createdAt.slice(0, 10);
@@ -3791,6 +3796,7 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
         studentName: stu.name,
         rollNumber: stu.rollNumber,
         studentYear: stu.year,
+        studentSemester: stu.semester ?? 1,
         studentTotalFee: bal?.totalFee ?? getTarget(stu.id, stu.year),
         studentPaidTotal: bal?.paidTotal ?? 0,
         studentCurrentBalance: bal?.balanceAmount ?? null,
@@ -3828,6 +3834,7 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
     const stu = stuById.get(r.studentId);
     if (!stu) return false;
     if (yearFilter !== null && stu.year !== yearFilter) return false;
+    if (semesterFilter !== null && (stu.semester ?? 1) !== semesterFilter) return false;
     if (monthFilter && r.hostelMonth !== monthFilter) return false;
     const d = r.receivedDate || r.paymentDate || r.createdAt.slice(0, 10);
     if (filters.startDate && d < filters.startDate) return false;
@@ -3950,7 +3957,7 @@ export async function apiDownloadFeeReceiptsZip(filters: AdminFeeFilterParams): 
     const tag = r.feeType === 'HOSTEL' && r.hostelMonth ? `HOSTEL-${r.hostelMonth}` : r.feeType;
     const dateTag = r.receivedDate || r.paymentDate || r.createdAt.slice(0, 10);
     entries.push({
-      name: `${r.rollNumber}-${cleanName}-BSc${r.studentYear}-${tag}-${dateTag}-${i + 1}${ext}`,
+      name: `${r.rollNumber}-${cleanName}-BSc-Sem${r.studentSemester}-${tag}-${dateTag}-${i + 1}${ext}`,
       data: bytes,
     });
   }
@@ -3958,7 +3965,9 @@ export async function apiDownloadFeeReceiptsZip(filters: AdminFeeFilterParams): 
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${filters.feeType}-Receipts.zip`;
+  const group = typeof filters.semester === 'number' ? `Semester-${filters.semester}` : 'All-Semesters';
+  const month = filters.feeType === 'HOSTEL' && filters.hostelMonth ? `-${filters.hostelMonth}` : '';
+  a.download = `${filters.feeType}-Receipts-${group}${month}.zip`;
   document.body.appendChild(a);
   a.click();
   a.remove();

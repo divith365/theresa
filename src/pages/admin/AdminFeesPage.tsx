@@ -23,6 +23,7 @@ import {
   ReceiptPreviewModal,
   type PreviewableReceipt,
 } from '../../components/fees/ReceiptPreviewModal';
+import { HostelMonthSelect } from '../../components/fees/HostelMonthSelect';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -38,9 +39,29 @@ import type {
   FeeType,
 } from '../../types';
 import { formatINR, formatISTShort, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
+import { downloadFeeBalancesCsv } from '../../utils/feeExports';
 
 type ViewMode = 'receipts' | 'balances';
 type SortOption = NonNullable<AdminFeeFilterParams['sort']>;
+
+const SEMESTER_COLORS = [
+  'border-sky-200 bg-sky-50 text-sky-800',
+  'border-emerald-200 bg-emerald-50 text-emerald-800',
+  'border-violet-200 bg-violet-50 text-violet-800',
+  'border-amber-200 bg-amber-50 text-amber-900',
+  'border-rose-200 bg-rose-50 text-rose-800',
+  'border-teal-200 bg-teal-50 text-teal-800',
+  'border-indigo-200 bg-indigo-50 text-indigo-800',
+  'border-orange-200 bg-orange-50 text-orange-900',
+];
+
+function semesterColor(semester: number | 'ALL') {
+  return SEMESTER_COLORS[Number(semester) - 1] ?? 'border-slate-300 bg-slate-100 text-slate-700';
+}
+
+function SemesterBadge({ semester }: { semester: number }) {
+  return <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${semesterColor(semester)}`}>Semester {semester}</span>;
+}
 
 function FeeStatusBadge({ status }: { status: FeeReceiptStatus }) {
   if (status === 'RECEIVED') {
@@ -81,15 +102,19 @@ export function AdminFeesPage() {
   const initialFeeType: FeeType =
     searchParams.get('feeType') === 'HOSTEL' ? 'HOSTEL' : 'COLLEGE';
   const initialQ = searchParams.get('q') ?? '';
+  const initialStatus = searchParams.get('status');
+  const initialHostelMonth = searchParams.get('hostelMonth') ?? '';
 
   // Main separated category + sub-view
   const [feeType, setFeeType] = useState<FeeType>(initialFeeType);
-  const [viewMode, setViewMode] = useState<ViewMode>('receipts');
+  const [viewMode, setViewMode] = useState<ViewMode>(searchParams.get('view') === 'balances' ? 'balances' : 'receipts');
 
   // Filters
-  const [yearFilter, setYearFilter] = useState<'ALL' | number>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | FeeReceiptStatus>('PENDING');
-  const [hostelMonth, setHostelMonth] = useState<string>('');
+  const [semesterFilter, setSemesterFilter] = useState<'ALL' | number>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | FeeReceiptStatus>(
+    initialStatus === 'RECEIVED' || initialStatus === 'REJECTED' || initialStatus === 'ALL' ? initialStatus : 'PENDING'
+  );
+  const [hostelMonth, setHostelMonth] = useState(/^\d{4}-(0[1-9]|1[0-2])$/.test(initialHostelMonth) ? initialHostelMonth : '');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [searchQ, setSearchQ] = useState(initialQ);
@@ -121,7 +146,7 @@ export function AdminFeesPage() {
 
   const activeFilters: AdminFeeFilterParams = {
     feeType,
-    year: yearFilter,
+    semester: semesterFilter,
     status: statusFilter,
     hostelMonth: feeType === 'HOSTEL' && hostelMonth ? hostelMonth : undefined,
     startDate: startDate || undefined,
@@ -295,6 +320,7 @@ export function AdminFeesPage() {
   const data = feesQuery.data;
   const items = data?.items ?? [];
   const balances = data?.studentBalances ?? [];
+  const needsHostelMonth = feeType === 'HOSTEL' && !hostelMonth;
 
   return (
     <AppShell
@@ -395,21 +421,20 @@ export function AdminFeesPage() {
 
         {/* Filters Card */}
         <section className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">
-          {/* BSc 1,2,3,4 Filter */}
+          {/* Semester filter */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-1.5">
-              {(['ALL', 1, 2, 3, 4] as const).map((yr) => (
+              {(['ALL', 1, 2, 3, 4, 5, 6, 7, 8] as const).map((number) => (
                 <button
-                  key={yr}
+                  key={number}
                   type="button"
-                  onClick={() => setYearFilter(yr)}
-                  className={`min-h-[34px] rounded-lg border px-3 text-xs font-semibold transition-colors ${
-                    yearFilter === yr
-                      ? 'border-teal-700 bg-teal-700 text-white'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  onClick={() => setSemesterFilter(number)}
+                  aria-pressed={semesterFilter === number}
+                  className={`min-h-[36px] rounded-lg border px-3 text-xs font-semibold transition-shadow ${semesterColor(number)} ${
+                    semesterFilter === number ? 'ring-2 ring-current ring-offset-1' : 'hover:shadow-sm'
                   }`}
                 >
-                  {yr === 'ALL' ? 'All BSc' : `BSc ${yr}`}
+                  {number === 'ALL' ? 'All semesters' : `Semester ${number}`}
                 </button>
               ))}
             </div>
@@ -436,6 +461,17 @@ export function AdminFeesPage() {
             </div>
           </div>
 
+          {viewMode === 'balances' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="outline" leftIcon={<Download className="h-4 w-4" />}
+                disabled={needsHostelMonth || balances.length === 0}
+                onClick={() => downloadFeeBalancesCsv(balances, activeFilters)}>
+                Download Balances CSV
+              </Button>
+              {needsHostelMonth && <p className="text-xs text-slate-600">Select a hostel fee month to download monthly balances.</p>}
+            </div>
+          )}
+
           {/* Search (+ aligned Hostel Month when Hostel tab active) */}
           <div
             className={`grid gap-2 ${
@@ -451,29 +487,11 @@ export function AdminFeesPage() {
             />
 
             {feeType === 'HOSTEL' && (
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="admin-hostel-month" className="text-[11px] font-semibold text-slate-600">
-                    Hostel Month <span className="font-normal text-slate-400">(e.g. 2026-12)</span>
-                  </label>
-                  {hostelMonth && (
-                    <button
-                      type="button"
-                      onClick={() => setHostelMonth('')}
-                      className="text-[11px] font-semibold text-teal-700 hover:underline"
-                    >
-                      Clear Month
-                    </button>
-                  )}
-                </div>
-                <input
-                  id="admin-hostel-month"
-                  type="month"
-                  value={hostelMonth}
-                  onChange={(e) => setHostelMonth(e.target.value)}
-                  className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
-                />
-              </div>
+              <fieldset className="flex flex-col gap-1">
+                <legend className="text-[11px] font-semibold text-slate-600">Hostel fee period</legend>
+                <HostelMonthSelect value={hostelMonth} onChange={setHostelMonth}
+                  currentYear={todayIST.slice(0, 4)} allowAll />
+              </fieldset>
             )}
           </div>
 
@@ -568,7 +586,7 @@ export function AdminFeesPage() {
             <EmptyState
               icon={<IndianRupee className="h-6 w-6" />}
               title="No fee receipts found"
-              description="Try switching the status filter to All Statuses or adjusting BSc year / date filters."
+              description="Try switching the status filter to All Statuses or adjusting semester or date filters."
             />
           ) : (
             <div className="space-y-3">
@@ -576,7 +594,7 @@ export function AdminFeesPage() {
                 const downloadName = buildReceiptDownloadName({
                   rollNumber: r.rollNumber,
                   studentName: r.studentName,
-                  studentYear: r.studentYear,
+                  studentSemester: r.studentSemester,
                   feeType: r.feeType,
                   hostelMonth: r.hostelMonth,
                   receivedDate: r.receivedDate,
@@ -596,7 +614,7 @@ export function AdminFeesPage() {
                         <span className="text-sm font-bold text-slate-900">
                           {r.rollNumber} · {r.studentName}
                         </span>
-                        <Badge tone="teal">BSc {r.studentYear}</Badge>
+                        <SemesterBadge semester={r.studentSemester} />
                         {r.feeType === 'HOSTEL' && r.hostelMonth && (
                           <Badge tone="sky">{formatMonthYYYYMM(r.hostelMonth)}</Badge>
                         )}
@@ -717,7 +735,7 @@ export function AdminFeesPage() {
           <EmptyState
             icon={<Users className="h-6 w-6" />}
             title="No students match filters"
-            description="Adjust BSc Year or search query to inspect student balances."
+            description="Adjust the semester or search query to inspect student balances."
           />
         ) : (
           <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
@@ -731,7 +749,7 @@ export function AdminFeesPage() {
                     <span className="text-sm font-bold text-slate-900">
                       {stu.rollNumber} · {stu.name}
                     </span>
-                    <Badge tone="teal">BSc {stu.year}</Badge>
+                    <SemesterBadge semester={stu.semester} />
                     {stu.pendingReceiptCount > 0 && (
                       <Badge tone="amber">{stu.pendingReceiptCount} pending receipt(s)</Badge>
                     )}
@@ -782,7 +800,7 @@ export function AdminFeesPage() {
         }
         subtitle={
           reviewTarget
-            ? `${reviewTarget.receipt.rollNumber} · ${reviewTarget.receipt.studentName} (BSc ${reviewTarget.receipt.studentYear})`
+            ? `${reviewTarget.receipt.rollNumber} · ${reviewTarget.receipt.studentName} (Semester ${reviewTarget.receipt.studentSemester})`
             : undefined
         }
         maxWidthClass="max-w-md"
@@ -916,7 +934,7 @@ export function AdminFeesPage() {
         title={`Set ${feeType === 'COLLEGE' ? 'College' : 'Monthly Hostel'} Fee`}
         subtitle={
           targetModal
-            ? `${targetModal.rollNumber} · ${targetModal.name} (BSc ${targetModal.year})`
+            ? `${targetModal.rollNumber} · ${targetModal.name} (Semester ${targetModal.semester})`
             : undefined
         }
         maxWidthClass="max-w-sm"

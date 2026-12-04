@@ -23,7 +23,7 @@ export function getReceiptDownloadUrl(url: string): string {
 export function buildReceiptDownloadName(info: {
   rollNumber: string;
   studentName: string;
-  studentYear: number;
+  studentSemester: number;
   feeType: FeeType;
   hostelMonth?: string | null;
   receivedDate?: string | null;
@@ -36,7 +36,7 @@ export function buildReceiptDownloadName(info: {
   const ext = extMatch ? extMatch[1].toLowerCase() : info.receiptType === 'PDF' ? '.pdf' : '.webp';
   const cleanId = info.rollNumber.replace(/[^\w\-]+/g, '_');
   const cleanName = info.studentName.replace(/[^\w\-]+/g, '_');
-  const cleanClass = `BSc${info.studentYear}`;
+  const cleanClass = `BSc-Sem${info.studentSemester}`;
   const feeTag =
     info.feeType === 'HOSTEL' && info.hostelMonth ? `HOSTEL-${info.hostelMonth}` : info.feeType;
   const dateTag = info.receivedDate || info.paymentDate || info.createdAt.slice(0, 10);

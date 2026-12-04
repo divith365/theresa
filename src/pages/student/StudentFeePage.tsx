@@ -25,6 +25,7 @@ import {
   ReceiptPreviewModal,
   type PreviewableReceipt,
 } from '../../components/fees/ReceiptPreviewModal';
+import { HostelMonthSelect } from '../../components/fees/HostelMonthSelect';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -232,7 +233,7 @@ export function StudentFeePage() {
       title="Fee & Receipts"
       subtitle={
         data
-          ? `${data.student.rollNumber} · Year ${data.student.year}`
+          ? `${data.student.rollNumber} · Semester ${data.student.semester}`
           : 'BSc Nursing · Student Portal'
       }
     >
@@ -356,7 +357,7 @@ export function StudentFeePage() {
                   const downloadName = buildReceiptDownloadName({
                     rollNumber: data.student.rollNumber,
                     studentName: data.student.name,
-                    studentYear: data.student.year,
+                    studentSemester: data.student.semester,
                     feeType: r.feeType,
                     hostelMonth: r.hostelMonth,
                     receivedDate: r.receivedDate,
@@ -506,19 +507,12 @@ export function StudentFeePage() {
           </div>
 
           {feeType === 'HOSTEL' && (
-            <div>
-              <label htmlFor="hostel-month" className="mb-1 block text-sm font-medium text-slate-700">
-                Hostel Month <span className="text-rose-600">*</span>
-              </label>
-              <input
-                id="hostel-month"
-                type="month"
-                required
-                value={hostelMonth}
-                onChange={(e) => setHostelMonth(e.target.value)}
-                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
-              />
-            </div>
+            <fieldset>
+              <legend className="mb-1 text-sm font-medium text-slate-700">Hostel fee period</legend>
+              <HostelMonthSelect value={hostelMonth} onChange={setHostelMonth}
+                currentYear={currentMonth.slice(0, 4)} disabled={uploading} />
+              <p className="mt-1 text-xs text-slate-500">Choose the month the payment covers.</p>
+            </fieldset>
           )}
 
           <div>

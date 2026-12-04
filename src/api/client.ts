@@ -1027,6 +1027,11 @@ export const api = {
     return http<AdminFeesResponse>(`/api/v1/admin/fees?${buildFeeQueryString(filters)}`);
   },
 
+  getAdminFeeSummary: (filters: AdminFeeFilterParams): Promise<AdminFeesResponse['summary']> =>
+    USE_MOCK
+      ? runMock(async () => (await mock.apiGetAdminFees(filters)).summary)
+      : http(`/api/v1/admin/fees?${buildFeeQueryString(filters)}&summaryOnly=1`),
+
   reviewFeeReceipt: (
     id: string,
     input: {
@@ -1110,6 +1115,7 @@ export const api = {
 function buildFeeQueryString(filters: AdminFeeFilterParams): string {
   const qs = new URLSearchParams({ feeType: filters.feeType });
   if (filters.year && filters.year !== 'ALL') qs.set('year', String(filters.year));
+  if (filters.semester && filters.semester !== 'ALL') qs.set('semester', String(filters.semester));
   if (filters.status && filters.status !== 'ALL') qs.set('status', filters.status);
   if (filters.hostelMonth && filters.hostelMonth !== 'ALL') qs.set('hostelMonth', filters.hostelMonth);
   if (filters.startDate) qs.set('startDate', filters.startDate);

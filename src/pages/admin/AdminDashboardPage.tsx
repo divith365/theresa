@@ -6,6 +6,7 @@ import {
   CalendarOff,
   Clock,
   GraduationCap,
+  IndianRupee,
   KeyRound,
   Lock,
   MapPin,
@@ -21,7 +22,7 @@ import { AppShell } from '../../components/layout/AppShell';
 import { LatestNoticesWidget, NoticeBellButton } from '../../components/notices/LatestNoticesWidget';
 import { Button } from '../../components/ui/Button';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
-import { formatISTShort } from '../../utils/date';
+import { formatINR, formatISTShort, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
 
 export function AdminDashboardPage() {
   const navigate = useNavigate();
@@ -31,6 +32,8 @@ export function AdminDashboardPage() {
   const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
   const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
   const notificationsEnabled = isNotificationsEnabledForRole(modulesQuery.data, 'ADMIN');
+  const feeManagementEnabled = modulesQuery.data?.feeManagementEnabled === true;
+  const hostelMonth = getISTDateKey(new Date().toISOString()).slice(0, 7);
 
   const statsQuery = useQuery({
     queryKey: queryKeys.adminStats,
@@ -41,6 +44,17 @@ export function AdminDashboardPage() {
     queryKey: queryKeys.adminLeaves('PENDING'),
     queryFn: () => api.getAdminLeaves('PENDING'),
     enabled: leaveEnabled,
+  });
+
+  const collegeFees = useQuery({
+    queryKey: queryKeys.adminFeeSummary('COLLEGE'),
+    queryFn: () => api.getAdminFeeSummary({ feeType: 'COLLEGE' }),
+    enabled: feeManagementEnabled,
+  });
+  const hostelFees = useQuery({
+    queryKey: queryKeys.adminFeeSummary('HOSTEL', hostelMonth),
+    queryFn: () => api.getAdminFeeSummary({ feeType: 'HOSTEL', hostelMonth }),
+    enabled: feeManagementEnabled,
   });
 
   const stats = statsQuery.data;
@@ -76,6 +90,28 @@ export function AdminDashboardPage() {
 
         {/* Global Search */}
         <GlobalSearchBar />
+
+        {feeManagementEnabled && (
+          <section className="space-y-2" aria-label="Fee overview">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Fee Overview</h2>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <StatCard label="College Fee Collected"
+                value={collegeFees.data ? formatINR(collegeFees.data.totalReceivedAmount) : '–'}
+                icon={<IndianRupee className="h-5 w-5 text-emerald-700" />}
+                onClick={() => navigate('/admin/fees?feeType=COLLEGE&status=RECEIVED')} />
+              <StatCard label="College Fee Pending"
+                value={collegeFees.data ? formatINR(collegeFees.data.totalPendingBalance) : '–'}
+                icon={<IndianRupee className="h-5 w-5 text-amber-700" />} tone="amber"
+                onClick={() => navigate('/admin/fees?feeType=COLLEGE&view=balances')} />
+              <StatCard label={`Hostel Fee Collected · ${formatMonthYYYYMM(hostelMonth)}`}
+                value={hostelFees.data ? formatINR(hostelFees.data.totalReceivedAmount) : '–'}
+                icon={<IndianRupee className="h-5 w-5 text-emerald-700" />}
+                onClick={() => navigate(`/admin/fees?feeType=HOSTEL&status=RECEIVED&hostelMonth=${hostelMonth}`)} />
+            </div>
+            {(collegeFees.isError || hostelFees.isError) && <ErrorBanner message="Could not load fee totals."
+              onRetry={() => { void collegeFees.refetch(); void hostelFees.refetch(); }} />}
+          </section>
+        )}
 
         {/* Pending Teacher Leaves Alert Chip */}
         {leaveEnabled && pendingLeavesCount > 0 && (
