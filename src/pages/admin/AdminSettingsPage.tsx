@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Bell,
+  BookOpen,
   CalendarCheck,
   CalendarOff,
+  ChevronDown,
   ChevronRight,
   GraduationCap,
   Home,
@@ -112,6 +114,23 @@ const STUDENT_MODULES: ModuleCardConfig[] = [
   },
 ];
 
+function SettingsSection({ title, icon: Icon, children }: {
+  title: string;
+  icon: typeof Users;
+  children: ReactNode;
+}) {
+  return (
+    <details className="group rounded-2xl border border-slate-200 bg-white">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2.5 rounded-2xl px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 [&::-webkit-details-marker]:hidden">
+        <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-teal-700" />
+        <span className="flex-1">{title}</span>
+        <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="border-t border-slate-100 p-3 sm:p-4">{children}</div>
+    </details>
+  );
+}
+
 export function AdminSettingsPage() {
   const navigate = useNavigate();
   const { showToast } = useToast();
@@ -145,14 +164,7 @@ export function AdminSettingsPage() {
   };
 
   const renderSection = (heading: string, IconHeader: typeof Users, items: ModuleCardConfig[]) => (
-    <section className="space-y-2.5">
-      <div className="flex items-center gap-2">
-        <IconHeader className="h-4 w-4 text-teal-700" />
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-          {heading}
-        </h2>
-      </div>
-
+    <SettingsSection title={heading} icon={IconHeader}>
       <div className="space-y-3">
         {items.map((item) => {
           const Icon = item.icon;
@@ -217,17 +229,17 @@ export function AdminSettingsPage() {
           );
         })}
       </div>
-    </section>
+    </SettingsSection>
   );
 
   return (
     <AppShell
       title="Portal Settings"
-      subtitle="Modules, fee settings & teacher roles in one place"
+      subtitle="Manage portal modules, semester subjects, fees, and teacher roles"
       showBack
       backTo="/admin"
     >
-      <div className="space-y-6">
+      <div className="space-y-3">
         {modulesQuery.isLoading ? (
           <LoadingSkeleton rows={4} />
         ) : modulesQuery.isError ? (
@@ -246,27 +258,17 @@ export function AdminSettingsPage() {
           </>
         )}
 
-        <section className="space-y-2.5">
-          <div className="flex items-center gap-2">
-            <IndianRupee className="h-4 w-4 text-teal-700" />
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Fee Settings (College &amp; Hostel)
-            </h2>
-          </div>
+        <SettingsSection title="Fee Settings (College & Hostel)" icon={IndianRupee}>
           <FeeSettingsCard />
-        </section>
+        </SettingsSection>
 
-        <CurriculumSettingsCard />
+        <SettingsSection title="BSc Nursing Semester Subject Settings" icon={BookOpen}>
+          <CurriculumSettingsCard />
+        </SettingsSection>
 
-        <section className="space-y-2.5">
-          <div className="flex items-center gap-2">
-            <Tags className="h-4 w-4 text-teal-700" />
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Teacher Role Settings
-            </h2>
-          </div>
+        <SettingsSection title="Teacher Role Settings" icon={Tags}>
           <TeacherRolesCard />
-        </section>
+        </SettingsSection>
       </div>
     </AppShell>
   );

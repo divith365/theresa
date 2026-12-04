@@ -66,8 +66,7 @@ export function CurriculumSettingsCard() {
   }
 
   return (
-    <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
-      <h2 className="font-semibold text-slate-900">BSc Nursing Semester Subjects</h2>
+    <div className="space-y-3">
       <form className="grid gap-3 sm:grid-cols-3" onSubmit={(event) => {
         event.preventDefault();
         if (busy || !subject.trim()) return;
@@ -163,6 +162,6 @@ export function CurriculumSettingsCard() {
             loading={busy} disabled={rows.some((row) => Boolean(row.error))}>Save Curriculum</Button>
         </>
       )}
-    </section>
+    </div>
   );
 }
