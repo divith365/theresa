@@ -48,6 +48,15 @@ export interface TeacherProfile {
   createdAt: string;
 }
 
+export interface StudentFeeSummaryBrief {
+  collegeTotalFee: number | null;
+  collegeReceived: number;
+  collegePending: number | null;
+  hostelMonthlyFee: number | null;
+  hostelReceived: number;
+  pendingReceiptCount: number;
+}
+
 export interface StudentRecord {
   id: string;
   userId: string;
@@ -66,6 +75,7 @@ export interface StudentRecord {
   isActive: boolean;
   createdAt: string;
   createdBy: string | null;
+  feeSummary?: StudentFeeSummaryBrief;
 }
 
 export interface Subject {

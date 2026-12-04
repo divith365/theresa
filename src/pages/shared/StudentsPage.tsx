@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Download, GraduationCap, Plus, Search, Upload } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
@@ -12,6 +13,7 @@ import { StudentFormModal } from '../../components/students/StudentFormModal';
 import { StatusBadge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { EmptyState, ErrorBanner, LoadingSkeleton, Pagination } from '../../components/ui/States';
+import { formatINR } from '../../utils/date';
 import { exportStudentsToExcel } from '../../utils/excel';
 import { formatPhoneDisplay } from '../../utils/phone';
 
@@ -19,6 +21,8 @@ type StudentSort = 'roll_asc' | 'roll_desc' | 'name_asc' | 'name_desc';
 
 export function StudentsPage() {
   const navigate = useNavigate();
+  const { session } = useAuth();
+  const isAdmin = session?.userType === 'ADMIN';
   const { showToast } = useToast();
   const [year, setYear] = useState(1);
   const [search, setSearch] = useState('');
@@ -190,6 +194,25 @@ export function StudentsPage() {
                       Student: {formatPhoneDisplay(s.phone)}
                       {s.parentPhone ? ` · Parent: ${formatPhoneDisplay(s.parentPhone)}` : ''}
                     </p>
+                    {isAdmin && s.feeSummary && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pt-0.5 text-[11px] font-semibold tabular-nums">
+                        <span className="text-emerald-700">
+                          Fee Recvd: {formatINR(s.feeSummary.collegeReceived)}
+                        </span>
+                        <span
+                          className={
+                            s.feeSummary.collegePending && s.feeSummary.collegePending > 0
+                              ? 'text-amber-700'
+                              : 'text-slate-500'
+                          }
+                        >
+                          Pending:{' '}
+                          {s.feeSummary.collegePending !== null
+                            ? formatINR(s.feeSummary.collegePending)
+                            : 'Not set'}
+                        </span>
+                      </div>
+                    )}
                   </div>
                   <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
                 </button>
@@ -205,6 +228,7 @@ export function StudentsPage() {
                     <th className="px-4 py-3">Name</th>
                     <th className="px-4 py-3">Student Phone</th>
                     <th className="px-4 py-3">Parent Phone</th>
+                    {isAdmin && <th className="px-4 py-3">College Fee</th>}
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3 text-right">Details</th>
                   </tr>
@@ -231,6 +255,31 @@ export function StudentsPage() {
                       <td className="px-4 py-3 tabular-nums text-slate-600">
                         {s.parentPhone ? formatPhoneDisplay(s.parentPhone) : '—'}
                       </td>
+                      {isAdmin && (
+                        <td className="px-4 py-3 text-xs tabular-nums">
+                          {s.feeSummary ? (
+                            <div className="space-y-0.5 font-semibold">
+                              <p className="text-emerald-700">
+                                Recvd: {formatINR(s.feeSummary.collegeReceived)}
+                              </p>
+                              <p
+                                className={
+                                  s.feeSummary.collegePending && s.feeSummary.collegePending > 0
+                                    ? 'text-amber-700'
+                                    : 'text-slate-500'
+                                }
+                              >
+                                Pending:{' '}
+                                {s.feeSummary.collegePending !== null
+                                  ? formatINR(s.feeSummary.collegePending)
+                                  : 'Not set'}
+                              </p>
+                            </div>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      )}
                       <td className="px-4 py-3">
                         <StatusBadge status={s.status} />
                       </td>

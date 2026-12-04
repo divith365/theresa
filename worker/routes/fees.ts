@@ -293,6 +293,84 @@ function computeBalanceFromReceipts(
   };
 }
 
+export interface StudentFeeSummaryBrief {
+  collegeTotalFee: number | null;
+  collegeReceived: number;
+  collegePending: number | null;
+  hostelMonthlyFee: number | null;
+  hostelReceived: number;
+  pendingReceiptCount: number;
+}
+
+export async function getStudentFeeSummariesMap(
+  db: D1Database,
+  students: Array<{ id: string; year: number }>
+): Promise<Map<string, StudentFeeSummaryBrief>> {
+  const result = new Map<string, StudentFeeSummaryBrief>();
+  if (students.length === 0) return result;
+
+  const placeholders = students.map(() => '?').join(', ');
+  const studentIds = students.map((s) => s.id);
+
+  const [defaults, customTargetsRes, receiptsRes] = await Promise.all([
+    getYearDefaultFees(db),
+    db
+      .prepare(
+        `SELECT student_id, fee_type, total_fee FROM student_fee_targets WHERE student_id IN (${placeholders})`
+      )
+      .bind(...studentIds)
+      .all<{ student_id: string; fee_type: FeeType; total_fee: number }>(),
+    db
+      .prepare(
+        `SELECT ${FEE_RECEIPT_COLS}
+         FROM student_fee_receipts
+         WHERE student_id IN (${placeholders})`
+      )
+      .bind(...studentIds)
+      .all<FeeReceiptDbRow>(),
+  ]);
+
+  const customTargetMap = new Map<string, number>();
+  for (const t of customTargetsRes.results) {
+    customTargetMap.set(`${t.student_id}:${t.fee_type}`, t.total_fee);
+  }
+
+  const receiptsByStudent = new Map<string, ReturnType<typeof mapFeeReceipt>[]>();
+  for (const r of receiptsRes.results) {
+    const arr = receiptsByStudent.get(r.student_id) ?? [];
+    arr.push(mapFeeReceipt(r));
+    receiptsByStudent.set(r.student_id, arr);
+  }
+
+  for (const stu of students) {
+    const collegeTarget =
+      customTargetMap.get(`${stu.id}:COLLEGE`) ?? defaults.college[stu.year] ?? null;
+    const hostelTarget =
+      customTargetMap.get(`${stu.id}:HOSTEL`) ?? defaults.hostel[stu.year] ?? null;
+    const stuReceipts = receiptsByStudent.get(stu.id) ?? [];
+
+    const collegeStats = computeBalanceFromReceipts(
+      stuReceipts.filter((r) => r.feeType === 'COLLEGE'),
+      collegeTarget
+    );
+    const hostelReceived = stuReceipts
+      .filter((r) => r.feeType === 'HOSTEL' && r.status === 'RECEIVED')
+      .reduce((sum, r) => sum + (r.receivedAmount ?? 0), 0);
+    const pendingReceiptCount = stuReceipts.filter((r) => r.status === 'PENDING').length;
+
+    result.set(stu.id, {
+      collegeTotalFee: collegeTarget,
+      collegeReceived: collegeStats.paidTotal,
+      collegePending: collegeStats.balanceAmount,
+      hostelMonthlyFee: hostelTarget,
+      hostelReceived,
+      pendingReceiptCount,
+    });
+  }
+
+  return result;
+}
+
 export async function handleFeeRoutes(
   path: string,
   method: string,
@@ -947,12 +1025,30 @@ export async function handleFeeRoutes(
       studentBalances.sort((a, b) => b.paidTotal - a.paidTotal);
     }
 
-    const pendingCount = items.filter((i) => i.status === 'PENDING').length;
-    const receivedCount = items.filter((i) => i.status === 'RECEIVED').length;
-    const rejectedCount = items.filter((i) => i.status === 'REJECTED').length;
-    const totalReceivedAmount = items
+    // Summary counts & Total Received apply year/month/date/search filters across ALL statuses
+    // so verifying a receipt updates both Received and Balance Due even on the Pending tab.
+    const summaryReceipts = allTypeReceiptsRes.results.filter((r) => {
+      if (filters.year !== null && r.student_year !== filters.year) return false;
+      if (filters.hostelMonth !== null && r.hostel_month !== filters.hostelMonth) return false;
+      const effectiveDate = r.received_date || r.payment_date || r.created_at.slice(0, 10);
+      if (filters.startDate !== null && effectiveDate < filters.startDate) return false;
+      if (filters.endDate !== null && effectiveDate > filters.endDate) return false;
+      if (
+        filters.q &&
+        !r.student_name.toLowerCase().includes(filters.q) &&
+        !r.roll_number.toLowerCase().includes(filters.q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const pendingCount = summaryReceipts.filter((i) => i.status === 'PENDING').length;
+    const receivedCount = summaryReceipts.filter((i) => i.status === 'RECEIVED').length;
+    const rejectedCount = summaryReceipts.filter((i) => i.status === 'REJECTED').length;
+    const totalReceivedAmount = summaryReceipts
       .filter((i) => i.status === 'RECEIVED')
-      .reduce((s, i) => s + (i.receivedAmount ?? 0), 0);
+      .reduce((s, i) => s + (i.received_amount ?? 0), 0);
     const totalPendingBalance = studentBalances.reduce(
       (s, stu) => s + (stu.balanceAmount ?? 0),
       0

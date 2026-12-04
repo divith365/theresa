@@ -10,6 +10,7 @@ import {
   requireAuth,
 } from '../helpers';
 import { type AccountStatus, type Env, HttpError, uid } from '../types';
+import { getStudentFeeSummariesMap } from './fees';
 
 interface StudentRow {
   id: string;
@@ -53,6 +54,19 @@ function mapStudent(r: StudentRow) {
   };
 }
 
+async function withAdminFeeSummaries<T extends { id: string; year: number }>(
+  db: D1Database,
+  userType: string,
+  items: T[]
+) {
+  if (userType !== 'ADMIN' || items.length === 0) return items;
+  const feeMap = await getStudentFeeSummariesMap(db, items);
+  return items.map((item) => ({
+    ...item,
+    feeSummary: feeMap.get(item.id),
+  }));
+}
+
 export async function handleStudentRoutes(
   path: string,
   method: string,
@@ -61,7 +75,7 @@ export async function handleStudentRoutes(
 ): Promise<Response | null> {
   // Global Search
   if (path === '/api/v1/search' && method === 'GET') {
-    await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
     const url = new URL(request.url);
     const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
     const page = Math.max(1, Number(url.searchParams.get('page') ?? 1) || 1);
@@ -98,8 +112,13 @@ export async function handleStudentRoutes(
     const total = all.length;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const safePage = Math.min(page, totalPages);
+    const pageItems = await withAdminFeeSummaries(
+      env.DB,
+      actor.userType,
+      all.slice((safePage - 1) * pageSize, safePage * pageSize)
+    );
     return json({
-      items: all.slice((safePage - 1) * pageSize, safePage * pageSize),
+      items: pageItems,
       total,
       page: safePage,
       pageSize,
@@ -109,7 +128,7 @@ export async function handleStudentRoutes(
 
   // List & Create Students
   if (path === '/api/v1/students' && method === 'GET') {
-    await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
     const url = new URL(request.url);
     const year = Number(url.searchParams.get('year') ?? 1) || 1;
     const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
@@ -159,8 +178,13 @@ export async function handleStudentRoutes(
     const total = list.length;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const safePage = Math.min(page, totalPages);
+    const pageItems = await withAdminFeeSummaries(
+      env.DB,
+      actor.userType,
+      list.slice((safePage - 1) * pageSize, safePage * pageSize)
+    );
     return json({
-      items: list.slice((safePage - 1) * pageSize, safePage * pageSize),
+      items: pageItems,
       total,
       page: safePage,
       pageSize,
@@ -500,7 +524,7 @@ export async function handleStudentRoutes(
   // Student Detail, Update, Delete
   const stuMatch = path.match(/^\/api\/v1\/students\/([^/]+)$/);
   if (stuMatch && method === 'GET') {
-    await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
     const stuId = decodeURIComponent(stuMatch[1]);
     const row = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
@@ -517,7 +541,7 @@ export async function handleStudentRoutes(
 
     if (!row) throw new HttpError(404, 'Student not found.');
 
-    const [subjectsRes, examsRes, marksRes] = await Promise.all([
+    const [subjectsRes, examsRes, marksRes, enrichedStudents] = await Promise.all([
       env.DB.prepare(
         'SELECT id, name, program, year, display_order FROM subjects WHERE year = ? ORDER BY display_order ASC'
       )
@@ -534,10 +558,11 @@ export async function handleStudentRoutes(
       )
         .bind(row.id)
         .all<{ subject_id: string; exam_id: string; marks_obtained: number | null; is_absent: number }>(),
+      withAdminFeeSummaries(env.DB, actor.userType, [mapStudent(row)]),
     ]);
 
     return json({
-      student: mapStudent(row),
+      student: enrichedStudents[0],
       subjects: subjectsRes.results.map((s) => ({
         id: s.id,
         name: s.name,

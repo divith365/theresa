@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
@@ -69,6 +69,7 @@ function FeeStatusBadge({ status }: { status: FeeReceiptStatus }) {
 
 export function AdminFeesPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
   const todayIST = getISTDateKey(new Date().toISOString());
@@ -77,8 +78,12 @@ export function AdminFeesPage() {
   const feeEnabled = modulesQuery.data?.studentFeeEnabled ?? true;
   const [enablingModule, setEnablingModule] = useState(false);
 
+  const initialFeeType: FeeType =
+    searchParams.get('feeType') === 'HOSTEL' ? 'HOSTEL' : 'COLLEGE';
+  const initialQ = searchParams.get('q') ?? '';
+
   // Main separated category + sub-view
-  const [feeType, setFeeType] = useState<FeeType>('COLLEGE');
+  const [feeType, setFeeType] = useState<FeeType>(initialFeeType);
   const [viewMode, setViewMode] = useState<ViewMode>('receipts');
 
   // Filters
@@ -87,7 +92,7 @@ export function AdminFeesPage() {
   const [hostelMonth, setHostelMonth] = useState<string>('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
-  const [searchQ, setSearchQ] = useState('');
+  const [searchQ, setSearchQ] = useState(initialQ);
   const [sort, setSort] = useState<SortOption>('newest');
 
   // Downloads & preview
@@ -213,6 +218,9 @@ export function AdminFeesPage() {
         adminComment: adminComment.trim() || null,
       });
       void queryClient.invalidateQueries({ queryKey: ['fees'] });
+      void queryClient.invalidateQueries({ queryKey: ['student'] });
+      void queryClient.invalidateQueries({ queryKey: ['students'] });
+      void queryClient.invalidateQueries({ queryKey: ['search'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
       showToast(
         reviewTarget.mode === 'RECEIVED'
@@ -234,6 +242,9 @@ export function AdminFeesPage() {
     try {
       await api.deleteAdminFeeReceipt(deleteTarget.id);
       void queryClient.invalidateQueries({ queryKey: ['fees'] });
+      void queryClient.invalidateQueries({ queryKey: ['student'] });
+      void queryClient.invalidateQueries({ queryKey: ['students'] });
+      void queryClient.invalidateQueries({ queryKey: ['search'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
       showToast('Fee receipt deleted.', 'info');
       setDeleteTarget(null);
@@ -268,6 +279,9 @@ export function AdminFeesPage() {
         totalFee: parsed,
       });
       void queryClient.invalidateQueries({ queryKey: ['fees'] });
+      void queryClient.invalidateQueries({ queryKey: ['student'] });
+      void queryClient.invalidateQueries({ queryKey: ['students'] });
+      void queryClient.invalidateQueries({ queryKey: ['search'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
       showToast('Student fee target saved.');
       setTargetModal(null);
@@ -354,7 +368,7 @@ export function AdminFeesPage() {
                 </p>
               </div>
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
-                <p className="text-[11px] font-semibold text-emerald-800">Received (Filtered)</p>
+                <p className="text-[11px] font-semibold text-emerald-800">Total Received</p>
                 <p className="mt-0.5 text-lg font-bold text-emerald-900 tabular-nums">
                   {formatINR(data.summary.totalReceivedAmount)}
                 </p>

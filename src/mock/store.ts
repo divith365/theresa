@@ -926,6 +926,40 @@ export async function apiConfirmTeachersBulk(previewId: string): Promise<BulkCon
 // STUDENTS (ADMIN + TEACHER)
 // =======================
 
+function attachMockAdminFeeSummaries(
+  userType: UserType,
+  students: StudentRecord[]
+): StudentRecord[] {
+  if (userType !== 'ADMIN' || students.length === 0) return students;
+  const targets = loadMockFeeTargets();
+  const receipts = loadMockFeeReceipts();
+  return students.map((stu) => {
+    const stuTarget = targets.studentTargets[stu.id];
+    const collegeTotalFee = stuTarget?.COLLEGE ?? targets.yearDefaults.college[stu.year] ?? null;
+    const hostelMonthlyFee = stuTarget?.HOSTEL ?? targets.yearDefaults.hostel[stu.year] ?? null;
+    const stuRecs = receipts.filter((r) => r.studentId === stu.id);
+    const collegeStats = computeMockFeeBalance(
+      stuRecs.filter((r) => r.feeType === 'COLLEGE'),
+      collegeTotalFee
+    );
+    const hostelReceived = stuRecs
+      .filter((r) => r.feeType === 'HOSTEL' && r.status === 'RECEIVED')
+      .reduce((s, r) => s + (r.receivedAmount ?? 0), 0);
+    const pendingReceiptCount = stuRecs.filter((r) => r.status === 'PENDING').length;
+    return {
+      ...stu,
+      feeSummary: {
+        collegeTotalFee,
+        collegeReceived: collegeStats.paidTotal,
+        collegePending: collegeStats.balanceAmount,
+        hostelMonthlyFee,
+        hostelReceived,
+        pendingReceiptCount,
+      },
+    };
+  });
+}
+
 export async function apiGetStudents(params?: {
   year?: number;
   q?: string;
@@ -933,7 +967,7 @@ export async function apiGetStudents(params?: {
   page?: number;
   pageSize?: number;
 }): Promise<PaginatedResult<StudentRecord>> {
-  const { db } = requireSession(['ADMIN', 'TEACHER']);
+  const { db, session } = requireSession(['ADMIN', 'TEACHER']);
   const year = params?.year ?? 1;
   const q = (params?.q ?? '').trim().toLowerCase();
   const sort = params?.sort ?? 'roll_asc';
@@ -970,7 +1004,10 @@ export async function apiGetStudents(params?: {
   const total = list.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(page, totalPages);
-  const items = list.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const items = attachMockAdminFeeSummaries(
+    session.userType,
+    list.slice((safePage - 1) * pageSize, safePage * pageSize)
+  );
 
   return { items, total, page: safePage, pageSize, totalPages };
 }
@@ -980,7 +1017,7 @@ export async function apiGlobalSearchStudents(
   page = 1,
   pageSize = 20
 ): Promise<PaginatedResult<StudentRecord>> {
-  const { db } = requireSession(['ADMIN', 'TEACHER']);
+  const { db, session } = requireSession(['ADMIN', 'TEACHER']);
   const q = qRaw.trim().toLowerCase();
   if (!q) {
     return { items: [], total: 0, page: 1, pageSize, totalPages: 1 };
@@ -1001,7 +1038,10 @@ export async function apiGlobalSearchStudents(
   const total = matches.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(page, totalPages);
-  const items = matches.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const items = attachMockAdminFeeSummaries(
+    session.userType,
+    matches.slice((safePage - 1) * pageSize, safePage * pageSize)
+  );
   return { items, total, page: safePage, pageSize, totalPages };
 }
 
@@ -1011,7 +1051,7 @@ export async function apiGetStudentById(studentId: string): Promise<{
   exams: Exam[];
   marks: Array<{ subjectId: string; examId: string; marksObtained: number | null; isAbsent: boolean }>;
 }> {
-  const { db } = requireSession(['ADMIN', 'TEACHER']);
+  const { db, session } = requireSession(['ADMIN', 'TEACHER']);
   const student = db.students.find((s) => s.id === studentId && s.isActive);
   if (!student) {
     throw new ApiError(404, 'Student not found.');
@@ -1029,7 +1069,8 @@ export async function apiGetStudentById(studentId: string): Promise<{
       isAbsent: m.isAbsent,
     }));
 
-  return { student, subjects, exams, marks };
+  const [enrichedStudent] = attachMockAdminFeeSummaries(session.userType, [student]);
+  return { student: enrichedStudent, subjects, exams, marks };
 }
 
 export async function apiCreateStudent(input: {
@@ -3742,15 +3783,29 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
     items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
+  const summaryReceipts = allReceipts.filter((r) => {
+    const stu = stuById.get(r.studentId);
+    if (!stu) return false;
+    if (yearFilter !== null && stu.year !== yearFilter) return false;
+    if (monthFilter && r.hostelMonth !== monthFilter) return false;
+    const d = r.receivedDate || r.paymentDate || r.createdAt.slice(0, 10);
+    if (filters.startDate && d < filters.startDate) return false;
+    if (filters.endDate && d > filters.endDate) return false;
+    if (q && !stu.name.toLowerCase().includes(q) && !stu.rollNumber.toLowerCase().includes(q)) {
+      return false;
+    }
+    return true;
+  });
+
   return {
     feeType: filters.feeType,
     yearDefaults: targets.yearDefaults,
     summary: {
       totalReceipts: items.length,
-      pendingCount: items.filter((i) => i.status === 'PENDING').length,
-      receivedCount: items.filter((i) => i.status === 'RECEIVED').length,
-      rejectedCount: items.filter((i) => i.status === 'REJECTED').length,
-      totalReceivedAmount: items
+      pendingCount: summaryReceipts.filter((i) => i.status === 'PENDING').length,
+      receivedCount: summaryReceipts.filter((i) => i.status === 'RECEIVED').length,
+      rejectedCount: summaryReceipts.filter((i) => i.status === 'REJECTED').length,
+      totalReceivedAmount: summaryReceipts
         .filter((i) => i.status === 'RECEIVED')
         .reduce((s, i) => s + (i.receivedAmount ?? 0), 0),
       totalPendingBalance: studentBalances.reduce((s, x) => s + (x.balanceAmount ?? 0), 0),

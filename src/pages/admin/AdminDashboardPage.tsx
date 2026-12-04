@@ -113,41 +113,35 @@ export function AdminDashboardPage() {
         )}
 
         {/* Quick Actions */}
-        <section className="space-y-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Quick Actions
-          </h2>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {attendanceEnabled && (
-              <Button
-                variant="outline"
-                fullWidth
-                leftIcon={<MapPin className="h-4 w-4" />}
-                onClick={() => navigate('/admin/attendance')}
-              >
-                Teacher Attendance
-              </Button>
-            )}
-            {leaveEnabled && (
-              <Button
-                variant="outline"
-                fullWidth
-                leftIcon={<CalendarOff className="h-4 w-4" />}
-                onClick={() => navigate('/admin/leaves')}
-              >
-                Teacher Leaves
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              fullWidth
-              leftIcon={<Settings className="h-4 w-4" />}
-              onClick={() => navigate('/admin/settings')}
-            >
-              Portal Settings
-            </Button>
-          </div>
-        </section>
+        {(attendanceEnabled || leaveEnabled) && (
+          <section className="space-y-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Quick Actions
+            </h2>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {attendanceEnabled && (
+                <Button
+                  variant="outline"
+                  fullWidth
+                  leftIcon={<MapPin className="h-4 w-4" />}
+                  onClick={() => navigate('/admin/attendance')}
+                >
+                  Teacher Attendance
+                </Button>
+              )}
+              {leaveEnabled && (
+                <Button
+                  variant="outline"
+                  fullWidth
+                  leftIcon={<CalendarOff className="h-4 w-4" />}
+                  onClick={() => navigate('/admin/leaves')}
+                >
+                  Teacher Leaves
+                </Button>
+              )}
+            </div>
+          </section>
+        )}
 
         {/* Stat Cards (Section 5.8) */}
         <section className="space-y-2">

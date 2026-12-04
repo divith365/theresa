@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Search, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
+import { formatINR } from '../../utils/date';
 import { formatPhoneDisplay } from '../../utils/phone';
 
 export function GlobalSearchBar({ placeholder = 'Search students by name, roll no, reg ID, or phone...' }: { placeholder?: string }) {
@@ -99,11 +100,35 @@ export function GlobalSearchBar({ placeholder = 'Search students by name, roll n
                     }}
                     className="flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-teal-50/60"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 space-y-0.5">
                       <p className="truncate text-sm font-semibold text-slate-900">{stu.name}</p>
                       <p className="truncate text-xs text-slate-500 tabular-nums">
                         {stu.rollNumber} · Year {stu.year} · {formatPhoneDisplay(stu.phone)}
                       </p>
+                      {stu.feeSummary && (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pt-0.5 text-[11px] font-semibold tabular-nums">
+                          <span className="text-emerald-700">
+                            College Recvd: {formatINR(stu.feeSummary.collegeReceived)}
+                          </span>
+                          <span
+                            className={
+                              stu.feeSummary.collegePending && stu.feeSummary.collegePending > 0
+                                ? 'text-amber-700'
+                                : 'text-slate-500'
+                            }
+                          >
+                            Pending:{' '}
+                            {stu.feeSummary.collegePending !== null
+                              ? formatINR(stu.feeSummary.collegePending)
+                              : 'Not set'}
+                          </span>
+                          {stu.feeSummary.hostelReceived > 0 && (
+                            <span className="text-sky-700">
+                              Hostel Recvd: {formatINR(stu.feeSummary.hostelReceived)}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
                   </button>

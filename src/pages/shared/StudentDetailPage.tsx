@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Edit3, KeyRound, LockOpen, Phone, Trash2, UserCheck } from 'lucide-react';
+import { Download, Edit3, IndianRupee, KeyRound, LockOpen, Phone, Trash2, UserCheck } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
@@ -13,6 +13,7 @@ import { Badge, StatusBadge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/Modal';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { formatINR } from '../../utils/date';
 import { exportStudentAllExamsToExcel } from '../../utils/excel';
 import { downloadStudentMarksPdf } from '../../utils/marksPdf';
 import { formatPhoneDisplay } from '../../utils/phone';
@@ -155,6 +156,87 @@ export function StudentDetailPage() {
               </div>
             </dl>
           </div>
+
+          {/* Fee Summary (Admin) */}
+          {isAdmin && student.feeSummary && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <IndianRupee className="h-4 w-4 text-teal-700" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Fee Summary
+                  </h3>
+                  {student.feeSummary.pendingReceiptCount > 0 && (
+                    <Badge tone="amber">
+                      {student.feeSummary.pendingReceiptCount} pending receipt
+                      {student.feeSummary.pendingReceiptCount === 1 ? '' : 's'}
+                    </Badge>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate(`/admin/fees?q=${encodeURIComponent(student.rollNumber)}`)
+                  }
+                  className="text-xs font-semibold text-teal-700 hover:underline"
+                >
+                  Open in Student Fees &rarr;
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-teal-100 bg-teal-50/50 p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-teal-900">College Fee</p>
+                    {student.feeSummary.collegeTotalFee !== null && (
+                      <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                        Total: {formatINR(student.feeSummary.collegeTotalFee)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-0.5 tabular-nums">
+                    <div>
+                      <p className="text-[11px] text-slate-500">Received</p>
+                      <p className="text-base font-bold text-emerald-700">
+                        {formatINR(student.feeSummary.collegeReceived)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-slate-500">Pending Due</p>
+                      <p
+                        className={`text-base font-bold ${
+                          student.feeSummary.collegePending && student.feeSummary.collegePending > 0
+                            ? 'text-amber-700'
+                            : 'text-slate-800'
+                        }`}
+                      >
+                        {student.feeSummary.collegePending !== null
+                          ? formatINR(student.feeSummary.collegePending)
+                          : 'Not set'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-slate-800">Hostel Fee</p>
+                    {student.feeSummary.hostelMonthlyFee !== null && (
+                      <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                        Monthly: {formatINR(student.feeSummary.hostelMonthlyFee)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="pt-0.5 tabular-nums">
+                    <p className="text-[11px] text-slate-500">Total Received</p>
+                    <p className="text-base font-bold text-emerald-700">
+                      {formatINR(student.feeSummary.hostelReceived)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
 
           {/* Marks Summary */}
           <section className="space-y-2.5">
