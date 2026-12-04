@@ -274,7 +274,10 @@ export function UploadWizardModal({
                   <p className="text-xs text-slate-500">
                     {type === 'MARKS'
                       ? 'Pre-filled with this semester’s students and subjects.'
-                      : 'Includes required headers and a sample row (delete sample row before uploading).'}
+                      : <>
+                        Includes required headers and a sample row.
+                        <span className="block">(delete sample row before uploading)</span>
+                      </>}
                   </p>
                 </div>
               </div>
