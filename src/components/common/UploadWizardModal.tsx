@@ -139,6 +139,7 @@ export function UploadWizardModal({
       } else if (type === 'MARKS' && marksPreview) {
         res = await api.confirmMarksBulk(marksPreview.previewId);
         void queryClient.invalidateQueries({ queryKey: ['marks'] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.examsAndSubjects(marksPreview.year) });
         void queryClient.invalidateQueries({ queryKey: ['student'] });
       } else {
         return;

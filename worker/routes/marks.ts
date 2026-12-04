@@ -11,6 +11,19 @@ type CurriculumSubject = {
   max_marks: number | null;
 };
 
+function adminSubject(row: CurriculumSubject & { can_delete: number }) {
+  return {
+    id: row.id,
+    name: row.name,
+    program: row.program,
+    year: Math.ceil(row.semester / 2),
+    semester: row.semester,
+    maxMarks: row.max_marks,
+    displayOrder: row.display_order,
+    canDelete: row.can_delete === 1,
+  };
+}
+
 export async function handleMarksRoutes(
   path: string,
   method: string,
@@ -36,18 +49,21 @@ export async function handleMarksRoutes(
       return env.DB.prepare(
         `INSERT INTO subjects (id, name, program, year, semester, display_order, max_marks)
          VALUES (?, ?, 'BSc Nursing', ?, ?, ?, ?)
-         ON CONFLICT(program, semester, name COLLATE NOCASE) DO UPDATE SET max_marks = excluded.max_marks`
+         ON CONFLICT(program, semester, name COLLATE NOCASE) DO UPDATE SET max_marks = excluded.max_marks
+         RETURNING id, name, program, semester, display_order, max_marks,
+                   NOT EXISTS (SELECT 1 FROM marks WHERE subject_id = subjects.id)
+                   AND NOT EXISTS (SELECT 1 FROM marks_change_log WHERE subject_id = subjects.id) AS can_delete`
       ).bind(uid('sub'), name, Math.ceil(row.semester / 2), row.semester, index + 100, row.maxMarks);
     });
     try {
-      await env.DB.batch(statements);
+      const results = await env.DB.batch<CurriculumSubject & { can_delete: number }>(statements);
+      return json({ saved: rows.length, subjects: results.flatMap((result) => result.results.map(adminSubject)) });
     } catch (error) {
       if (String(error).includes('Configured maximum is below existing marks')) {
         throw new HttpError(409, 'A subject maximum is below an existing score. Correct that score before lowering the maximum.');
       }
       throw error;
     }
-    return json({ saved: rows.length });
   }
 
   const subjectDelete = path.match(/^\/api\/v1\/curriculum\/([^/]+)$/);

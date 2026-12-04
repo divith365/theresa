@@ -3993,10 +3993,10 @@ function validateCurriculumSemester(semester: number) {
   }
 }
 
-export async function apiSaveCurriculum(rows: CurriculumRow[]): Promise<{ saved: number }> {
+export async function apiSaveCurriculum(rows: CurriculumRow[]): Promise<{ saved: number; subjects: Subject[] }> {
   const { db } = requireSession(['ADMIN']);
   const seen = new Set<string>();
-  for (const row of rows) {
+  const subjects = rows.map((row) => {
     validateCurriculumSemester(row.semester);
     const name = row.subject.trim();
     if (!name || !Number.isFinite(row.maxMarks) || row.maxMarks <= 0) {
@@ -4012,15 +4012,17 @@ export async function apiSaveCurriculum(rows: CurriculumRow[]): Promise<{ saved:
         throw new ApiError(409, 'The maximum is below an existing score.');
       }
       existing.maxMarks = row.maxMarks;
-    } else {
-      db.subjects.push({
-        id: uid('sub'), name, program: 'BSc Nursing', year: Math.ceil(row.semester / 2),
-        semester: row.semester, maxMarks: row.maxMarks, displayOrder: db.subjects.length + 1,
-      });
+      return { ...existing, semester: row.semester, canDelete: !subjectHasMarks(db, existing.id) };
     }
-  }
+    const subject = {
+      id: uid('sub'), name, program: 'BSc Nursing', year: Math.ceil(row.semester / 2),
+      semester: row.semester, maxMarks: row.maxMarks, displayOrder: db.subjects.length + 1,
+    };
+    db.subjects.push(subject);
+    return { ...subject, canDelete: true };
+  });
   saveDb(db);
-  return { saved: rows.length };
+  return { saved: rows.length, subjects };
 }
 
 function subjectHasMarks(db: MockDatabaseState, subjectId: string) {

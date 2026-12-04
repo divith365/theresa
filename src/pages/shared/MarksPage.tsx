@@ -202,6 +202,7 @@ export function MarksPage() {
       const res = await api.patchMarks(examId, changedEdits);
       setDrafts({});
       void queryClient.invalidateQueries({ queryKey: queryKeys.marksGrid(year, examId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.examsAndSubjects(year) });
       void queryClient.invalidateQueries({ queryKey: ['student'] });
       void queryClient.invalidateQueries({ queryKey: ['logs'] });
       showToast(`Saved ${res.updatedCount} mark change${res.updatedCount === 1 ? '' : 's'}.`);

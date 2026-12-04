@@ -326,7 +326,7 @@ export const api = {
           marks: Array<{ subjectId: string; examId: string; marksObtained: number | null; isAbsent: boolean }>;
         }>(`/api/v1/students/${encodeURIComponent(id)}`),
 
-  saveCurriculum: (rows: CurriculumRow[]): Promise<{ saved: number }> =>
+  saveCurriculum: (rows: CurriculumRow[]): Promise<{ saved: number; subjects: Subject[] }> =>
     USE_MOCK
       ? runMock(() => mock.apiSaveCurriculum(rows))
       : http('/api/v1/curriculum', { method: 'PUT', body: JSON.stringify(rows) }),

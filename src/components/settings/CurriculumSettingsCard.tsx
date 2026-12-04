@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useQueryClient } from '@tanstack/react-query';
-import { useExamsAndSubjects } from '../../api/hooks';
-import type { CurriculumRow, Subject } from '../../types';
+import { queryKeys, useExamsAndSubjects } from '../../api/hooks';
+import type { CurriculumRow, Exam, Subject } from '../../types';
 import { downloadCurriculumTemplate, parseSpreadsheetFile } from '../../utils/excel';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/Modal';
@@ -19,6 +20,21 @@ export function CurriculumSettingsCard() {
   const [editing, setEditing] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Subject | null>(null);
   const curriculum = useExamsAndSubjects(semester);
+
+  async function updateSubjects(semesterNumber: number, update: (subjects: Subject[]) => Subject[]) {
+    const key = queryKeys.examsAndSubjects(semesterNumber);
+    await queryClient.cancelQueries({ queryKey: key });
+    queryClient.setQueryData<{ exams: Exam[]; subjects: Subject[] }>(key, (data) =>
+      data ? { ...data, subjects: update(data.subjects) } : data
+    );
+    if (!queryClient.getQueryData(key)) void queryClient.invalidateQueries({ queryKey: key });
+    void queryClient.invalidateQueries({ queryKey: ['marks', semesterNumber], refetchType: 'none' });
+  }
+
+  function invalidateStudentMarks() {
+    void queryClient.invalidateQueries({ queryKey: ['student'], refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.myStudentMarks, refetchType: 'none' });
+  }
 
   async function preview(file: File) {
     setBusy(true);
@@ -57,9 +73,17 @@ export function CurriculumSettingsCard() {
     setMessage('');
     try {
       const result = await api.saveCurriculum(input);
+      const affectedSemesters = [...new Set(input.map((row) => row.semester))];
+      await Promise.all(affectedSemesters.map((semesterNumber) => updateSubjects(semesterNumber, (subjects) => {
+        const byId = new Map(subjects.map((item) => [item.id, item]));
+        for (const item of result.subjects) {
+          if (item.semester === semesterNumber) byId.set(item.id, item);
+        }
+        return [...byId.values()].sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
+      })));
+      invalidateStudentMarks();
       onSaved();
-      setMessage(`Saved ${result.saved} subject rows.`);
-      await queryClient.invalidateQueries();
+      setMessage(`Saved ${result.saved} ${result.saved === 1 ? 'subject' : 'subjects'}.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not save the curriculum.');
     } finally {
@@ -74,6 +98,8 @@ export function CurriculumSettingsCard() {
     setMessage('');
     try {
       await api.deleteCurriculumSubject(deleteTarget.id);
+      await updateSubjects(semester, (subjects) => subjects.filter((item) => item.id !== deleteTarget.id));
+      invalidateStudentMarks();
       if (editing && subject === deleteTarget.name) {
         setEditing(false);
         setSubject('');
@@ -82,10 +108,10 @@ export function CurriculumSettingsCard() {
       setMessage(`Deleted ${deleteTarget.name}.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not delete the subject.');
+      void queryClient.invalidateQueries({ queryKey: queryKeys.examsAndSubjects(semester) });
     } finally {
       setDeleteTarget(null);
       setBusy(false);
-      void queryClient.invalidateQueries();
     }
   }
 
@@ -151,12 +177,14 @@ export function CurriculumSettingsCard() {
                   setSubject(item.name);
                   setMaximum(item.maxMarks == null ? '' : String(item.maxMarks));
                 }}>Edit Maximum</Button>
-                {item.canDelete && (
-                  <Button type="button" variant="outline" size="sm" disabled={busy}
-                    aria-label={`Delete ${item.name}`} onClick={() => setDeleteTarget(item)}>
-                    Delete
-                  </Button>
-                )}
+                <span title={item.canDelete ? `Delete ${item.name}` : 'Subjects with recorded marks or mark history are protected.'}>
+                  <button type="button" disabled={busy || !item.canDelete}
+                    aria-label={item.canDelete ? `Delete ${item.name}` : `${item.name} cannot be deleted`}
+                    onClick={() => setDeleteTarget(item)}
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 text-rose-700 hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 disabled:border-slate-200 disabled:text-slate-400 disabled:hover:bg-transparent">
+                    <Trash2 aria-hidden="true" className="h-4 w-4" />
+                  </button>
+                </span>
               </div>
             </li>
           ))}
