@@ -9,8 +9,8 @@ import {
   storeReceiptFileWithFallback,
 } from '../files';
 import { json, readJson, recordAdminAction, recordStudentActivity, requireAuth } from '../helpers';
-import { assertStudentFeeEnabled, getAppModuleSettings, upsertAppSetting } from '../settings';
-import { type AttachmentType, type Env, HttpError, uid } from '../types';
+import { assertFeeAccess, getAppModuleSettings, upsertAppSetting } from '../settings';
+import { type AttachmentType, type Env, type UserType, HttpError, uid } from '../types';
 import { buildZipArchive, type ZipEntry } from '../zip';
 
 export type FeeType = 'COLLEGE' | 'HOSTEL';
@@ -371,6 +371,12 @@ export async function getStudentFeeSummariesMap(
   return result;
 }
 
+async function requireFeeAccess(request: Request, env: Env, roles: UserType[]) {
+  const user = await requireAuth(request, env, roles);
+  assertFeeAccess(await getAppModuleSettings(env.DB), user.userType);
+  return user;
+}
+
 export async function handleFeeRoutes(
   path: string,
   method: string,
@@ -379,8 +385,7 @@ export async function handleFeeRoutes(
 ): Promise<Response | null> {
   // Student: view own fee summary & uploaded receipts
   if (path === '/api/v1/me/fees' && method === 'GET') {
-    const user = await requireAuth(request, env, ['STUDENT']);
-    assertStudentFeeEnabled(await getAppModuleSettings(env.DB));
+    const user = await requireFeeAccess(request, env, ['STUDENT']);
 
     const stu = await env.DB.prepare(
       'SELECT id, name, roll_number, program, year FROM students WHERE user_id = ?'
@@ -444,8 +449,7 @@ export async function handleFeeRoutes(
 
   // Student: upload fee receipt (multipart form or JSON base64 fallback with WebP/JPEG/PNG image or PDF)
   if (path === '/api/v1/me/fees' && method === 'POST') {
-    const user = await requireAuth(request, env, ['STUDENT']);
-    assertStudentFeeEnabled(await getAppModuleSettings(env.DB));
+    const user = await requireFeeAccess(request, env, ['STUDENT']);
 
     const stu = await env.DB.prepare('SELECT id FROM students WHERE user_id = ?')
       .bind(user.id)
@@ -598,8 +602,7 @@ export async function handleFeeRoutes(
   // Student: delete own PENDING or REJECTED receipt
   const studentDeleteMatch = path.match(/^\/api\/v1\/me\/fees\/([^/]+)$/);
   if (studentDeleteMatch && method === 'DELETE') {
-    const user = await requireAuth(request, env, ['STUDENT']);
-    assertStudentFeeEnabled(await getAppModuleSettings(env.DB));
+    const user = await requireFeeAccess(request, env, ['STUDENT']);
     const id = decodeURIComponent(studentDeleteMatch[1]);
 
     const existing = await env.DB.prepare(
@@ -651,10 +654,7 @@ export async function handleFeeRoutes(
   // Shared: serve receipt image / PDF file (Admin all, Student own)
   const receiptFileMatch = path.match(/^\/api\/v1\/fees\/receipts\/([^/]+)\/file$/);
   if (receiptFileMatch && method === 'GET') {
-    const user = await requireAuth(request, env, ['STUDENT', 'ADMIN']);
-    if (user.userType === 'STUDENT') {
-      assertStudentFeeEnabled(await getAppModuleSettings(env.DB));
-    }
+    const user = await requireFeeAccess(request, env, ['STUDENT', 'ADMIN']);
     const id = decodeURIComponent(receiptFileMatch[1]);
     const row = await env.DB.prepare(
       `SELECT r.id, r.user_id, r.fee_type, r.hostel_month, r.payment_date, r.received_date, r.created_at,
@@ -753,7 +753,7 @@ export async function handleFeeRoutes(
 
   // Admin: download filtered receipts + CSV summary as ZIP
   if (path === '/api/v1/admin/fees/download-zip' && method === 'GET') {
-    await requireAuth(request, env, ['ADMIN']);
+    await requireFeeAccess(request, env, ['ADMIN']);
     const filters = parseAdminFeeFilters(new URL(request.url));
     const { whereSql, bindings } = buildFilteredSql(filters);
 
@@ -876,7 +876,7 @@ export async function handleFeeRoutes(
 
   // Admin: list separated College / Hostel receipts + student balances
   if (path === '/api/v1/admin/fees' && method === 'GET') {
-    await requireAuth(request, env, ['ADMIN']);
+    await requireFeeAccess(request, env, ['ADMIN']);
     const filters = parseAdminFeeFilters(new URL(request.url));
     const { whereSql, bindings } = buildFilteredSql(filters);
 
@@ -1073,7 +1073,7 @@ export async function handleFeeRoutes(
   // Admin: verify/receive or reject a fee receipt
   const reviewMatch = path.match(/^\/api\/v1\/admin\/fees\/([^/]+)\/review$/);
   if (reviewMatch && method === 'POST') {
-    const admin = await requireAuth(request, env, ['ADMIN']);
+    const admin = await requireFeeAccess(request, env, ['ADMIN']);
     const id = decodeURIComponent(reviewMatch[1]);
     const body = await readJson<{
       status?: string;
@@ -1199,14 +1199,14 @@ export async function handleFeeRoutes(
 
   // Admin: read year default College & Hostel fees
   if (path === '/api/v1/admin/fees/targets' && method === 'GET') {
-    await requireAuth(request, env, ['ADMIN']);
+    await requireFeeAccess(request, env, ['ADMIN']);
     const defaults = await getYearDefaultFees(env.DB);
     return json(defaults);
   }
 
   // Admin: set year default or student-specific Total Fee (Annual College or Monthly Hostel)
   if (path === '/api/v1/admin/fees/targets' && method === 'PUT') {
-    const admin = await requireAuth(request, env, ['ADMIN']);
+    const admin = await requireFeeAccess(request, env, ['ADMIN']);
     const body = await readJson<{
       scope?: 'year' | 'student';
       feeType?: FeeType;
@@ -1305,7 +1305,7 @@ export async function handleFeeRoutes(
   // Admin: delete any receipt
   const adminDeleteMatch = path.match(/^\/api\/v1\/admin\/fees\/([^/]+)$/);
   if (adminDeleteMatch && method === 'DELETE') {
-    const admin = await requireAuth(request, env, ['ADMIN']);
+    const admin = await requireFeeAccess(request, env, ['ADMIN']);
     const id = decodeURIComponent(adminDeleteMatch[1]);
     const existing = await env.DB.prepare(
       `SELECT r.id, r.student_id, r.user_id, r.receipt_r2_key, r.fee_type, r.hostel_month,

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import type { UserType } from './types';
+import { useModuleSettings } from './api/hooks';
 
 import { LoginPage } from './pages/auth/LoginPage';
 import { AdminAttendancePage } from './pages/admin/AdminAttendancePage';
@@ -75,6 +76,15 @@ function FullScreenLoader() {
   );
 }
 
+function RequireFeeAccess({ role, children }: { role: 'ADMIN' | 'STUDENT'; children: React.ReactNode }) {
+  const settings = useModuleSettings();
+  if (settings.isLoading) return <FullScreenLoader />;
+  if (!settings.data?.feeManagementEnabled || (role === 'STUDENT' && !settings.data.studentFeeEnabled)) {
+    return <Navigate to={roleHome(role)} replace />;
+  }
+  return <>{children}</>;
+}
+
 const router = createBrowserRouter([
   { path: '/', element: <RootRedirect /> },
   {
@@ -97,7 +107,7 @@ const router = createBrowserRouter([
       { path: '/admin/logs', element: <LogsPage /> },
       { path: '/admin/leaves', element: <AdminLeavesPage /> },
       { path: '/admin/attendance', element: <AdminAttendancePage /> },
-      { path: '/admin/fees', element: <AdminFeesPage /> },
+      { path: '/admin/fees', element: <RequireFeeAccess role="ADMIN"><AdminFeesPage /></RequireFeeAccess> },
       { path: '/admin/settings', element: <AdminSettingsPage /> },
     ],
   },
@@ -125,7 +135,7 @@ const router = createBrowserRouter([
     children: [
       { path: '/student/marks', element: <StudentMarksPage /> },
       { path: '/student/attendance', element: <StudentPendingModulePage module="attendance" /> },
-      { path: '/student/fee', element: <StudentFeePage /> },
+      { path: '/student/fee', element: <RequireFeeAccess role="STUDENT"><StudentFeePage /></RequireFeeAccess> },
     ],
   },
   // Any authenticated user

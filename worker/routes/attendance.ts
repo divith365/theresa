@@ -224,6 +224,7 @@ export async function handleAttendanceRoutes(
       allowWfh?: boolean;
       teacherNotificationsEnabled?: boolean;
       studentAttendanceEnabled?: boolean;
+      feeManagementEnabled?: boolean;
       studentFeeEnabled?: boolean;
       studentNotificationsEnabled?: boolean;
     }>(request);
@@ -234,6 +235,7 @@ export async function handleAttendanceRoutes(
       ['allowWfh', SETTING_KEYS.ALLOW_WFH],
       ['teacherNotificationsEnabled', SETTING_KEYS.TEACHER_NOTIFICATIONS_ENABLED],
       ['studentAttendanceEnabled', SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED],
+      ['feeManagementEnabled', SETTING_KEYS.FEE_MANAGEMENT_ENABLED],
       ['studentFeeEnabled', SETTING_KEYS.STUDENT_FEE_ENABLED],
       ['studentNotificationsEnabled', SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED],
     ];

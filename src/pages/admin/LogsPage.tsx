@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import type { StudentActivityCategory, UploadLog } from '../../types';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
@@ -71,6 +71,9 @@ export function LogsPage() {
   const [loginDate, setLoginDate] = useState('');
 
   const [studentCategory, setStudentCategory] = useState('ALL');
+  const { data: moduleSettings } = useModuleSettings();
+  const feesVisible = moduleSettings?.feeManagementEnabled === true;
+  const activeStudentCategory = !feesVisible && studentCategory === 'FEE' ? 'ALL' : studentCategory;
   const [studentActorRole, setStudentActorRole] = useState('ALL');
   const [studentSearch, setStudentSearch] = useState('');
   const [studentDate, setStudentDate] = useState('');
@@ -129,7 +132,7 @@ export function LogsPage() {
 
   const studentActivityQuery = useQuery({
     queryKey: queryKeys.studentActivityLogs({
-      category: studentCategory,
+      category: activeStudentCategory,
       actorRole: studentActorRole,
       studentId: selectedStudentId,
       q: studentSearch,
@@ -137,7 +140,7 @@ export function LogsPage() {
     }),
     queryFn: () =>
       api.getStudentActivityLogs({
-        category: studentCategory,
+        category: activeStudentCategory,
         actorRole: studentActorRole,
         studentId: selectedStudentId || undefined,
         q: studentSearch,
@@ -517,13 +520,13 @@ export function LogsPage() {
                 className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
               />
               <select
-                value={studentCategory}
+                value={activeStudentCategory}
                 onChange={(e) => setStudentCategory(e.target.value)}
                 aria-label="Filter student activity category"
                 className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
               >
                 <option value="ALL">All Categories</option>
-                <option value="FEE">Fee Receipts & Targets</option>
+                {feesVisible && <option value="FEE">Fee Receipts & Targets</option>}
                 <option value="MARKS">Marks Updates</option>
                 <option value="NOTICE">Notices</option>
                 <option value="PROFILE">Profile Updates</option>
@@ -586,7 +589,7 @@ export function LogsPage() {
             ) : !studentActivityQuery.data?.length ? (
               <EmptyState
                 title="No student activity logged"
-                description="Student logins, fee uploads/verifications, marks updates, profile changes, and notice actions appear here."
+                description="Student logins, marks updates, profile changes, and other student activity appear here."
               />
             ) : (
               <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">

@@ -114,6 +114,16 @@ const STUDENT_MODULES: ModuleCardConfig[] = [
   },
 ];
 
+const FEE_MODULES: ModuleCardConfig[] = [
+  {
+    key: 'feeManagementEnabled',
+    title: 'Fee Management',
+    description: 'Enable fee settings and receipt management. Use Student Fee & Payments under Student Portal Modules to control student access.',
+    icon: IndianRupee,
+    iconBgClass: 'bg-sky-50 text-sky-700',
+  },
+];
+
 function SettingsSection({ title, icon: Icon, children }: {
   title: string;
   icon: typeof Users;
@@ -144,6 +154,7 @@ export function AdminSettingsPage() {
     allowWfh: true,
     teacherNotificationsEnabled: true,
     studentAttendanceEnabled: true,
+    feeManagementEnabled: true,
     studentFeeEnabled: true,
     studentNotificationsEnabled: true,
   };
@@ -151,8 +162,16 @@ export function AdminSettingsPage() {
   const handleToggle = async (key: ToggleKey, nextVal: boolean, label: string) => {
     setUpdatingKey(key);
     try {
-      await api.updateModuleSettings({ [key]: nextVal });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.moduleSettings });
+      const updated = await api.updateModuleSettings({ [key]: nextVal });
+      queryClient.setQueryData(queryKeys.moduleSettings, updated);
+      if (key === 'feeManagementEnabled') {
+        void queryClient.invalidateQueries({ queryKey: ['students'] });
+        void queryClient.invalidateQueries({ queryKey: ['student'] });
+        void queryClient.invalidateQueries({ queryKey: ['search'] });
+        void queryClient.invalidateQueries({ queryKey: ['fees'] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.myFees });
+        void queryClient.invalidateQueries({ queryKey: ['logs', 'student-activity'] });
+      }
       void queryClient.invalidateQueries({ queryKey: queryKeys.unreadNoticeCount });
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
       showToast(`${label} ${nextVal ? 'enabled' : 'disabled'}.`);
@@ -163,12 +182,13 @@ export function AdminSettingsPage() {
     }
   };
 
-  const renderSection = (heading: string, IconHeader: typeof Users, items: ModuleCardConfig[]) => (
+  const renderSection = (heading: string, IconHeader: typeof Users, items: ModuleCardConfig[], content?: ReactNode) => (
     <SettingsSection title={heading} icon={IconHeader}>
       <div className="space-y-3">
         {items.map((item) => {
           const Icon = item.icon;
-          const enabled = settings[item.key];
+          const unavailable = item.key === 'studentFeeEnabled' && !settings.feeManagementEnabled;
+          const enabled = !unavailable && settings[item.key];
           return (
             <div
               key={item.key}
@@ -189,7 +209,7 @@ export function AdminSettingsPage() {
                       </Badge>
                     </div>
                     <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                      {item.description}
+                      {unavailable ? 'Turn on Fee Management to allow student fee access.' : item.description}
                     </p>
                   </div>
                 </div>
@@ -199,7 +219,7 @@ export function AdminSettingsPage() {
                   role="switch"
                   aria-checked={enabled}
                   aria-label={`Toggle ${item.title}`}
-                  disabled={updatingKey === item.key}
+                  disabled={updatingKey !== null || unavailable}
                   onClick={() => void handleToggle(item.key, !enabled, item.title)}
                   className={`relative mt-0.5 inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 disabled:opacity-50 ${
                     enabled ? 'bg-teal-700' : 'bg-slate-300'
@@ -228,6 +248,7 @@ export function AdminSettingsPage() {
             </div>
           );
         })}
+        {content}
       </div>
     </SettingsSection>
   );
@@ -258,9 +279,8 @@ export function AdminSettingsPage() {
           </>
         )}
 
-        <SettingsSection title="Fee Settings (College & Hostel)" icon={IndianRupee}>
-          <FeeSettingsCard />
-        </SettingsSection>
+        {modulesQuery.data && renderSection('Fee Settings (College & Hostel)', IndianRupee, FEE_MODULES,
+          settings.feeManagementEnabled && <FeeSettingsCard />)}
 
         <SettingsSection title="BSc Nursing Semester Subject Settings" icon={BookOpen}>
           <CurriculumSettingsCard />

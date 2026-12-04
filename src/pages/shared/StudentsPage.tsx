@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Download, GraduationCap, Plus, Search, Upload } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys, useExamsAndSubjects } from '../../api/hooks';
+import { queryKeys, useExamsAndSubjects, useModuleSettings } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
@@ -22,7 +22,8 @@ type StudentSort = 'roll_asc' | 'roll_desc' | 'name_asc' | 'name_desc';
 export function StudentsPage() {
   const navigate = useNavigate();
   const { session } = useAuth();
-  const isAdmin = session?.userType === 'ADMIN';
+  const { data: moduleSettings } = useModuleSettings();
+  const showFeeSummaries = session?.userType === 'ADMIN' && moduleSettings?.feeManagementEnabled === true;
   const { showToast } = useToast();
   const [year, setYear] = useState(1);
   const [examId, setExamId] = useState('');
@@ -220,7 +221,7 @@ export function StudentsPage() {
                       Student: {formatPhoneDisplay(s.phone)}
                       {s.parentPhone ? ` · Parent: ${formatPhoneDisplay(s.parentPhone)}` : ''}
                     </p>
-                    {isAdmin && s.feeSummary && (
+                    {showFeeSummaries && s.feeSummary && (
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pt-0.5 text-[11px] font-semibold tabular-nums">
                         <span className="text-emerald-700">
                           Fee Recvd: {formatINR(s.feeSummary.collegeReceived)}
@@ -256,7 +257,7 @@ export function StudentsPage() {
                     <th className="px-4 py-3">Subject Marks</th>
                     <th className="px-4 py-3">Student Phone</th>
                     <th className="px-4 py-3">Parent Phone</th>
-                    {isAdmin && <th className="px-4 py-3">College Fee</th>}
+                    {showFeeSummaries && <th className="px-4 py-3">College Fee</th>}
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3 text-right">Details</th>
                   </tr>
@@ -282,7 +283,7 @@ export function StudentsPage() {
                       <td className="px-4 py-3 tabular-nums text-slate-600">
                         {s.parentPhone ? formatPhoneDisplay(s.parentPhone) : '—'}
                       </td>
-                      {isAdmin && (
+                      {showFeeSummaries && (
                         <td className="px-4 py-3 text-xs tabular-nums">
                           {s.feeSummary ? (
                             <div className="space-y-0.5 font-semibold">

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Search, X } from 'lucide-react';
 import { api } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { formatINR } from '../../utils/date';
 import { formatPhoneDisplay } from '../../utils/phone';
 
@@ -12,6 +12,7 @@ export function GlobalSearchBar({ placeholder = 'Search students by name, roll n
   const [debounced, setDebounced] = useState('');
   const [page, setPage] = useState(1);
   const navigate = useNavigate();
+  const { data: moduleSettings } = useModuleSettings();
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -105,7 +106,7 @@ export function GlobalSearchBar({ placeholder = 'Search students by name, roll n
                       <p className="truncate text-xs text-slate-500 tabular-nums">
                         {stu.rollNumber} · Year {stu.year} · {formatPhoneDisplay(stu.phone)}
                       </p>
-                      {stu.feeSummary && (
+                      {moduleSettings?.feeManagementEnabled && stu.feeSummary && (
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pt-0.5 text-[11px] font-semibold tabular-nums">
                           <span className="text-emerald-700">
                             College Recvd: {formatINR(stu.feeSummary.collegeReceived)}

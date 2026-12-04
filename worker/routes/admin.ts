@@ -9,6 +9,7 @@ import {
   recordStudentActivity,
   requireAuth,
 } from '../helpers';
+import { getAppModuleSettings } from '../settings';
 import { type AccountStatus, type Env, HttpError, uid, type UserType } from '../types';
 
 export async function handleAdminRoutes(
@@ -786,6 +787,7 @@ export async function handleAdminRoutes(
 
   if (path === '/api/v1/admin/logs/student-activity' && method === 'GET') {
     await requireAuth(request, env, ['ADMIN']);
+    const { feeManagementEnabled } = await getAppModuleSettings(env.DB);
     const url = new URL(request.url);
     const category = url.searchParams.get('category') ?? 'ALL';
     const actorRole = url.searchParams.get('actorRole') ?? 'ALL';
@@ -796,6 +798,7 @@ export async function handleAdminRoutes(
     const conditions: string[] = [];
     const bindings: unknown[] = [];
 
+    if (!feeManagementEnabled) conditions.push("category != 'FEE'");
     if (category && category !== 'ALL') {
       conditions.push('category = ?');
       bindings.push(category);

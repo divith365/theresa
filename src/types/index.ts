@@ -464,6 +464,7 @@ export interface ModuleSettings {
   allowWfh: boolean;
   teacherNotificationsEnabled: boolean;
   studentAttendanceEnabled: boolean;
+  feeManagementEnabled: boolean;
   studentFeeEnabled: boolean;
   studentNotificationsEnabled: boolean;
 }

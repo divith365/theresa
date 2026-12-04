@@ -59,7 +59,8 @@ export function AppShell({
   const attendanceEnabled = moduleSettingsQuery.data?.attendanceEnabled ?? true;
   const leaveEnabled = moduleSettingsQuery.data?.leaveEnabled ?? true;
   const studentAttendanceEnabled = moduleSettingsQuery.data?.studentAttendanceEnabled ?? true;
-  const studentFeeEnabled = moduleSettingsQuery.data?.studentFeeEnabled ?? true;
+  const feeManagementEnabled = moduleSettingsQuery.data?.feeManagementEnabled === true;
+  const studentFeeEnabled = feeManagementEnabled && moduleSettingsQuery.data?.studentFeeEnabled === true;
   const notificationsEnabled = isNotificationsEnabledForRole(
     moduleSettingsQuery.data,
     session?.userType
@@ -129,7 +130,7 @@ export function AppShell({
     { to: '/students', label: 'Students', icon: GraduationCap },
     { to: '/admin/teachers', label: 'Teachers', icon: Users },
     { to: '/marks', label: 'Marks', icon: ClipboardCheck },
-    ...(studentFeeEnabled
+    ...(feeManagementEnabled
       ? [{ to: '/admin/fees', label: 'Fees', icon: IndianRupee }]
       : []),
   ];

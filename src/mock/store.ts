@@ -936,7 +936,7 @@ function attachMockAdminFeeSummaries(
   userType: UserType,
   students: StudentRecord[]
 ): StudentRecord[] {
-  if (userType !== 'ADMIN' || students.length === 0) return students;
+  if (userType !== 'ADMIN' || students.length === 0 || !loadMockModuleSettings().feeManagementEnabled) return students;
   const targets = loadMockFeeTargets();
   const receipts = loadMockFeeReceipts();
   return students.map((stu) => {
@@ -2033,6 +2033,7 @@ export async function apiGetStudentActivityLogs(filters?: {
 }): Promise<StudentActivityLog[]> {
   const { db } = requireSession(['ADMIN']);
   let list = [...(db.studentActivityLogs ?? [])];
+  if (!loadMockModuleSettings().feeManagementEnabled) list = list.filter((log) => log.category !== 'FEE');
   if (filters?.category && filters.category !== 'ALL') {
     list = list.filter((l) => l.category === filters.category);
   }
@@ -2827,6 +2828,7 @@ function loadMockModuleSettings(): ModuleSettings {
         allowWfh: parsed.allowWfh ?? true,
         teacherNotificationsEnabled: parsed.teacherNotificationsEnabled ?? legacyNotif,
         studentAttendanceEnabled: parsed.studentAttendanceEnabled ?? true,
+        feeManagementEnabled: parsed.feeManagementEnabled ?? true,
         studentFeeEnabled: parsed.studentFeeEnabled ?? true,
         studentNotificationsEnabled: parsed.studentNotificationsEnabled ?? legacyNotif,
       };
@@ -2840,6 +2842,7 @@ function loadMockModuleSettings(): ModuleSettings {
     allowWfh: true,
     teacherNotificationsEnabled: true,
     studentAttendanceEnabled: true,
+    feeManagementEnabled: true,
     studentFeeEnabled: true,
     studentNotificationsEnabled: true,
   };
@@ -2917,6 +2920,7 @@ export async function apiUpdateModuleSettings(
     teacherNotificationsEnabled:
       patch.teacherNotificationsEnabled ?? cur.teacherNotificationsEnabled,
     studentAttendanceEnabled: patch.studentAttendanceEnabled ?? cur.studentAttendanceEnabled,
+    feeManagementEnabled: patch.feeManagementEnabled ?? cur.feeManagementEnabled,
     studentFeeEnabled: patch.studentFeeEnabled ?? cur.studentFeeEnabled,
     studentNotificationsEnabled:
       patch.studentNotificationsEnabled ?? cur.studentNotificationsEnabled,
@@ -3601,11 +3605,20 @@ function readFileAsDataUrlMock(file: File): Promise<string> {
   });
 }
 
-export async function apiGetMyFees(): Promise<StudentFeesResponse> {
-  const { db, session } = requireSession(['STUDENT']);
-  if (!loadMockModuleSettings().studentFeeEnabled) {
+function requireMockFeeAccess(role: 'ADMIN' | 'STUDENT') {
+  const auth = requireSession([role]);
+  const settings = loadMockModuleSettings();
+  if (!settings.feeManagementEnabled) {
+    throw new ApiError(403, 'Fee management is currently disabled by admin.');
+  }
+  if (role === 'STUDENT' && !settings.studentFeeEnabled) {
     throw new ApiError(403, 'Student fee module is currently disabled by admin.');
   }
+  return auth;
+}
+
+export async function apiGetMyFees(): Promise<StudentFeesResponse> {
+  const { db, session } = requireMockFeeAccess('STUDENT');
   const stu = db.students.find((s) => s.userId === session.userId);
   if (!stu) throw new ApiError(404, 'Student not found.');
 
@@ -3655,10 +3668,7 @@ export async function apiUploadFeeReceipt(input: {
   studentComment?: string;
   file: File;
 }): Promise<StudentFeeReceipt> {
-  const { db, session } = requireSession(['STUDENT']);
-  if (!loadMockModuleSettings().studentFeeEnabled) {
-    throw new ApiError(403, 'Student fee module is currently disabled by admin.');
-  }
+  const { db, session } = requireMockFeeAccess('STUDENT');
   const stu = db.students.find((s) => s.userId === session.userId);
   if (!stu) throw new ApiError(404, 'Student not found.');
   if (input.feeType === 'HOSTEL' && !/^\d{4}-\d{2}$/.test(input.hostelMonth ?? '')) {
@@ -3696,7 +3706,7 @@ export async function apiUploadFeeReceipt(input: {
 }
 
 export async function apiDeleteMyFeeReceipt(id: string): Promise<void> {
-  const { session } = requireSession(['STUDENT']);
+  const { session } = requireMockFeeAccess('STUDENT');
   const list = loadMockFeeReceipts();
   const target = list.find((r) => r.id === id);
   if (!target) throw new ApiError(404, 'Receipt not found.');
@@ -3847,7 +3857,7 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
 }
 
 export async function apiGetAdminFees(filters: AdminFeeFilterParams): Promise<AdminFeesResponse> {
-  const { db } = requireSession(['ADMIN']);
+  const { db } = requireMockFeeAccess('ADMIN');
   return buildMockAdminFeesFiltered(db, filters);
 }
 
@@ -3861,7 +3871,7 @@ export async function apiReviewFeeReceipt(
     adminComment?: string | null;
   }
 ): Promise<StudentFeeReceipt> {
-  const { db, session } = requireSession(['ADMIN']);
+  const { db, session } = requireMockFeeAccess('ADMIN');
   const list = loadMockFeeReceipts();
   const idx = list.findIndex((r) => r.id === id);
   if (idx === -1) throw new ApiError(404, 'Fee receipt not found.');
@@ -3901,7 +3911,7 @@ export async function apiUpdateFeeTarget(input: {
   studentId?: string;
   totalFee: number | null;
 }): Promise<{ ok: boolean; totalFee: number | null }> {
-  requireSession(['ADMIN']);
+  requireMockFeeAccess('ADMIN');
   const store = loadMockFeeTargets();
   if (input.scope === 'year' && input.year) {
     if (input.feeType === 'COLLEGE') store.yearDefaults.college[input.year] = input.totalFee;
@@ -3917,7 +3927,7 @@ export async function apiUpdateFeeTarget(input: {
 }
 
 export async function apiDeleteAdminFeeReceipt(id: string): Promise<void> {
-  requireSession(['ADMIN']);
+  requireMockFeeAccess('ADMIN');
   localStorage.setItem(
     MOCK_FEE_RECEIPTS_KEY,
     JSON.stringify(loadMockFeeReceipts().filter((r) => r.id !== id))
@@ -3925,7 +3935,7 @@ export async function apiDeleteAdminFeeReceipt(id: string): Promise<void> {
 }
 
 export async function apiDownloadFeeReceiptsZip(filters: AdminFeeFilterParams): Promise<void> {
-  const { db } = requireSession(['ADMIN']);
+  const { db } = requireMockFeeAccess('ADMIN');
   const data = buildMockAdminFeesFiltered(db, filters);
   if (data.items.length === 0) throw new ApiError(404, 'No receipts match the current filters.');
   const entries: Array<{ name: string; data: Uint8Array }> = [];
@@ -3959,7 +3969,7 @@ export async function apiGetFeeTargets(): Promise<{
   college: Record<number, number | null>;
   hostel: Record<number, number | null>;
 }> {
-  requireSession(['ADMIN']);
+  requireMockFeeAccess('ADMIN');
   return loadMockFeeTargets().yearDefaults;
 }
 

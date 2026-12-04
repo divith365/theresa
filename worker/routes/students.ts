@@ -9,6 +9,7 @@ import {
   recordStudentActivity,
   requireAuth,
 } from '../helpers';
+import { getAppModuleSettings } from '../settings';
 import { type AccountStatus, type Env, HttpError, uid } from '../types';
 import { getStudentFeeSummariesMap } from './fees';
 
@@ -61,7 +62,7 @@ async function withAdminFeeSummaries<T extends { id: string; year: number }>(
   userType: string,
   items: T[]
 ) {
-  if (userType !== 'ADMIN' || items.length === 0) return items;
+  if (userType !== 'ADMIN' || items.length === 0 || !(await getAppModuleSettings(db)).feeManagementEnabled) return items;
   const feeMap = await getStudentFeeSummariesMap(db, items);
   return items.map((item) => ({
     ...item,

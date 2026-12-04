@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Edit3, IndianRupee, KeyRound, LockOpen, Phone, Trash2, UserCheck } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { AppShell } from '../../components/layout/AppShell';
@@ -26,6 +26,7 @@ export function StudentDetailPage() {
   const { showToast } = useToast();
 
   const isAdmin = session?.userType === 'ADMIN';
+  const { data: moduleSettings } = useModuleSettings();
   const [editOpen, setEditOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'DELETE' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -158,7 +159,7 @@ export function StudentDetailPage() {
           </div>
 
           {/* Fee Summary (Admin) */}
-          {isAdmin && student.feeSummary && (
+          {isAdmin && moduleSettings?.feeManagementEnabled && student.feeSummary && (
             <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">

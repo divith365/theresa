@@ -6,6 +6,7 @@ export interface AppModuleSettings {
   allowWfh: boolean;
   teacherNotificationsEnabled: boolean;
   studentAttendanceEnabled: boolean;
+  feeManagementEnabled: boolean;
   studentFeeEnabled: boolean;
   studentNotificationsEnabled: boolean;
 }
@@ -17,6 +18,7 @@ export const SETTING_KEYS = {
   LEGACY_NOTIFICATIONS_ENABLED: 'notifications_enabled',
   TEACHER_NOTIFICATIONS_ENABLED: 'teacher_notifications_enabled',
   STUDENT_ATTENDANCE_ENABLED: 'student_attendance_enabled',
+  FEE_MANAGEMENT_ENABLED: 'fee_management_enabled',
   STUDENT_FEE_ENABLED: 'student_fee_enabled',
   STUDENT_NOTIFICATIONS_ENABLED: 'student_notifications_enabled',
   WEEKLY_OFF_DAYS: 'weekly_off_days',
@@ -39,7 +41,7 @@ export async function getWeeklyOffDays(db: D1Database): Promise<number[]> {
 
 export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSettings> {
   const rows = await db
-    .prepare('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?)')
+    .prepare('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(
       SETTING_KEYS.ATTENDANCE_ENABLED,
       SETTING_KEYS.LEAVE_ENABLED,
@@ -47,6 +49,7 @@ export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSet
       SETTING_KEYS.LEGACY_NOTIFICATIONS_ENABLED,
       SETTING_KEYS.TEACHER_NOTIFICATIONS_ENABLED,
       SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED,
+      SETTING_KEYS.FEE_MANAGEMENT_ENABLED,
       SETTING_KEYS.STUDENT_FEE_ENABLED,
       SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED
     )
@@ -70,6 +73,7 @@ export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSet
       legacyNotifications
     ),
     studentAttendanceEnabled: readBool(SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED, true),
+    feeManagementEnabled: readBool(SETTING_KEYS.FEE_MANAGEMENT_ENABLED, true),
     studentFeeEnabled: readBool(SETTING_KEYS.STUDENT_FEE_ENABLED, true),
     studentNotificationsEnabled: readBool(
       SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED,
@@ -128,8 +132,11 @@ export function assertNotificationsEnabledForRole(
   }
 }
 
-export function assertStudentFeeEnabled(settings: AppModuleSettings): void {
-  if (!settings.studentFeeEnabled) {
+export function assertFeeAccess(settings: AppModuleSettings, role: UserType): void {
+  if (!settings.feeManagementEnabled) {
+    throw new HttpError(403, 'Fee management is currently disabled by admin.');
+  }
+  if (role === 'STUDENT' && !settings.studentFeeEnabled) {
     throw new HttpError(403, 'Student fee module is currently disabled by admin.');
   }
 }
