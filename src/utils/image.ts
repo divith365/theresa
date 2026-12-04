@@ -74,16 +74,26 @@ async function compressImageToWebp(
   const img = await loadImage(dataUrl);
   const canvas = renderResizedCanvas(img, options.maxDim);
 
-  const blob = await new Promise<Blob | null>((resolve) =>
+  let targetExt = 'webp';
+  let targetMime = 'image/webp';
+  let blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob((b) => resolve(b), 'image/webp', options.quality)
   );
 
   if (!blob || blob.type !== 'image/webp') {
+    blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', options.quality)
+    );
+    targetExt = 'jpg';
+    targetMime = 'image/jpeg';
+  }
+
+  if (!blob) {
     return file;
   }
 
-  const isAlreadyWebp = file.type.toLowerCase() === 'image/webp';
-  if (isAlreadyWebp && blob.size >= file.size) {
+  const isAlreadyTarget = file.type.toLowerCase() === targetMime;
+  if (isAlreadyTarget && blob.size >= file.size) {
     return file;
   }
   if (!options.convertNonWebp && blob.size >= file.size) {
@@ -91,7 +101,7 @@ async function compressImageToWebp(
   }
 
   const baseName = file.name.replace(/\.[^.]+$/, '') || options.fallbackName;
-  return new File([blob], `${baseName}.webp`, { type: 'image/webp' });
+  return new File([blob], `${baseName}.${targetExt}`, { type: targetMime });
 }
 
 /**
@@ -111,29 +121,31 @@ const MAX_RECEIPT_RAW_BYTES = 15 * 1024 * 1024; // 15 MB raw camera photo before
 
 /**
  * Resizes (<= 1400px) and compresses student fee receipt images (JPG/PNG/WebP) into WebP
- * before upload, retrying at smaller dimensions if still > 850 KB.
+ * (or JPEG fallback) before upload, stepping down dimensions/quality until <= 650 KB.
  */
 export async function compressReceiptImageToWebp(file: File): Promise<File> {
   if (file.size > MAX_RECEIPT_RAW_BYTES) {
     throw new Error('Image file must be 15 MB or smaller.');
   }
 
-  let out = await compressImageToWebp(file, {
-    maxDim: 1400,
-    maxBytes: MAX_RECEIPT_RAW_BYTES,
-    quality: 0.78,
-    fallbackName: 'fee-receipt',
-    convertNonWebp: true,
-  });
+  const attempts = [
+    { maxDim: 1400, quality: 0.78 },
+    { maxDim: 1080, quality: 0.68 },
+    { maxDim: 900, quality: 0.56 },
+  ];
 
-  if (out.size > 850 * 1024) {
+  let out = file;
+  for (const attempt of attempts) {
     out = await compressImageToWebp(file, {
-      maxDim: 1080,
+      maxDim: attempt.maxDim,
       maxBytes: MAX_RECEIPT_RAW_BYTES,
-      quality: 0.68,
+      quality: attempt.quality,
       fallbackName: 'fee-receipt',
       convertNonWebp: true,
     });
+    if (out.size <= 650 * 1024) {
+      break;
+    }
   }
   return out;
 }

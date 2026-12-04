@@ -119,6 +119,7 @@ export function StudentFeePage() {
 
   const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files?.[0];
+    e.target.value = '';
     if (!picked) return;
     setUploadError('');
     const mime = picked.type.toLowerCase();
@@ -132,7 +133,20 @@ export function StudentFeePage() {
         setUploadError('PDF receipt must be 5 MB or smaller.');
         return;
       }
-      setFile(picked);
+      setCompressing(true);
+      try {
+        const buf = await picked.arrayBuffer();
+        setFile(
+          new File([buf], picked.name, {
+            type: picked.type || 'application/pdf',
+            lastModified: picked.lastModified,
+          })
+        );
+      } catch {
+        setUploadError('Could not read the selected PDF file. Please pick it again.');
+      } finally {
+        setCompressing(false);
+      }
       return;
     }
 
@@ -144,7 +158,13 @@ export function StudentFeePage() {
     setCompressing(true);
     try {
       const compressed = await compressReceiptImageToWebp(picked);
-      setFile(compressed);
+      const buf = await compressed.arrayBuffer();
+      setFile(
+        new File([buf], compressed.name, {
+          type: compressed.type || 'image/webp',
+          lastModified: compressed.lastModified,
+        })
+      );
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Failed to prepare receipt image.');
     } finally {

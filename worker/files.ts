@@ -119,15 +119,25 @@ export async function readR2ObjectBytes(obj: R2ObjectBody): Promise<Uint8Array> 
   return new Uint8Array(await obj.arrayBuffer());
 }
 
-export function decodeDataUriBytes(dataUri: string): { contentType: string; bytes: Uint8Array } | null {
-  const match = dataUri.match(/^data:([^;]+);base64,(.+)$/);
-  if (!match) return null;
-  const binStr = atob(match[2]);
+export interface ReceiptInputFile {
+  name: string;
+  size: number;
+  arrayBuffer: () => Promise<ArrayBuffer>;
+}
+
+export function decodeBase64Bytes(base64: string): Uint8Array {
+  const binStr = atob(base64);
   const bytes = new Uint8Array(binStr.length);
   for (let i = 0; i < binStr.length; i++) {
     bytes[i] = binStr.charCodeAt(i);
   }
-  return { contentType: match[1], bytes };
+  return bytes;
+}
+
+export function decodeDataUriBytes(dataUri: string): { contentType: string; bytes: Uint8Array } | null {
+  const match = dataUri.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) return null;
+  return { contentType: match[1], bytes: decodeBase64Bytes(match[2]) };
 }
 
 function encodeBase64Bytes(bytes: Uint8Array): string {
@@ -139,12 +149,13 @@ function encodeBase64Bytes(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-const MAX_D1_FALLBACK_BYTES = 950 * 1024;
+// Keep base64 data URI (~4/3x) safely below Cloudflare D1's 1 MB row/value limit
+const MAX_D1_FALLBACK_BYTES = 700 * 1024;
 
 export async function storeReceiptFileWithFallback(
   env: Env,
   r2Prefix: string,
-  file: File
+  file: ReceiptInputFile
 ): Promise<{
   r2Key: string;
   receiptData: string | null;
@@ -204,7 +215,7 @@ export async function storeReceiptFileWithFallback(
   if (rawBytes.byteLength > MAX_D1_FALLBACK_BYTES) {
     throw new HttpError(
       500,
-      'Attachment storage is not configured and file exceeds 950 KB inline fallback limit.'
+      'Attachment storage is not configured and file exceeds 700 KB inline fallback limit.'
     );
   }
   const receiptData = `data:${detected.contentType};base64,${encodeBase64Bytes(rawBytes)}`;

@@ -89,11 +89,24 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
     headers.set('Authorization', `Bearer ${stored.token}`);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-    credentials: 'include',
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+      credentials: 'include',
+    });
+  } catch (err) {
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    throw new mock.ApiError(
+      0,
+      isOffline
+        ? 'You appear to be offline. Please check your internet connection and try again.'
+        : 'Network error while contacting server. Please check your connection and try again.',
+      'NETWORK_ERROR',
+      { cause: err instanceof Error ? err.message : String(err) }
+    );
+  }
 
   const text = await res.text();
   let data: unknown = null;
@@ -943,7 +956,7 @@ export const api = {
       ? runMock(() => mock.apiGetMyFees())
       : http<StudentFeesResponse>('/api/v1/me/fees'),
 
-  uploadFeeReceipt: (input: {
+  uploadFeeReceipt: async (input: {
     feeType: FeeType;
     hostelMonth?: string;
     paymentDate?: string;
@@ -951,13 +964,44 @@ export const api = {
     file: File;
   }): Promise<StudentFeeReceipt> => {
     if (USE_MOCK) return runMock(() => mock.apiUploadFeeReceipt(input));
+
+    const bytes = new Uint8Array(await input.file.arrayBuffer());
+    const safeFile = new File([bytes], input.file.name || 'fee-receipt', {
+      type: input.file.type || 'application/octet-stream',
+      lastModified: input.file.lastModified,
+    });
+
     const form = new FormData();
     form.set('feeType', input.feeType);
     if (input.hostelMonth) form.set('hostelMonth', input.hostelMonth);
     if (input.paymentDate) form.set('paymentDate', input.paymentDate);
     if (input.studentComment?.trim()) form.set('studentComment', input.studentComment.trim());
-    form.set('file', input.file);
-    return http<StudentFeeReceipt>('/api/v1/me/fees', { method: 'POST', body: form });
+    form.set('file', safeFile);
+
+    try {
+      return await http<StudentFeeReceipt>('/api/v1/me/fees', { method: 'POST', body: form });
+    } catch (err) {
+      if (!(err instanceof mock.ApiError) || err.code !== 'NETWORK_ERROR') {
+        throw err;
+      }
+      // Retry via JSON base64 in case multipart/form-data streaming failed on mobile/proxy
+      let bin = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      }
+      return http<StudentFeeReceipt>('/api/v1/me/fees', {
+        method: 'POST',
+        body: JSON.stringify({
+          feeType: input.feeType,
+          hostelMonth: input.hostelMonth,
+          paymentDate: input.paymentDate,
+          studentComment: input.studentComment?.trim() || undefined,
+          fileName: safeFile.name,
+          fileBase64: btoa(bin),
+        }),
+      });
+    }
   },
 
   deleteMyFeeReceipt: (id: string): Promise<void> =>

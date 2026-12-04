@@ -1,6 +1,9 @@
 import {
+  decodeBase64Bytes,
   decodeDataUriBytes,
+  MAX_UPLOAD_BYTES,
   readR2ObjectBytes,
+  type ReceiptInputFile,
   sanitizeFilename,
   serveR2ObjectResponse,
   storeReceiptFileWithFallback,
@@ -361,7 +364,7 @@ export async function handleFeeRoutes(
     });
   }
 
-  // Student: upload fee receipt (multipart form with compressed WebP image or PDF)
+  // Student: upload fee receipt (multipart form or JSON base64 fallback with WebP/JPEG/PNG image or PDF)
   if (path === '/api/v1/me/fees' && method === 'POST') {
     const user = await requireAuth(request, env, ['STUDENT']);
     assertStudentFeeEnabled(await getAppModuleSettings(env.DB));
@@ -372,12 +375,66 @@ export async function handleFeeRoutes(
     if (!stu) throw new HttpError(404, 'Student profile not found.');
 
     const contentType = request.headers.get('Content-Type') || '';
-    if (!contentType.includes('multipart/form-data')) {
-      throw new HttpError(400, 'Receipt upload must be multipart/form-data.');
+    let feeTypeRaw = '';
+    let hostelMonthRaw = '';
+    let paymentDateRaw: string | null = null;
+    let studentCommentRaw = '';
+    let file: ReceiptInputFile | null = null;
+
+    if (contentType.includes('multipart/form-data')) {
+      const form = await request.formData();
+      feeTypeRaw = String(form.get('feeType') ?? '');
+      hostelMonthRaw = String(form.get('hostelMonth') ?? '').trim();
+      paymentDateRaw =
+        typeof form.get('paymentDate') === 'string' ? String(form.get('paymentDate')) : null;
+      studentCommentRaw =
+        typeof form.get('studentComment') === 'string'
+          ? String(form.get('studentComment')).trim()
+          : '';
+      const rawFile = form.get('file');
+      file = rawFile && typeof rawFile !== 'string' && rawFile.size > 0 ? rawFile : null;
+    } else if (contentType.includes('application/json')) {
+      const body = await readJson<{
+        feeType?: string;
+        hostelMonth?: string;
+        paymentDate?: string;
+        studentComment?: string;
+        fileName?: string;
+        fileBase64?: string;
+      }>(request);
+      feeTypeRaw = String(body.feeType ?? '');
+      hostelMonthRaw = String(body.hostelMonth ?? '').trim();
+      paymentDateRaw = typeof body.paymentDate === 'string' ? body.paymentDate : null;
+      studentCommentRaw =
+        typeof body.studentComment === 'string' ? body.studentComment.trim() : '';
+
+      const rawB64 = typeof body.fileBase64 === 'string' ? body.fileBase64.trim() : '';
+      const commaIdx = rawB64.indexOf(',');
+      const cleanB64 = rawB64.startsWith('data:') && commaIdx !== -1 ? rawB64.slice(commaIdx + 1) : rawB64;
+      if (cleanB64) {
+        if (Math.floor((cleanB64.length * 3) / 4) > MAX_UPLOAD_BYTES + 1024) {
+          throw new HttpError(400, 'File exceeds the 5 MB size limit.');
+        }
+        let bytes: Uint8Array;
+        try {
+          bytes = decodeBase64Bytes(cleanB64);
+        } catch {
+          throw new HttpError(400, 'Invalid receipt file encoding.');
+        }
+        if (bytes.byteLength > 0) {
+          const buf = new ArrayBuffer(bytes.byteLength);
+          new Uint8Array(buf).set(bytes);
+          file = {
+            name: typeof body.fileName === 'string' && body.fileName.trim() ? body.fileName : 'fee-receipt',
+            size: bytes.byteLength,
+            arrayBuffer: async () => buf,
+          };
+        }
+      }
+    } else {
+      throw new HttpError(400, 'Receipt upload must be multipart/form-data or application/json.');
     }
 
-    const form = await request.formData();
-    const feeTypeRaw = String(form.get('feeType') ?? '');
     if (feeTypeRaw !== 'COLLEGE' && feeTypeRaw !== 'HOSTEL') {
       throw new HttpError(400, "Fee category must be 'COLLEGE' or 'HOSTEL'.");
     }
@@ -385,26 +442,18 @@ export async function handleFeeRoutes(
 
     let hostelMonth: string | null = null;
     if (feeType === 'HOSTEL') {
-      const m = String(form.get('hostelMonth') ?? '').trim();
-      if (!/^\d{4}-\d{2}$/.test(m)) {
+      if (!/^\d{4}-\d{2}$/.test(hostelMonthRaw)) {
         throw new HttpError(400, 'Please select a valid Hostel month (YYYY-MM).');
       }
-      hostelMonth = m;
+      hostelMonth = hostelMonthRaw;
     }
 
-    const paymentDate = validateDateOpt(
-      typeof form.get('paymentDate') === 'string' ? String(form.get('paymentDate')) : null,
-      'Payment date'
-    );
-    const studentCommentRaw =
-      typeof form.get('studentComment') === 'string' ? String(form.get('studentComment')).trim() : '';
+    const paymentDate = validateDateOpt(paymentDateRaw, 'Payment date');
     if (studentCommentRaw.length > 400) {
       throw new HttpError(400, 'Comment must be 400 characters or fewer.');
     }
     const studentComment = studentCommentRaw || null;
 
-    const rawFile = form.get('file');
-    const file = rawFile && typeof rawFile !== 'string' && rawFile.size > 0 ? rawFile : null;
     if (!file) {
       throw new HttpError(400, 'Please attach a receipt image or PDF.');
     }
