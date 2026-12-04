@@ -256,6 +256,15 @@ export async function ensureSeeded(env: Env): Promise<void> {
     .run()
     .catch(() => {});
 
+  // Ensure Internal Assessment III is removed from previously seeded DBs
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM marks WHERE exam_id = 'exam-ia3'"),
+    env.DB.prepare("DELETE FROM marks_change_log WHERE exam_id = 'exam-ia3'"),
+    env.DB.prepare("DELETE FROM upload_logs WHERE exam_id = 'exam-ia3'"),
+    env.DB.prepare("DELETE FROM exams WHERE id = 'exam-ia3'"),
+    env.DB.prepare("UPDATE exams SET display_order = 3 WHERE id = 'exam-model'"),
+  ]).catch(() => {});
+
   const existingAdmin = await env.DB.prepare(
     "SELECT id FROM users WHERE user_type = 'ADMIN' LIMIT 1"
   ).first();
@@ -296,8 +305,7 @@ export async function ensureSeeded(env: Env): Promise<void> {
   const exams = [
     ['exam-ia1', 'Internal Assessment I', 75, 1],
     ['exam-ia2', 'Internal Assessment II', 75, 2],
-    ['exam-ia3', 'Internal Assessment III', 75, 3],
-    ['exam-model', 'Model Exam', 75, 4],
+    ['exam-model', 'Model Exam', 75, 3],
   ] as const;
 
   for (const [id, name, maxMarks, order] of exams) {

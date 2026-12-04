@@ -15,7 +15,6 @@ interface StudentMarksMatrixProps {
 const SHORT_EXAM_LABEL: Record<string, string> = {
   'Internal Assessment I': 'Internal I',
   'Internal Assessment II': 'Internal II',
-  'Internal Assessment III': 'Internal III',
   'Model Exam': 'Model',
 };
 

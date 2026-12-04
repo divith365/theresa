@@ -99,8 +99,7 @@ export function createInitialDatabaseState(): MockDatabaseState {
   const exams: Exam[] = [
     { id: 'exam-ia1', name: 'Internal Assessment I', maxMarks: 75, displayOrder: 1 },
     { id: 'exam-ia2', name: 'Internal Assessment II', maxMarks: 75, displayOrder: 2 },
-    { id: 'exam-ia3', name: 'Internal Assessment III', maxMarks: 75, displayOrder: 3 },
-    { id: 'exam-model', name: 'Model Exam', maxMarks: 75, displayOrder: 4 },
+    { id: 'exam-model', name: 'Model Exam', maxMarks: 75, displayOrder: 3 },
   ];
 
   const roleLabels: RoleLabel[] = [

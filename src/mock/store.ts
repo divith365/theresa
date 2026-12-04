@@ -97,7 +97,12 @@ function loadDb(): MockDatabaseState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw) as MockDatabaseState;
+      const parsed = JSON.parse(raw) as MockDatabaseState;
+      parsed.exams = parsed.exams
+        .filter((e) => e.id !== 'exam-ia3')
+        .map((e) => (e.id === 'exam-model' ? { ...e, displayOrder: 3 } : e));
+      parsed.marks = parsed.marks.filter((m) => m.examId !== 'exam-ia3');
+      return parsed;
     }
   } catch {
     // fallback to fresh seed
