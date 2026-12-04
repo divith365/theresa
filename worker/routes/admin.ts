@@ -57,6 +57,42 @@ export async function handleAdminRoutes(
   }
 
   // Locked Users
+  if (path === '/api/v1/admin/accounts/bulk-lock' && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const body = await readJson<{ userType?: UserType; action?: 'LOCK' | 'UNLOCK' }>(request);
+    if (!['TEACHER', 'STUDENT'].includes(body.userType ?? '') || !['LOCK', 'UNLOCK'].includes(body.action ?? '')) {
+      throw new HttpError(400, 'Choose teachers or students and lock or unlock.');
+    }
+    const now = body.action === 'LOCK' ? new Date().toISOString() : null;
+    const result = await env.DB.prepare(
+      body.action === 'LOCK'
+        ? `UPDATE users SET status = 'LOCKED', failed_attempts = 0, locked_at = ?
+           WHERE is_active = 1 AND user_type = ? AND status != 'LOCKED'`
+        : `UPDATE users SET status = CASE WHEN pin_hash IS NULL THEN 'PENDING_PIN' ELSE 'ACTIVE' END,
+             failed_attempts = 0, locked_at = NULL
+           WHERE is_active = 1 AND user_type = ? AND status = 'LOCKED'`
+    ).bind(...(body.action === 'LOCK' ? [now, body.userType] : [body.userType])).run();
+    await recordAdminAction(env.DB, admin.id, body.action === 'LOCK' ? 'ACCOUNTS_BULK_LOCKED' : 'ACCOUNTS_BULK_UNLOCKED', null,
+      `${body.userType === 'TEACHER' ? 'Teachers' : 'Students'} (${result.meta.changes} accounts)`);
+    return json({ ok: true, changed: result.meta.changes });
+  }
+
+  const lockMatch = path.match(/^\/api\/v1\/users\/([^/]+)\/lock$/);
+  if (lockMatch && method === 'POST') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    const targetId = decodeURIComponent(lockMatch[1]);
+    const target = await env.DB.prepare(
+      `SELECT u.id, u.user_type, COALESCE(t.name, s.name, 'User') AS name
+       FROM users u LEFT JOIN teachers t ON t.user_id = u.id LEFT JOIN students s ON s.user_id = u.id
+       WHERE u.id = ? AND u.is_active = 1 AND u.user_type != 'ADMIN'`
+    ).bind(targetId).first<{ id: string; user_type: UserType; name: string }>();
+    if (!target) throw new HttpError(404, 'User not found.');
+    await env.DB.prepare("UPDATE users SET status = 'LOCKED', locked_at = ?, failed_attempts = 0 WHERE id = ?")
+      .bind(new Date().toISOString(), target.id).run();
+    await recordAdminAction(env.DB, admin.id, 'ACCOUNT_LOCKED_BY_ADMIN', target.id, target.name);
+    return json({ ok: true });
+  }
+
   if (path === '/api/v1/admin/locked-users' && method === 'GET') {
     await requireAuth(request, env, ['ADMIN']);
     const rows = await env.DB.prepare(

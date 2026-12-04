@@ -21,7 +21,7 @@ export function TeacherDetailPage() {
   const { showToast } = useToast();
 
   const [editOpen, setEditOpen] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'DELETE' | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'LOCK' | 'DELETE' | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
   const query = useQuery({
@@ -42,6 +42,9 @@ export function TeacherDetailPage() {
       } else if (confirmAction === 'UNLOCK') {
         await api.unlockUser(teacher.userId);
         showToast('Teacher account unlocked.');
+      } else if (confirmAction === 'LOCK') {
+        await api.lockUser(teacher.userId);
+        showToast('Teacher account locked.');
       } else if (confirmAction === 'DELETE') {
         await api.deleteTeacher(teacher.id);
         showToast('Teacher deactivated.');
@@ -160,6 +163,9 @@ export function TeacherDetailPage() {
                   Unlock Account
                 </Button>
               )}
+              {teacher.status !== 'LOCKED' && (
+                <Button variant="outline" onClick={() => setConfirmAction('LOCK')}>Lock Account</Button>
+              )}
               <Button
                 variant="outline"
                 leftIcon={<KeyRound className="h-4 w-4" />}
@@ -192,6 +198,8 @@ export function TeacherDetailPage() {
             ? 'Reset Teacher PIN?'
             : confirmAction === 'UNLOCK'
               ? 'Unlock Teacher Account?'
+              : confirmAction === 'LOCK'
+                ? 'Lock Teacher Account?'
               : 'Deactivate Teacher?'
         }
         description={
@@ -199,6 +207,8 @@ export function TeacherDetailPage() {
             ? `This will clear ${teacher?.name}'s existing PIN and require them to set a new 4-digit PIN on next login.`
             : confirmAction === 'UNLOCK'
               ? `Unlock ${teacher?.name}'s account and reset failed login attempts? Their existing PIN will remain unchanged.`
+              : confirmAction === 'LOCK'
+                ? `Lock ${teacher?.name}'s account? They will lose access until an admin unlocks it.`
               : `Deactivate ${teacher?.name}? They will immediately lose access and cannot log in.`
         }
         confirmLabel={
@@ -206,6 +216,8 @@ export function TeacherDetailPage() {
             ? 'Reset PIN'
             : confirmAction === 'UNLOCK'
               ? 'Unlock'
+              : confirmAction === 'LOCK'
+                ? 'Lock Account'
               : 'Deactivate'
         }
       />

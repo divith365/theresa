@@ -20,6 +20,7 @@ export function LockedAccountsPage() {
     null
   );
   const [busy, setBusy] = useState(false);
+  const [bulkAction, setBulkAction] = useState<{ userType: 'TEACHER' | 'STUDENT'; action: 'LOCK' | 'UNLOCK' } | null>(null);
 
   const query = useQuery({
     queryKey: queryKeys.lockedUsers,
@@ -49,6 +50,25 @@ export function LockedAccountsPage() {
     }
   };
 
+  const handleBulkConfirm = async () => {
+    if (!bulkAction) return;
+    setBusy(true);
+    try {
+      const result = await api.bulkLockUsers(bulkAction.userType, bulkAction.action);
+      const group = bulkAction.userType === 'TEACHER' ? 'teacher' : 'student';
+      showToast(`${result.changed} ${group}${result.changed === 1 ? '' : 's'} ${bulkAction.action === 'LOCK' ? 'locked' : 'unlocked'}.`);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.lockedUsers });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminStats });
+      void queryClient.invalidateQueries({ queryKey: ['students'] });
+      void queryClient.invalidateQueries({ queryKey: ['teachers'] });
+      setBulkAction(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Action failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <AppShell
       title="Locked Accounts"
@@ -56,6 +76,20 @@ export function LockedAccountsPage() {
       showBack
       backTo="/admin"
     >
+      <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4">
+        <h2 className="text-sm font-bold text-slate-900">Bulk account controls</h2>
+        <p className="mt-1 text-xs text-slate-500">Lock or unlock all active accounts in a group. Unlock also clears failed-attempt locks.</p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          {(['TEACHER', 'STUDENT'] as const).map((userType) => {
+            const label = userType === 'TEACHER' ? 'Teachers' : 'Students & parents';
+            return <div key={userType} className="flex flex-wrap items-center gap-2">
+              <span className="mr-auto text-sm font-medium text-slate-700">{label}</span>
+              <Button size="sm" variant="outline" onClick={() => setBulkAction({ userType, action: 'LOCK' })}>Lock all</Button>
+              <Button size="sm" variant="primary" onClick={() => setBulkAction({ userType, action: 'UNLOCK' })}>Unlock all</Button>
+            </div>;
+          })}
+        </div>
+      </section>
       {query.isLoading ? (
         <LoadingSkeleton rows={3} />
       ) : query.isError ? (
@@ -126,6 +160,18 @@ export function LockedAccountsPage() {
             : `Clear ${selected?.item.name}'s PIN and unlock? They will set a new 4-digit PIN on next login.`
         }
         confirmLabel={selected?.action === 'UNLOCK' ? 'Unlock Account' : 'Reset PIN'}
+      />
+      <ConfirmDialog
+        open={bulkAction !== null}
+        onClose={() => setBulkAction(null)}
+        onConfirm={() => void handleBulkConfirm()}
+        loading={busy}
+        variant={bulkAction?.action === 'LOCK' ? 'danger' : 'primary'}
+        title={`${bulkAction?.action === 'LOCK' ? 'Lock' : 'Unlock'} all ${bulkAction?.userType === 'TEACHER' ? 'teachers' : 'students and parents'}?`}
+        description={bulkAction?.action === 'LOCK'
+          ? 'This blocks login for every active account in this group until an admin unlocks them.'
+          : 'This unlocks every locked active account in this group, including accounts locked after failed PIN attempts.'}
+        confirmLabel={bulkAction?.action === 'LOCK' ? 'Lock all' : 'Unlock all'}
       />
     </AppShell>
   );

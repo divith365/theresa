@@ -28,7 +28,7 @@ export function StudentDetailPage() {
   const isAdmin = session?.userType === 'ADMIN';
   const { data: moduleSettings } = useModuleSettings();
   const [editOpen, setEditOpen] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'DELETE' | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'LOCK' | 'DELETE' | null>(null);
   const [busy, setBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
 
@@ -51,6 +51,9 @@ export function StudentDetailPage() {
       } else if (confirmAction === 'UNLOCK') {
         await api.unlockUser(student.userId);
         showToast('Student account unlocked.');
+      } else if (confirmAction === 'LOCK') {
+        await api.lockUser(student.userId);
+        showToast('Student and parent account locked.');
       } else if (confirmAction === 'DELETE') {
         await api.deleteStudent(student.id);
         showToast('Student removed.');
@@ -316,6 +319,9 @@ export function StudentDetailPage() {
                     Unlock Account
                   </Button>
                 )}
+                {student.status !== 'LOCKED' && (
+                  <Button variant="outline" onClick={() => setConfirmAction('LOCK')}>Lock Student & Parent Access</Button>
+                )}
                 <Button
                   variant="outline"
                   leftIcon={<KeyRound className="h-4 w-4" />}
@@ -355,6 +361,8 @@ export function StudentDetailPage() {
             ? 'Reset Student PIN?'
             : confirmAction === 'UNLOCK'
               ? 'Unlock Student Account?'
+              : confirmAction === 'LOCK'
+                ? 'Lock Student & Parent Access?'
               : 'Delete Student?'
         }
         description={
@@ -362,6 +370,8 @@ export function StudentDetailPage() {
             ? `Clear ${student?.name}'s existing PIN? They will set a new 4-digit PIN on next login.`
             : confirmAction === 'UNLOCK'
               ? `Unlock ${student?.name}'s account and reset failed attempts? Their existing PIN remains unchanged.`
+              : confirmAction === 'LOCK'
+                ? `Lock ${student?.name}'s account? Student and parent access will be blocked until an admin unlocks it.`
               : `Remove ${student?.name} (${student?.rollNumber})? This soft-deletes the student and disables login.`
         }
         confirmLabel={
@@ -369,6 +379,8 @@ export function StudentDetailPage() {
             ? 'Reset PIN'
             : confirmAction === 'UNLOCK'
               ? 'Unlock'
+              : confirmAction === 'LOCK'
+                ? 'Lock Account'
               : 'Delete Student'
         }
       />

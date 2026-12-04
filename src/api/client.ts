@@ -212,6 +212,16 @@ export const api = {
       ? runMock(() => mock.apiUnlockUser(userId))
       : http<void>(`/api/v1/users/${encodeURIComponent(userId)}/unlock`, { method: 'POST' }),
 
+  lockUser: (userId: string): Promise<void> =>
+    USE_MOCK ? runMock(() => mock.apiLockUser(userId)) :
+      http<void>(`/api/v1/users/${encodeURIComponent(userId)}/lock`, { method: 'POST' }),
+
+  bulkLockUsers: (userType: 'TEACHER' | 'STUDENT', action: 'LOCK' | 'UNLOCK'): Promise<{ changed: number }> =>
+    USE_MOCK ? runMock(() => mock.apiBulkLockUsers(userType, action)) :
+      http<{ changed: number }>('/api/v1/admin/accounts/bulk-lock', {
+        method: 'POST', body: JSON.stringify({ userType, action }),
+      }),
+
   // Roles
   getRoles: (): Promise<RoleLabel[]> =>
     USE_MOCK ? runMock(() => mock.apiGetRoles()) : http<RoleLabel[]>('/api/v1/roles'),

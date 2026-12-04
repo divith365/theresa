@@ -542,6 +542,41 @@ export async function apiUnlockUser(targetUserId: string): Promise<void> {
   saveDb(db);
 }
 
+export async function apiLockUser(targetUserId: string): Promise<void> {
+  const { db, user: admin } = requireSession(['ADMIN']);
+  const target = db.users.find((u) => u.id === targetUserId && u.isActive && u.userType !== 'ADMIN');
+  if (!target) throw new ApiError(404, 'User not found.');
+  target.status = 'LOCKED';
+  target.failedAttempts = 0;
+  target.lockedAt = new Date().toISOString();
+  const teacher = db.teachers.find((t) => t.userId === target.id);
+  if (teacher) teacher.status = 'LOCKED';
+  const student = db.students.find((s) => s.userId === target.id);
+  if (student) student.status = 'LOCKED';
+  recordAdminAction(db, admin, 'ACCOUNT_LOCKED_BY_ADMIN', target, getUserDisplayName(db, target));
+  saveDb(db);
+}
+
+export async function apiBulkLockUsers(userType: 'TEACHER' | 'STUDENT', action: 'LOCK' | 'UNLOCK'): Promise<{ changed: number }> {
+  const { db, user: admin } = requireSession(['ADMIN']);
+  const targets = db.users.filter((u) => u.isActive && u.userType === userType &&
+    (action === 'LOCK' ? u.status !== 'LOCKED' : u.status === 'LOCKED'));
+  for (const target of targets) {
+    target.status = action === 'LOCK' ? 'LOCKED' : target.pinHash ? 'ACTIVE' : 'PENDING_PIN';
+    target.failedAttempts = 0;
+    target.lockedAt = action === 'LOCK' ? new Date().toISOString() : null;
+    const nextStatus = target.status;
+    const teacher = db.teachers.find((t) => t.userId === target.id);
+    if (teacher) { teacher.status = nextStatus; teacher.failedAttempts = 0; }
+    const student = db.students.find((s) => s.userId === target.id);
+    if (student) { student.status = nextStatus; student.failedAttempts = 0; }
+  }
+  recordAdminAction(db, admin, action === 'LOCK' ? 'ACCOUNTS_BULK_LOCKED' : 'ACCOUNTS_BULK_UNLOCKED', null,
+    `${userType === 'TEACHER' ? 'Teachers' : 'Students'} (${targets.length} accounts)`);
+  saveDb(db);
+  return { changed: targets.length };
+}
+
 // =======================
 // ROLES (ADMIN ONLY)
 // =======================
