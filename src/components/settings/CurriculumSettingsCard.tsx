@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { api } from '../../api/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useExamsAndSubjects } from '../../api/hooks';
-import type { CurriculumRow } from '../../types';
+import type { CurriculumRow, Subject } from '../../types';
 import { downloadCurriculumTemplate, parseSpreadsheetFile } from '../../utils/excel';
 import { Button } from '../ui/Button';
+import { ConfirmDialog } from '../ui/Modal';
 
 export function CurriculumSettingsCard() {
   const queryClient = useQueryClient();
@@ -16,6 +17,7 @@ export function CurriculumSettingsCard() {
   const [subject, setSubject] = useState('');
   const [maximum, setMaximum] = useState('');
   const [editing, setEditing] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Subject | null>(null);
   const curriculum = useExamsAndSubjects(semester);
 
   async function preview(file: File) {
@@ -62,6 +64,28 @@ export function CurriculumSettingsCard() {
       setError(cause instanceof Error ? cause.message : 'Could not save the curriculum.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function deleteSubject() {
+    if (!deleteTarget || busy) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await api.deleteCurriculumSubject(deleteTarget.id);
+      if (editing && subject === deleteTarget.name) {
+        setEditing(false);
+        setSubject('');
+        setMaximum('');
+      }
+      setMessage(`Deleted ${deleteTarget.name}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not delete the subject.');
+    } finally {
+      setDeleteTarget(null);
+      setBusy(false);
+      void queryClient.invalidateQueries();
     }
   }
 
@@ -119,13 +143,21 @@ export function CurriculumSettingsCard() {
       {curriculum.data && curriculum.data.subjects.length > 0 && (
         <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 px-3 text-sm">
           {curriculum.data.subjects.map((item) => (
-            <li className="flex items-center justify-between gap-3 py-2" key={item.id}>
+            <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={item.id}>
               <span>{item.name} · {item.maxMarks ?? 'Exam default'}</span>
-              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => {
-                setEditing(true);
-                setSubject(item.name);
-                setMaximum(item.maxMarks == null ? '' : String(item.maxMarks));
-              }}>Edit Maximum</Button>
+              <div className="flex gap-2">
+                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => {
+                  setEditing(true);
+                  setSubject(item.name);
+                  setMaximum(item.maxMarks == null ? '' : String(item.maxMarks));
+                }}>Edit Maximum</Button>
+                {item.canDelete && (
+                  <Button type="button" variant="outline" size="sm" disabled={busy}
+                    aria-label={`Delete ${item.name}`} onClick={() => setDeleteTarget(item)}>
+                    Delete
+                  </Button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
@@ -162,6 +194,15 @@ export function CurriculumSettingsCard() {
             loading={busy} disabled={rows.some((row) => Boolean(row.error))}>Save Curriculum</Button>
         </>
       )}
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete Subject"
+        description={`Remove ${deleteTarget?.name ?? 'this subject'} from Semester ${semester}? It will be removed from the marks sheet for this semester.`}
+        confirmLabel="Delete Subject"
+        loading={busy}
+        onClose={() => { if (!busy) setDeleteTarget(null); }}
+        onConfirm={deleteSubject}
+      />
     </div>
   );
 }

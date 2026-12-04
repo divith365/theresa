@@ -331,6 +331,11 @@ export const api = {
       ? runMock(() => mock.apiSaveCurriculum(rows))
       : http('/api/v1/curriculum', { method: 'PUT', body: JSON.stringify(rows) }),
 
+  deleteCurriculumSubject: (subjectId: string): Promise<{ deleted: true }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiDeleteCurriculumSubject(subjectId))
+      : http(`/api/v1/curriculum/${encodeURIComponent(subjectId)}`, { method: 'DELETE' }),
+
   createStudent: (input: {
     rollNumber: string;
     registrationNumber?: string;

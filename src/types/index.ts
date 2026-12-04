@@ -88,6 +88,7 @@ export interface CurriculumRow {
 export interface Subject {
   semester?: number;
   maxMarks?: number | null;
+  canDelete?: boolean;
   id: string;
   name: string;
   program: string;

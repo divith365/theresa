@@ -50,8 +50,28 @@ export async function handleMarksRoutes(
     return json({ saved: rows.length });
   }
 
+  const subjectDelete = path.match(/^\/api\/v1\/curriculum\/([^/]+)$/);
+  if (subjectDelete && method === 'DELETE') {
+    await requireAuth(request, env, ['ADMIN']);
+    const subjectId = subjectDelete[1];
+    const removed = await env.DB.prepare(
+      `DELETE FROM subjects
+       WHERE id = ? AND program = 'BSc Nursing'
+         AND NOT EXISTS (SELECT 1 FROM marks WHERE subject_id = subjects.id)
+         AND NOT EXISTS (SELECT 1 FROM marks_change_log WHERE subject_id = subjects.id)
+       RETURNING id`
+    ).bind(subjectId).first<{ id: string }>();
+    if (removed) return json({ deleted: true });
+
+    const existing = await env.DB.prepare("SELECT id FROM subjects WHERE id = ? AND program = 'BSc Nursing'")
+      .bind(subjectId).first<{ id: string }>();
+    if (!existing) throw new HttpError(404, 'Subject not found.');
+    throw new HttpError(409, 'This subject has marks or mark history and cannot be deleted.');
+  }
+
   if (path === '/api/v1/meta' && method === 'GET') {
-    await requireAuth(request, env);
+    const actor = await requireAuth(request, env);
+    const isAdmin = actor.userType === 'ADMIN';
     const url = new URL(request.url);
     const year = Number(url.searchParams.get('year') ?? 1) || 1;
     const [examsRes, subjectsRes] = await Promise.all([
@@ -62,10 +82,15 @@ export async function handleMarksRoutes(
         display_order: number;
       }>(),
       env.DB.prepare(
-        'SELECT id, name, program, semester, display_order, max_marks FROM subjects WHERE semester = ? ORDER BY display_order, name'
+        `SELECT id, name, program, semester, display_order, max_marks,
+                CASE WHEN ? AND program = 'BSc Nursing'
+                  AND NOT EXISTS (SELECT 1 FROM marks WHERE subject_id = subjects.id)
+                  AND NOT EXISTS (SELECT 1 FROM marks_change_log WHERE subject_id = subjects.id)
+                THEN 1 ELSE 0 END AS can_delete
+         FROM subjects WHERE semester = ? ORDER BY display_order, name`
       )
-        .bind(year)
-        .all<CurriculumSubject>(),
+        .bind(isAdmin ? 1 : 0, year)
+        .all<CurriculumSubject & { can_delete: number }>(),
     ]);
 
     return json({
@@ -83,6 +108,7 @@ export async function handleMarksRoutes(
         semester: s.semester,
         maxMarks: s.max_marks,
         displayOrder: s.display_order,
+        ...(isAdmin ? { canDelete: s.can_delete === 1 } : {}),
       })),
     });
   }

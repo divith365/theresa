@@ -1442,10 +1442,14 @@ export async function apiConfirmStudentsBulk(previewId: string): Promise<BulkCon
 // =======================
 
 export async function apiGetExamsAndSubjects(year = 1): Promise<{ exams: Exam[]; subjects: Subject[] }> {
-  const { db } = requireSession();
+  const { db, user } = requireSession();
   return {
     exams: [...db.exams].sort((a, b) => a.displayOrder - b.displayOrder),
-    subjects: [...db.subjects].filter((s) => (s.semester ?? 1) === year).sort((a, b) => a.displayOrder - b.displayOrder),
+    subjects: db.subjects.filter((s) => (s.semester ?? 1) === year)
+      .sort((a, b) => a.displayOrder - b.displayOrder)
+      .map((subject) => user.userType === 'ADMIN'
+        ? { ...subject, canDelete: subject.program === 'BSc Nursing' && !subjectHasMarks(db, subject.id) }
+        : subject),
   };
 }
 
@@ -4017,4 +4021,21 @@ export async function apiSaveCurriculum(rows: CurriculumRow[]): Promise<{ saved:
   }
   saveDb(db);
   return { saved: rows.length };
+}
+
+function subjectHasMarks(db: MockDatabaseState, subjectId: string) {
+  return db.marks.some((mark) => mark.subjectId === subjectId) ||
+    db.marksChangeLogs.some((change) => change.subjectId === subjectId);
+}
+
+export async function apiDeleteCurriculumSubject(subjectId: string): Promise<{ deleted: true }> {
+  const { db } = requireSession(['ADMIN']);
+  const subject = db.subjects.find((item) => item.id === subjectId && item.program === 'BSc Nursing');
+  if (!subject) throw new ApiError(404, 'Subject not found.');
+  if (subjectHasMarks(db, subjectId)) {
+    throw new ApiError(409, 'This subject has marks or mark history and cannot be deleted.');
+  }
+  db.subjects = db.subjects.filter((item) => item.id !== subjectId);
+  saveDb(db);
+  return { deleted: true };
 }
