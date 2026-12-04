@@ -172,6 +172,25 @@ export interface AdminActionLog {
   details: Record<string, unknown>;
 }
 
+export type StudentActivityCategory = 'FEE' | 'MARKS' | 'NOTICE' | 'PROFILE' | 'AUTH' | 'ACCOUNT';
+
+export interface StudentActivityLog {
+  id: string;
+  studentId: string;
+  studentUserId: string;
+  rollNumber: string;
+  studentName: string;
+  studentYear: number;
+  actorUserId: string;
+  actorName: string;
+  actorRole: UserType;
+  category: StudentActivityCategory;
+  action: string;
+  summary: string;
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface AdminStats {
   totalStudents: number;
   totalTeachers: number;

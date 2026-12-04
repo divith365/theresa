@@ -5,6 +5,7 @@ import type {
   MarkEntry,
   MarksChangeLog,
   RoleLabel,
+  StudentActivityLog,
   StudentRecord,
   Subject,
   TeacherProfile,
@@ -24,6 +25,7 @@ export interface MockDatabaseState {
   marksChangeLogs: MarksChangeLog[];
   loginLogs: LoginLog[];
   adminActionLogs: AdminActionLog[];
+  studentActivityLogs: StudentActivityLog[];
 }
 
 // Deterministic pseudo-random helper so initial POC state is reproducible
@@ -466,5 +468,6 @@ export function createInitialDatabaseState(): MockDatabaseState {
     marksChangeLogs,
     loginLogs,
     adminActionLogs,
+    studentActivityLogs: [],
   };
 }

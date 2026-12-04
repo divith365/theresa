@@ -1,4 +1,4 @@
-import { json, readJson, recordAdminAction, requireAuth } from '../helpers';
+import { json, readJson, recordAdminAction, recordStudentActivity, requireAuth } from '../helpers';
 import { sendNoticePushNotifications } from '../push';
 import {
   assertNotificationsEnabledForRole,
@@ -708,6 +708,24 @@ export async function handleNoticeRoutes(
         ? obj.body.pipeThrough(new DecompressionStream('gzip') as unknown as TransformStream<Uint8Array, Uint8Array>)
         : obj.body;
 
+    if (forceDownload && user.userType === 'STUDENT') {
+      await recordStudentActivity(env.DB, {
+        studentUserId: user.id,
+        actorUserId: user.id,
+        actorName: user.name,
+        actorRole: 'STUDENT',
+        category: 'NOTICE',
+        action: 'NOTICE_ATTACHMENT_DOWNLOADED',
+        summary: `Downloaded notice attachment: ${filename}`,
+        details: {
+          noticeId,
+          noticeTitle: row.title,
+          fileName: filename,
+          attachmentType: row.attachment_type,
+        },
+      }).catch(() => {});
+    }
+
     return new Response(bodyStream, {
       status: 200,
       headers: {
@@ -938,11 +956,24 @@ export async function handleNoticeRoutes(
 
       // Record read
       const now = new Date().toISOString();
-      await env.DB.prepare(
+      const readRes = await env.DB.prepare(
         'INSERT OR IGNORE INTO notice_reads (id, notice_id, user_id, read_at) VALUES (?, ?, ?, ?)'
       )
         .bind(uid('nrd'), noticeId, user.id, now)
         .run();
+
+      if (user.userType === 'STUDENT' && (readRes.meta?.changes ?? 0) > 0) {
+        await recordStudentActivity(env.DB, {
+          studentUserId: user.id,
+          actorUserId: user.id,
+          actorName: user.name,
+          actorRole: 'STUDENT',
+          category: 'NOTICE',
+          action: 'NOTICE_READ',
+          summary: `Read notice: ${row.title}`,
+          details: { noticeId, noticeTitle: row.title },
+        }).catch(() => {});
+      }
 
       const updated = await fetchNoticeRowById(env.DB, noticeId, user.id);
       return json(mapNotice(updated ?? { ...row, is_read: 1 }, user));

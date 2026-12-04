@@ -13,7 +13,6 @@ import { AdminLeavesPage } from './pages/admin/AdminLeavesPage';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 import { TeachersPage } from './pages/admin/TeachersPage';
 import { TeacherDetailPage } from './pages/admin/TeacherDetailPage';
-import { RolesPage } from './pages/admin/RolesPage';
 import { LockedAccountsPage } from './pages/admin/LockedAccountsPage';
 import { LogsPage } from './pages/admin/LogsPage';
 import { TeacherAttendancePage } from './pages/teacher/TeacherAttendancePage';
@@ -93,7 +92,7 @@ const router = createBrowserRouter([
       { path: '/admin', element: <AdminDashboardPage /> },
       { path: '/admin/teachers', element: <TeachersPage /> },
       { path: '/admin/teachers/:id', element: <TeacherDetailPage /> },
-      { path: '/admin/roles', element: <RolesPage /> },
+      { path: '/admin/roles', element: <Navigate to="/admin/settings" replace /> },
       { path: '/admin/locked', element: <LockedAccountsPage /> },
       { path: '/admin/logs', element: <LogsPage /> },
       { path: '/admin/leaves', element: <AdminLeavesPage /> },

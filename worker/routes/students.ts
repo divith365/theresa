@@ -6,6 +6,7 @@ import {
   normalizeIndianPhone,
   readJson,
   recordAdminAction,
+  recordStudentActivity,
   requireAuth,
 } from '../helpers';
 import { type AccountStatus, type Env, HttpError, uid } from '../types';
@@ -219,6 +220,21 @@ export async function handleStudentRoutes(
       ).bind(studentId, userId, rollNumber, registrationNumber, name, parentPhone, year, now, actor.id),
     ]);
 
+    await recordStudentActivity(env.DB, {
+      studentId,
+      studentUserId: userId,
+      rollNumber,
+      studentName: name,
+      studentYear: year,
+      actorUserId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.userType,
+      category: 'ACCOUNT',
+      action: 'STUDENT_CREATED',
+      summary: `Created student account (${rollNumber}, Year ${year})`,
+      details: { phone, parentPhone, registrationNumber },
+    }).catch(() => {});
+
     return json(
       {
         id: studentId,
@@ -425,6 +441,25 @@ export async function handleStudentRoutes(
           preview.year,
           now,
           actor.id
+        ),
+        env.DB.prepare(
+          `INSERT INTO student_activity_logs (
+            id, student_id, student_user_id, roll_number, student_name, student_year,
+            actor_user_id, actor_name, actor_role, category, action, summary, details, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACCOUNT', 'STUDENT_CREATED', ?, ?, ?)`
+        ).bind(
+          uid('sal'),
+          stuId,
+          userId,
+          row.rollNumber,
+          row.name,
+          preview.year,
+          actor.id,
+          actor.name,
+          actor.userType,
+          `Created student account via bulk upload (${row.rollNumber}, Year ${preview.year})`,
+          JSON.stringify({ fileName: preview.fileName, phone: row.phone }),
+          now
         )
       );
       added += 1;
@@ -526,7 +561,7 @@ export async function handleStudentRoutes(
   }
 
   if (stuMatch && method === 'PATCH') {
-    await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
     const stuId = decodeURIComponent(stuMatch[1]);
     const existing = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
@@ -601,6 +636,30 @@ export async function handleStudentRoutes(
       ).bind(nextRoll, nextReg, nextName, nextParent, stuId),
     ]);
 
+    const changedFields: string[] = [];
+    if (nextRoll !== existing.roll_number) changedFields.push('roll number');
+    if (nextName !== existing.name) changedFields.push('name');
+    if (nextPhone !== existing.phone) changedFields.push('phone');
+    if (nextParent !== existing.parent_phone) changedFields.push('parent phone');
+    if (nextReg !== existing.registration_number) changedFields.push('registration number');
+
+    if (changedFields.length > 0) {
+      await recordStudentActivity(env.DB, {
+        studentId: stuId,
+        studentUserId: existing.user_id,
+        rollNumber: nextRoll,
+        studentName: nextName,
+        studentYear: existing.year,
+        actorUserId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.userType,
+        category: 'ACCOUNT',
+        action: 'STUDENT_UPDATED',
+        summary: `Updated student ${changedFields.join(', ')}`,
+        details: { changedFields },
+      }).catch(() => {});
+    }
+
     const updated = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, sc.address, sc.emergency_contact, sc.email,
@@ -621,16 +680,30 @@ export async function handleStudentRoutes(
     const admin = await requireAuth(request, env, ['ADMIN']);
     const stuId = decodeURIComponent(stuMatch[1]);
     const existing = await env.DB.prepare(
-      'SELECT s.user_id, s.name, s.roll_number FROM students s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND u.is_active = 1'
+      'SELECT s.user_id, s.name, s.roll_number, s.year FROM students s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND u.is_active = 1'
     )
       .bind(stuId)
-      .first<{ user_id: string; name: string; roll_number: string }>();
+      .first<{ user_id: string; name: string; roll_number: string; year: number }>();
 
     if (!existing) throw new HttpError(404, 'Student not found.');
     await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(existing.user_id).run();
     await recordAdminAction(env.DB, admin.id, 'STUDENT_DELETED', existing.user_id, existing.name, {
       rollNumber: existing.roll_number,
     });
+    await recordStudentActivity(env.DB, {
+      studentId: stuId,
+      studentUserId: existing.user_id,
+      rollNumber: existing.roll_number,
+      studentName: existing.name,
+      studentYear: existing.year,
+      actorUserId: admin.id,
+      actorName: admin.name,
+      actorRole: 'ADMIN',
+      category: 'ACCOUNT',
+      action: 'STUDENT_DELETED',
+      summary: `Removed student account (${existing.roll_number})`,
+      details: { rollNumber: existing.roll_number },
+    }).catch(() => {});
     return json({ ok: true });
   }
 

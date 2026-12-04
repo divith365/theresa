@@ -14,6 +14,7 @@ import {
   normalizeIndianPhone,
   readJson,
   recordLoginLog,
+  recordStudentActivity,
   requireAuth,
   validatePinFormat,
 } from '../helpers';
@@ -80,6 +81,19 @@ export async function handleAuthRoutes(
     });
 
     const name = await getUserDisplayName(env.DB, user.id, user.user_type);
+    if (user.user_type === 'STUDENT') {
+      await recordStudentActivity(env.DB, {
+        studentUserId: user.id,
+        actorUserId: user.id,
+        actorName: name,
+        actorRole: 'STUDENT',
+        category: 'AUTH',
+        action: 'PIN_SET',
+        summary: 'Activated student account and set 4-digit PIN',
+        details: { phone },
+      }).catch(() => {});
+    }
+
     const { token, expiresAt } = await signSessionJwt(
       { id: user.id, userType: user.user_type, phone: user.phone },
       getJwtSecret(env)
@@ -187,6 +201,22 @@ export async function handleAuthRoutes(
           )
           .run();
 
+        if (user.user_type === 'STUDENT') {
+          const stuName = await getUserDisplayName(env.DB, user.id, 'STUDENT');
+          await recordStudentActivity(env.DB, {
+            studentUserId: user.id,
+            actorUserId: user.id,
+            actorName: stuName,
+            actorRole: 'STUDENT',
+            category: 'AUTH',
+            action: nowLocked ? 'ACCOUNT_LOCKED' : 'LOGIN_FAILED',
+            summary: nowLocked
+              ? 'Account locked after 3 failed PIN attempts'
+              : `Failed login attempt (${remaining} attempt${remaining === 1 ? '' : 's'} left)`,
+            details: { phone, failedAttempts: nextFailed },
+          }).catch(() => {});
+        }
+
         if (nowLocked) {
           throw new HttpError(403, 'Account locked after 3 failed PIN attempts. Contact admin.', 'LOCKED', {
             remainingAttempts: 0,
@@ -217,6 +247,19 @@ export async function handleAuthRoutes(
     });
 
     const name = await getUserDisplayName(env.DB, user.id, user.user_type);
+    if (user.user_type === 'STUDENT') {
+      await recordStudentActivity(env.DB, {
+        studentUserId: user.id,
+        actorUserId: user.id,
+        actorName: name,
+        actorRole: 'STUDENT',
+        category: 'AUTH',
+        action: 'LOGIN_SUCCESS',
+        summary: 'Signed in to student portal',
+        details: { phone },
+      }).catch(() => {});
+    }
+
     const { token, expiresAt } = await signSessionJwt(
       { id: user.id, userType: user.user_type, phone: user.phone },
       getJwtSecret(env)
@@ -265,6 +308,19 @@ export async function handleAuthRoutes(
       result: 'PIN_CHANGED',
       request,
     });
+
+    if (authed.userType === 'STUDENT') {
+      await recordStudentActivity(env.DB, {
+        studentUserId: authed.id,
+        actorUserId: authed.id,
+        actorName: authed.name,
+        actorRole: 'STUDENT',
+        category: 'AUTH',
+        action: 'PIN_CHANGED',
+        summary: 'Changed account 4-digit PIN',
+        details: { phone: authed.phone },
+      }).catch(() => {});
+    }
 
     return json({ ok: true });
   }

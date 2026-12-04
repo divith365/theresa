@@ -21,6 +21,8 @@ export const queryKeys = {
   marksChangeLogs: (filters?: Record<string, unknown>) => ['logs', 'marks-changes', filters ?? {}] as const,
   loginLogs: (filters?: Record<string, unknown>) => ['logs', 'logins', filters ?? {}] as const,
   adminActionLogs: ['logs', 'admin-actions'] as const,
+  studentActivityLogs: (filters?: Record<string, unknown>) =>
+    ['logs', 'student-activity', filters ?? {}] as const,
   notices: (params?: Record<string, unknown>) => ['notices', 'list', params ?? {}] as const,
   notice: (id: string) => ['notices', 'detail', id] as const,
   noticeReads: (id: string) => ['notices', 'reads', id] as const,
@@ -37,6 +39,7 @@ export const queryKeys = {
   adminWfhPermissions: ['attendance', 'admin', 'wfh-permissions'] as const,
   myFees: ['fees', 'me'] as const,
   adminFees: (filters?: Record<string, unknown>) => ['fees', 'admin', filters ?? {}] as const,
+  feeTargets: ['fees', 'targets'] as const,
 };
 
 export function useExamsAndSubjects(year = 1) {

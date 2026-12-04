@@ -241,6 +241,12 @@ export function StudentDetailPage() {
                   Reset PIN
                 </Button>
                 <Button
+                  variant="outline"
+                  onClick={() => navigate(`/admin/logs?tab=studentActivity&studentId=${encodeURIComponent(student.id)}`)}
+                >
+                  Activity Logs
+                </Button>
+                <Button
                   variant="danger"
                   leftIcon={<Trash2 className="h-4 w-4" />}
                   onClick={() => setConfirmAction('DELETE')}

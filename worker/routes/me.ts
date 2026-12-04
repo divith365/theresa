@@ -1,4 +1,4 @@
-import { json, readJson, requireAuth } from '../helpers';
+import { json, readJson, recordStudentActivity, requireAuth } from '../helpers';
 import { type Env, HttpError } from '../types';
 
 export async function handleMeRoutes(
@@ -280,6 +280,22 @@ export async function handleMeRoutes(
       .bind(stu.id, nextAddress, nextEmergency, nextEmail, new Date().toISOString())
       .run();
 
+    await recordStudentActivity(env.DB, {
+      studentId: stu.id,
+      studentUserId: authed.id,
+      actorUserId: authed.id,
+      actorName: authed.name,
+      actorRole: 'STUDENT',
+      category: 'PROFILE',
+      action: 'PROFILE_UPDATED',
+      summary: 'Updated profile contact details',
+      details: {
+        hasAddress: Boolean(nextAddress),
+        hasEmergencyContact: Boolean(nextEmergency),
+        hasEmail: Boolean(nextEmail),
+      },
+    }).catch(() => {});
+
     return handleMeRoutes('/api/v1/me/student-profile', 'GET', request, env);
   }
 
@@ -377,6 +393,20 @@ export async function handleMeRoutes(
         isAbsent: m.is_absent === 1,
       })),
     });
+  }
+
+  if (path === '/api/v1/me/marks-pdf-log' && method === 'POST') {
+    const authed = await requireAuth(request, env, ['STUDENT']);
+    await recordStudentActivity(env.DB, {
+      studentUserId: authed.id,
+      actorUserId: authed.id,
+      actorName: authed.name,
+      actorRole: 'STUDENT',
+      category: 'MARKS',
+      action: 'MARKS_PDF_DOWNLOADED',
+      summary: 'Downloaded official marks sheet PDF',
+    }).catch(() => {});
+    return json({ ok: true });
   }
 
   return null;

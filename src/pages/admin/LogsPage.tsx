@@ -5,6 +5,7 @@ import {
   Download,
   Eye,
   FileSpreadsheet,
+  GraduationCap,
   History,
   ShieldAlert,
   ShieldCheck,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
-import type { UploadLog } from '../../types';
+import type { StudentActivityCategory, UploadLog } from '../../types';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -22,7 +23,7 @@ import { useToast } from '../../context/ToastContext';
 import { formatIST, formatMarksValue } from '../../utils/date';
 import { downloadErrorReport } from '../../utils/excel';
 
-type LogTab = 'uploads' | 'marks' | 'logins' | 'actions';
+type LogTab = 'uploads' | 'marks' | 'logins' | 'actions' | 'studentActivity';
 type ClearScope = LogTab | 'all';
 
 const TAB_LABELS: Record<LogTab, string> = {
@@ -30,13 +31,26 @@ const TAB_LABELS: Record<LogTab, string> = {
   marks: 'Marks Edit Logs',
   logins: 'Login Logs',
   actions: 'Admin Action Logs',
+  studentActivity: 'Student Activity Logs',
+};
+
+const VALID_TABS = new Set<LogTab>(['uploads', 'marks', 'logins', 'actions', 'studentActivity']);
+
+const CATEGORY_TONE: Record<StudentActivityCategory, 'teal' | 'sky' | 'amber' | 'slate' | 'emerald' | 'rose'> = {
+  FEE: 'teal',
+  MARKS: 'sky',
+  NOTICE: 'amber',
+  PROFILE: 'slate',
+  AUTH: 'emerald',
+  ACCOUNT: 'slate',
 };
 
 export function LogsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
-  const initialTab = (searchParams.get('tab') as LogTab) || 'uploads';
+  const rawTab = searchParams.get('tab') as LogTab | null;
+  const initialTab: LogTab = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'uploads';
   const [tab, setTab] = useState<LogTab>(initialTab);
 
   // Clear confirmation state
@@ -56,9 +70,30 @@ export function LogsPage() {
   const [loginPhone, setLoginPhone] = useState('');
   const [loginDate, setLoginDate] = useState('');
 
+  const [studentCategory, setStudentCategory] = useState('ALL');
+  const [studentActorRole, setStudentActorRole] = useState('ALL');
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentDate, setStudentDate] = useState('');
+  const [selectedStudentId, setSelectedStudentId] = useState(
+    () => searchParams.get('studentId') || ''
+  );
+
   const switchTab = (next: LogTab) => {
     setTab(next);
-    setSearchParams({ tab: next }, { replace: true });
+    if (next === 'studentActivity' && selectedStudentId) {
+      setSearchParams({ tab: next, studentId: selectedStudentId }, { replace: true });
+    } else {
+      setSearchParams({ tab: next }, { replace: true });
+    }
+  };
+
+  const handleStudentFilterChange = (nextId: string) => {
+    setSelectedStudentId(nextId);
+    if (nextId) {
+      setSearchParams({ tab: 'studentActivity', studentId: nextId }, { replace: true });
+    } else {
+      setSearchParams({ tab: 'studentActivity' }, { replace: true });
+    }
   };
 
   const uploadsQuery = useQuery({
@@ -85,6 +120,32 @@ export function LogsPage() {
     enabled: tab === 'actions',
   });
 
+  const studentsListQuery = useQuery({
+    queryKey: queryKeys.students({ year: 1, sort: 'roll_asc', pageSize: 100 }),
+    queryFn: () => api.getStudents({ year: 1, sort: 'roll_asc', page: 1, pageSize: 100 }),
+    enabled: tab === 'studentActivity',
+    staleTime: 60 * 1000,
+  });
+
+  const studentActivityQuery = useQuery({
+    queryKey: queryKeys.studentActivityLogs({
+      category: studentCategory,
+      actorRole: studentActorRole,
+      studentId: selectedStudentId,
+      q: studentSearch,
+      date: studentDate,
+    }),
+    queryFn: () =>
+      api.getStudentActivityLogs({
+        category: studentCategory,
+        actorRole: studentActorRole,
+        studentId: selectedStudentId || undefined,
+        q: studentSearch,
+        date: studentDate,
+      }),
+    enabled: tab === 'studentActivity',
+  });
+
   const activeListLength =
     tab === 'uploads'
       ? (uploadsQuery.data?.length ?? 0)
@@ -92,14 +153,16 @@ export function LogsPage() {
         ? (marksLogsQuery.data?.length ?? 0)
         : tab === 'logins'
           ? (loginLogsQuery.data?.length ?? 0)
-          : (adminActionsQuery.data?.length ?? 0);
+          : tab === 'actions'
+            ? (adminActionsQuery.data?.length ?? 0)
+            : (studentActivityQuery.data?.length ?? 0);
 
   const handleConfirmClear = async () => {
     if (!clearScope) return;
     setClearing(true);
     try {
       const res = await api.clearLogs(clearScope);
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'logs'] });
+      void queryClient.invalidateQueries({ queryKey: ['logs'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminStats });
       if (res.deletedCount === 0) {
         showToast('No logs to clear.', 'info');
@@ -123,6 +186,7 @@ export function LogsPage() {
     { id: 'marks', label: 'Marks Edits', icon: History },
     { id: 'logins', label: 'Logins', icon: ShieldAlert },
     { id: 'actions', label: 'Admin Actions', icon: ShieldCheck },
+    { id: 'studentActivity', label: 'Student Activity', icon: GraduationCap },
   ];
 
   return (
@@ -427,6 +491,140 @@ export function LogsPage() {
             )}
           </div>
         )}
+
+        {/* STUDENT ACTIVITY LOGS */}
+        {tab === 'studentActivity' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+              <select
+                value={selectedStudentId}
+                onChange={(e) => handleStudentFilterChange(e.target.value)}
+                aria-label="Filter by student"
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              >
+                <option value="">All Students</option>
+                {(studentsListQuery.data?.items ?? []).map((stu) => (
+                  <option key={stu.id} value={stu.id}>
+                    {stu.rollNumber} · {stu.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="search"
+                value={studentSearch}
+                onChange={(e) => setStudentSearch(e.target.value)}
+                placeholder="Search roll no, actor, or details..."
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+              <select
+                value={studentCategory}
+                onChange={(e) => setStudentCategory(e.target.value)}
+                aria-label="Filter student activity category"
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              >
+                <option value="ALL">All Categories</option>
+                <option value="FEE">Fee Receipts & Targets</option>
+                <option value="MARKS">Marks Updates</option>
+                <option value="NOTICE">Notices</option>
+                <option value="PROFILE">Profile Updates</option>
+                <option value="AUTH">Logins & PIN</option>
+                <option value="ACCOUNT">Account Management</option>
+              </select>
+              <select
+                value={studentActorRole}
+                onChange={(e) => setStudentActorRole(e.target.value)}
+                aria-label="Filter activity actor role"
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              >
+                <option value="ALL">All Actors</option>
+                <option value="STUDENT">Student</option>
+                <option value="TEACHER">Teacher</option>
+                <option value="ADMIN">Admin</option>
+              </select>
+              <input
+                type="date"
+                value={studentDate}
+                onChange={(e) => setStudentDate(e.target.value)}
+                aria-label="Filter student activity date"
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+            </div>
+
+            {(selectedStudentId ||
+              studentCategory !== 'ALL' ||
+              studentActorRole !== 'ALL' ||
+              studentSearch ||
+              studentDate) && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudentCategory('ALL');
+                    setStudentActorRole('ALL');
+                    setStudentSearch('');
+                    setStudentDate('');
+                    handleStudentFilterChange('');
+                  }}
+                  className="text-xs font-semibold text-teal-700 hover:underline"
+                >
+                  Clear Filters
+                </button>
+              </div>
+            )}
+
+            {studentActivityQuery.isLoading ? (
+              <LoadingSkeleton rows={3} />
+            ) : studentActivityQuery.isError ? (
+              <ErrorBanner
+                message={
+                  studentActivityQuery.error instanceof ApiError
+                    ? studentActivityQuery.error.message
+                    : 'Failed to load student activity logs.'
+                }
+                onRetry={() => void studentActivityQuery.refetch()}
+              />
+            ) : !studentActivityQuery.data?.length ? (
+              <EmptyState
+                title="No student activity logged"
+                description="Student logins, fee uploads/verifications, marks updates, profile changes, and notice actions appear here."
+              />
+            ) : (
+              <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                {studentActivityQuery.data.map((item) => {
+                  const categoryTone =
+                    item.action === 'ACCOUNT_LOCKED' || item.action === 'LOGIN_FAILED' || item.action === 'FEE_RECEIPT_REJECTED'
+                      ? 'rose'
+                      : CATEGORY_TONE[item.category];
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-col justify-between gap-2 p-4 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">
+                            {item.rollNumber} · {item.studentName}
+                          </span>
+                          <span className="text-xs font-medium text-slate-500">
+                            Year {item.studentYear}
+                          </span>
+                        </div>
+                        <p className="text-sm text-slate-700">{item.summary}</p>
+                        <p className="text-xs text-slate-400">
+                          By {item.actorName} ({item.actorRole}) · {formatIST(item.createdAt)}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5 self-start sm:self-center">
+                        <Badge tone={categoryTone}>{item.category}</Badge>
+                        <Badge tone="slate">{item.action.replace(/_/g, ' ')}</Badge>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Upload Error Detail Modal */}
@@ -473,7 +671,7 @@ export function LogsPage() {
         title={clearScope === 'all' ? 'Clear All Audit & System Logs?' : `Clear ${clearScope ? TAB_LABELS[clearScope] : 'Logs'}?`}
         description={
           clearScope === 'all'
-            ? 'Permanently delete ALL Upload Logs, Marks Edit Logs, Login Logs, and Admin Action Logs? This cannot be undone.'
+            ? 'Permanently delete ALL Upload Logs, Marks Edit Logs, Login Logs, Admin Action Logs, and Student Activity Logs? This cannot be undone.'
             : clearScope
               ? `Permanently delete all ${TAB_LABELS[clearScope].toLowerCase()}? This cannot be undone.`
               : ''

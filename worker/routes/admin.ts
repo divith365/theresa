@@ -6,6 +6,7 @@ import {
   normalizeIndianPhone,
   readJson,
   recordAdminAction,
+  recordStudentActivity,
   requireAuth,
 } from '../helpers';
 import { type AccountStatus, type Env, HttpError, uid, type UserType } from '../types';
@@ -120,6 +121,17 @@ export async function handleAdminRoutes(
       .run();
 
     await recordAdminAction(env.DB, admin.id, 'PIN_RESET', target.id, target.name);
+    if (target.user_type === 'STUDENT') {
+      await recordStudentActivity(env.DB, {
+        studentUserId: target.id,
+        actorUserId: admin.id,
+        actorName: admin.name,
+        actorRole: 'ADMIN',
+        category: 'ACCOUNT',
+        action: 'PIN_RESET',
+        summary: 'Admin reset 4-digit PIN (account set to Pending PIN)',
+      }).catch(() => {});
+    }
     return json({ ok: true });
   }
 
@@ -129,14 +141,14 @@ export async function handleAdminRoutes(
     const admin = await requireAuth(request, env, ['ADMIN']);
     const targetId = decodeURIComponent(unlockMatch[1]);
     const target = await env.DB.prepare(
-      `SELECT u.id, u.pin_hash, u.status, COALESCE(t.name, s.name, 'User') AS name
+      `SELECT u.id, u.user_type, u.pin_hash, u.status, COALESCE(t.name, s.name, 'User') AS name
        FROM users u
        LEFT JOIN teachers t ON t.user_id = u.id
        LEFT JOIN students s ON s.user_id = u.id
        WHERE u.id = ? AND u.is_active = 1`
     )
       .bind(targetId)
-      .first<{ id: string; pin_hash: string | null; status: AccountStatus; name: string }>();
+      .first<{ id: string; user_type: UserType; pin_hash: string | null; status: AccountStatus; name: string }>();
 
     if (!target) throw new HttpError(404, 'User not found.');
     if (target.status !== 'LOCKED') throw new HttpError(400, 'Account is not locked.');
@@ -149,6 +161,17 @@ export async function handleAdminRoutes(
       .run();
 
     await recordAdminAction(env.DB, admin.id, 'UNLOCK', target.id, target.name);
+    if (target.user_type === 'STUDENT') {
+      await recordStudentActivity(env.DB, {
+        studentUserId: target.id,
+        actorUserId: admin.id,
+        actorName: admin.name,
+        actorRole: 'ADMIN',
+        category: 'ACCOUNT',
+        action: 'ACCOUNT_UNLOCKED',
+        summary: 'Admin unlocked student account',
+      }).catch(() => {});
+    }
     return json({ ok: true });
   }
 
@@ -761,6 +784,98 @@ export async function handleAdminRoutes(
     );
   }
 
+  if (path === '/api/v1/admin/logs/student-activity' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const url = new URL(request.url);
+    const category = url.searchParams.get('category') ?? 'ALL';
+    const actorRole = url.searchParams.get('actorRole') ?? 'ALL';
+    const studentId = (url.searchParams.get('studentId') ?? '').trim();
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    const date = (url.searchParams.get('date') ?? '').trim();
+
+    const conditions: string[] = [];
+    const bindings: unknown[] = [];
+
+    if (category && category !== 'ALL') {
+      conditions.push('category = ?');
+      bindings.push(category);
+    }
+    if (actorRole && actorRole !== 'ALL') {
+      conditions.push('actor_role = ?');
+      bindings.push(actorRole);
+    }
+    if (studentId) {
+      conditions.push('student_id = ?');
+      bindings.push(studentId);
+    }
+    if (q) {
+      conditions.push(
+        '(LOWER(student_name) LIKE ? OR LOWER(roll_number) LIKE ? OR LOWER(actor_name) LIKE ? OR LOWER(action) LIKE ? OR LOWER(summary) LIKE ?)'
+      );
+      const pat = `%${q}%`;
+      bindings.push(pat, pat, pat, pat, pat);
+    }
+
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const limit = date ? 500 : 300;
+    const rows = await env.DB.prepare(
+      `SELECT id, student_id, student_user_id, roll_number, student_name, student_year,
+              actor_user_id, actor_name, actor_role, category, action, summary, details, created_at
+       FROM student_activity_logs
+       ${whereSql}
+       ORDER BY created_at DESC
+       LIMIT ${limit}`
+    )
+      .bind(...bindings)
+      .all<{
+        id: string;
+        student_id: string;
+        student_user_id: string;
+        roll_number: string;
+        student_name: string;
+        student_year: number;
+        actor_user_id: string;
+        actor_name: string;
+        actor_role: UserType;
+        category: string;
+        action: string;
+        summary: string;
+        details: string;
+        created_at: string;
+      }>();
+
+    let items = rows.results.map((r) => {
+      let parsedDetails: Record<string, unknown> = {};
+      try {
+        parsedDetails = JSON.parse(r.details || '{}') as Record<string, unknown>;
+      } catch {
+        parsedDetails = {};
+      }
+      return {
+        id: r.id,
+        studentId: r.student_id,
+        studentUserId: r.student_user_id,
+        rollNumber: r.roll_number,
+        studentName: r.student_name,
+        studentYear: r.student_year,
+        actorUserId: r.actor_user_id,
+        actorName: r.actor_name,
+        actorRole: r.actor_role,
+        category: r.category,
+        action: r.action,
+        summary: r.summary,
+        details: parsedDetails,
+        createdAt: r.created_at,
+      };
+    });
+
+    if (date) {
+      items = items.filter((i) => getISTDateKey(i.createdAt) === date).slice(0, 300);
+    }
+
+    return json(items);
+  }
+
   if (path === '/api/v1/admin/logs/clear' && method === 'POST') {
     const admin = await requireAuth(request, env, ['ADMIN']);
     const body = await readJson<{ scope?: string }>(request);
@@ -771,12 +886,16 @@ export async function handleAdminRoutes(
       marks: ['marks_change_log'],
       logins: ['login_logs'],
       actions: ['admin_action_logs'],
-      all: ['upload_logs', 'marks_change_log', 'login_logs', 'admin_action_logs'],
+      studentActivity: ['student_activity_logs'],
+      all: ['upload_logs', 'marks_change_log', 'login_logs', 'admin_action_logs', 'student_activity_logs'],
     };
 
     const tables = scope ? TABLE_BY_SCOPE[scope] : undefined;
     if (!tables) {
-      throw new HttpError(400, "Scope must be 'uploads', 'marks', 'logins', 'actions', or 'all'.");
+      throw new HttpError(
+        400,
+        "Scope must be 'uploads', 'marks', 'logins', 'actions', 'studentActivity', or 'all'."
+      );
     }
 
     const results = await env.DB.batch(tables.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));

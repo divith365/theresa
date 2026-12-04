@@ -5,7 +5,7 @@ import {
   serveR2ObjectResponse,
   storeReceiptFileWithFallback,
 } from '../files';
-import { json, readJson, recordAdminAction, requireAuth } from '../helpers';
+import { json, readJson, recordAdminAction, recordStudentActivity, requireAuth } from '../helpers';
 import { assertStudentFeeEnabled, getAppModuleSettings, upsertAppSetting } from '../settings';
 import { type AttachmentType, type Env, HttpError, uid } from '../types';
 import { buildZipArchive, type ZipEntry } from '../zip';
@@ -440,6 +440,24 @@ export async function handleFeeRoutes(
       )
       .run();
 
+    await recordStudentActivity(env.DB, {
+      studentId: stu.id,
+      studentUserId: user.id,
+      actorUserId: user.id,
+      actorName: user.name,
+      actorRole: 'STUDENT',
+      category: 'FEE',
+      action: 'FEE_RECEIPT_UPLOADED',
+      summary: `Uploaded ${feeType === 'HOSTEL' ? `Hostel (${hostelMonth})` : 'College'} fee receipt`,
+      details: {
+        receiptId,
+        feeType,
+        hostelMonth,
+        paymentDate,
+        fileName: saved.attachmentName,
+      },
+    }).catch(() => {});
+
     const created = await env.DB.prepare(
       `SELECT ${FEE_RECEIPT_COLS}
        FROM student_fee_receipts WHERE id = ?`
@@ -458,10 +476,19 @@ export async function handleFeeRoutes(
     const id = decodeURIComponent(studentDeleteMatch[1]);
 
     const existing = await env.DB.prepare(
-      'SELECT id, user_id, status, receipt_r2_key FROM student_fee_receipts WHERE id = ?'
+      'SELECT id, student_id, user_id, fee_type, hostel_month, status, receipt_r2_key, receipt_name FROM student_fee_receipts WHERE id = ?'
     )
       .bind(id)
-      .first<{ id: string; user_id: string; status: FeeReceiptStatus; receipt_r2_key: string }>();
+      .first<{
+        id: string;
+        student_id: string;
+        user_id: string;
+        fee_type: FeeType;
+        hostel_month: string | null;
+        status: FeeReceiptStatus;
+        receipt_r2_key: string;
+        receipt_name: string;
+      }>();
 
     if (!existing) throw new HttpError(404, 'Receipt not found.');
     if (existing.user_id !== user.id) throw new HttpError(403, 'You can only remove your own receipts.');
@@ -473,6 +500,24 @@ export async function handleFeeRoutes(
     if (env.ATTACHMENTS && existing.receipt_r2_key) {
       await env.ATTACHMENTS.delete(existing.receipt_r2_key).catch(() => {});
     }
+
+    await recordStudentActivity(env.DB, {
+      studentId: existing.student_id,
+      studentUserId: user.id,
+      actorUserId: user.id,
+      actorName: user.name,
+      actorRole: 'STUDENT',
+      category: 'FEE',
+      action: 'FEE_RECEIPT_DELETED',
+      summary: `Removed ${existing.fee_type === 'HOSTEL' ? `Hostel (${existing.hostel_month})` : 'College'} fee receipt`,
+      details: {
+        receiptId: id,
+        feeType: existing.fee_type,
+        hostelMonth: existing.hostel_month,
+        fileName: existing.receipt_name,
+      },
+    }).catch(() => {});
+
     return json({ ok: true });
   }
 
@@ -531,9 +576,30 @@ export async function handleFeeRoutes(
       receiptType: row.receipt_type,
     });
 
+    const logReceiptDownload = async () => {
+      if (forceDownload && user.userType === 'STUDENT') {
+        await recordStudentActivity(env.DB, {
+          studentUserId: user.id,
+          actorUserId: user.id,
+          actorName: user.name,
+          actorRole: 'STUDENT',
+          category: 'FEE',
+          action: 'FEE_RECEIPT_DOWNLOADED',
+          summary: `Downloaded fee receipt: ${downloadFilename}`,
+          details: {
+            receiptId: id,
+            feeType: row.fee_type,
+            hostelMonth: row.hostel_month,
+            fileName: downloadFilename,
+          },
+        }).catch(() => {});
+      }
+    };
+
     if (row.receipt_r2_key && env.ATTACHMENTS) {
       const obj = await env.ATTACHMENTS.get(row.receipt_r2_key);
       if (obj) {
+        await logReceiptDownload();
         return serveR2ObjectResponse(obj, downloadFilename, fallbackMime, forceDownload);
       }
     }
@@ -541,6 +607,7 @@ export async function handleFeeRoutes(
     if (row.receipt_data) {
       const decoded = decodeDataUriBytes(row.receipt_data);
       if (decoded) {
+        await logReceiptDownload();
         const disposition = forceDownload ? 'attachment' : 'inline';
         return new Response(decoded.bytes, {
           status: 200,
@@ -950,10 +1017,46 @@ export async function handleFeeRoutes(
       }
     );
 
+    const feeLabel =
+      existing.fee_type === 'HOSTEL' && existing.hostel_month
+        ? `Hostel (${existing.hostel_month})`
+        : existing.fee_type === 'HOSTEL'
+          ? 'Hostel'
+          : 'College';
+    await recordStudentActivity(env.DB, {
+      studentId: existing.student_id,
+      studentUserId: existing.user_id,
+      actorUserId: admin.id,
+      actorName: admin.name,
+      actorRole: 'ADMIN',
+      category: 'FEE',
+      action: body.status === 'RECEIVED' ? 'FEE_RECEIPT_RECEIVED' : 'FEE_RECEIPT_REJECTED',
+      summary:
+        body.status === 'RECEIVED'
+          ? `Admin verified ${feeLabel} fee receipt: ₹${receivedAmount} received, ₹${balanceAmount} balance`
+          : `Admin declined ${feeLabel} fee receipt${adminComment ? `: ${adminComment}` : ''}`,
+      details: {
+        receiptId: id,
+        feeType: existing.fee_type,
+        hostelMonth: existing.hostel_month,
+        receivedAmount,
+        balanceAmount,
+        receivedDate,
+        adminComment,
+      },
+    }).catch(() => {});
+
     const updated = await env.DB.prepare('SELECT * FROM student_fee_receipts WHERE id = ?')
       .bind(id)
       .first<FeeReceiptDbRow>();
     return json(updated ? mapFeeReceipt(updated) : { ok: true });
+  }
+
+  // Admin: read year default College & Hostel fees
+  if (path === '/api/v1/admin/fees/targets' && method === 'GET') {
+    await requireAuth(request, env, ['ADMIN']);
+    const defaults = await getYearDefaultFees(env.DB);
+    return json(defaults);
   }
 
   // Admin: set year default or student-specific Total Fee (Annual College or Monthly Hostel)
@@ -1035,6 +1138,19 @@ export async function handleFeeRoutes(
         `${stu.roll_number} ${stu.name}`,
         { scope: 'student', feeType: body.feeType, totalFee: amount }
       );
+
+      await recordStudentActivity(env.DB, {
+        studentId: stu.id,
+        studentUserId: stu.user_id,
+        actorUserId: admin.id,
+        actorName: admin.name,
+        actorRole: 'ADMIN',
+        category: 'FEE',
+        action: 'FEE_TARGET_UPDATED',
+        summary: `Admin set ${body.feeType === 'HOSTEL' ? 'Hostel' : 'College'} fee target to ${amount !== null ? `₹${amount}` : 'year default'}`,
+        details: { feeType: body.feeType, totalFee: amount },
+      }).catch(() => {});
+
       return json({ ok: true, totalFee: amount });
     }
 
@@ -1047,7 +1163,8 @@ export async function handleFeeRoutes(
     const admin = await requireAuth(request, env, ['ADMIN']);
     const id = decodeURIComponent(adminDeleteMatch[1]);
     const existing = await env.DB.prepare(
-      `SELECT r.id, r.receipt_r2_key, r.fee_type, s.name AS student_name, s.roll_number
+      `SELECT r.id, r.student_id, r.user_id, r.receipt_r2_key, r.fee_type, r.hostel_month,
+              s.name AS student_name, s.roll_number
        FROM student_fee_receipts r
        JOIN students s ON s.id = r.student_id
        WHERE r.id = ?`
@@ -1055,8 +1172,11 @@ export async function handleFeeRoutes(
       .bind(id)
       .first<{
         id: string;
+        student_id: string;
+        user_id: string;
         receipt_r2_key: string;
         fee_type: FeeType;
+        hostel_month: string | null;
         student_name: string;
         roll_number: string;
       }>();
@@ -1076,6 +1196,22 @@ export async function handleFeeRoutes(
       `${existing.roll_number} ${existing.student_name}`,
       { receiptId: id, feeType: existing.fee_type }
     );
+
+    await recordStudentActivity(env.DB, {
+      studentId: existing.student_id,
+      studentUserId: existing.user_id,
+      actorUserId: admin.id,
+      actorName: admin.name,
+      actorRole: 'ADMIN',
+      category: 'FEE',
+      action: 'FEE_RECEIPT_DELETED',
+      summary: `Admin deleted ${existing.fee_type === 'HOSTEL' ? `Hostel (${existing.hostel_month})` : 'College'} fee receipt`,
+      details: {
+        receiptId: id,
+        feeType: existing.fee_type,
+        hostelMonth: existing.hostel_month,
+      },
+    }).catch(() => {});
 
     return json({ ok: true });
   }

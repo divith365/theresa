@@ -37,6 +37,7 @@ import {
   type NoticeRecord,
   type PaginatedResult,
   type RoleLabel,
+  type StudentActivityLog,
   type StudentBulkPreview,
   type StudentBulkPreviewRow,
   type StudentFeeReceipt,
@@ -1951,8 +1952,43 @@ export async function apiGetAdminActionLogs(): Promise<AdminActionLog[]> {
   return [...db.adminActionLogs].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
+export async function apiGetStudentActivityLogs(filters?: {
+  category?: string;
+  actorRole?: string;
+  q?: string;
+  date?: string;
+  studentId?: string;
+}): Promise<StudentActivityLog[]> {
+  const { db } = requireSession(['ADMIN']);
+  let list = [...(db.studentActivityLogs ?? [])];
+  if (filters?.category && filters.category !== 'ALL') {
+    list = list.filter((l) => l.category === filters.category);
+  }
+  if (filters?.actorRole && filters.actorRole !== 'ALL') {
+    list = list.filter((l) => l.actorRole === filters.actorRole);
+  }
+  if (filters?.studentId) {
+    list = list.filter((l) => l.studentId === filters.studentId);
+  }
+  if (filters?.q?.trim()) {
+    const q = filters.q.trim().toLowerCase();
+    list = list.filter(
+      (l) =>
+        l.studentName.toLowerCase().includes(q) ||
+        l.rollNumber.toLowerCase().includes(q) ||
+        l.actorName.toLowerCase().includes(q) ||
+        l.action.toLowerCase().includes(q) ||
+        l.summary.toLowerCase().includes(q)
+    );
+  }
+  if (filters?.date) {
+    list = list.filter((l) => getISTDateKey(l.createdAt) === filters.date);
+  }
+  return list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
 export async function apiClearLogs(
-  scope: 'uploads' | 'marks' | 'logins' | 'actions' | 'all'
+  scope: 'uploads' | 'marks' | 'logins' | 'actions' | 'studentActivity' | 'all'
 ): Promise<{ deletedCount: number }> {
   const { db, session } = requireSession(['ADMIN']);
   let deletedCount = 0;
@@ -1972,6 +2008,11 @@ export async function apiClearLogs(
   if (scope === 'actions' || scope === 'all') {
     deletedCount += db.adminActionLogs.length;
     db.adminActionLogs = [];
+  }
+  if (scope === 'studentActivity' || scope === 'all') {
+    const list = db.studentActivityLogs ?? [];
+    deletedCount += list.length;
+    db.studentActivityLogs = [];
   }
 
   if (scope !== 'actions' && scope !== 'all' && deletedCount > 0) {
@@ -3826,6 +3867,38 @@ export async function apiDownloadFeeReceiptsZip(filters: AdminFeeFilterParams): 
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+export async function apiGetFeeTargets(): Promise<{
+  college: Record<number, number | null>;
+  hostel: Record<number, number | null>;
+}> {
+  requireSession(['ADMIN']);
+  return loadMockFeeTargets().yearDefaults;
+}
+
+export async function apiLogMarksPdfDownload(): Promise<void> {
+  const { db, session } = requireSession(['STUDENT']);
+  const stu = db.students.find((s) => s.userId === session.userId);
+  if (!stu) return;
+  db.studentActivityLogs = db.studentActivityLogs ?? [];
+  db.studentActivityLogs.unshift({
+    id: uid('sal'),
+    studentId: stu.id,
+    studentUserId: session.userId,
+    rollNumber: stu.rollNumber,
+    studentName: stu.name,
+    studentYear: stu.year,
+    actorUserId: session.userId,
+    actorName: session.name,
+    actorRole: 'STUDENT',
+    category: 'MARKS',
+    action: 'MARKS_PDF_DOWNLOADED',
+    summary: 'Downloaded official marks sheet PDF',
+    details: {},
+    createdAt: new Date().toISOString(),
+  });
+  saveDb(db);
 }
 
 

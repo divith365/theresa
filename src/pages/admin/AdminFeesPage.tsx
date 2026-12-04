@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
@@ -67,6 +68,7 @@ function FeeStatusBadge({ status }: { status: FeeReceiptStatus }) {
 }
 
 export function AdminFeesPage() {
+  const navigate = useNavigate();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
   const todayIST = getISTDateKey(new Date().toISOString());
@@ -107,12 +109,8 @@ export function AdminFeesPage() {
   const [deleteTarget, setDeleteTarget] = useState<AdminFeeReceiptRow | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  // Set Total Fee Modal (year default or specific student)
-  const [targetModal, setTargetModal] = useState<{
-    scope: 'year' | 'student';
-    year: number;
-    student?: AdminStudentFeeBalanceRow;
-  } | null>(null);
+  // Set Student-Specific Total Fee Modal
+  const [targetModal, setTargetModal] = useState<AdminStudentFeeBalanceRow | null>(null);
   const [targetFeeInput, setTargetFeeInput] = useState('');
   const [savingTarget, setSavingTarget] = useState(false);
 
@@ -246,18 +244,8 @@ export function AdminFeesPage() {
     }
   };
 
-  const openYearTargetModal = () => {
-    const yr = typeof yearFilter === 'number' ? yearFilter : 1;
-    const currentDef =
-      feeType === 'COLLEGE'
-        ? data?.yearDefaults.college[yr]
-        : data?.yearDefaults.hostel[yr];
-    setTargetModal({ scope: 'year', year: yr });
-    setTargetFeeInput(currentDef !== null && currentDef !== undefined ? String(currentDef) : '');
-  };
-
   const openStudentTargetModal = (stu: AdminStudentFeeBalanceRow) => {
-    setTargetModal({ scope: 'student', year: stu.year, student: stu });
+    setTargetModal(stu);
     setTargetFeeInput(stu.totalFee !== null ? String(stu.totalFee) : '');
   };
 
@@ -273,15 +261,15 @@ export function AdminFeesPage() {
     setSavingTarget(true);
     try {
       await api.updateFeeTarget({
-        scope: targetModal.scope,
+        scope: 'student',
         feeType,
         year: targetModal.year,
-        studentId: targetModal.student?.studentId,
+        studentId: targetModal.studentId,
         totalFee: parsed,
       });
       void queryClient.invalidateQueries({ queryKey: ['fees'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
-      showToast('Fee amount target saved.');
+      showToast('Student fee target saved.');
       setTargetModal(null);
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : 'Failed to save fee target.', 'error');
@@ -355,46 +343,39 @@ export function AdminFeesPage() {
           ))}
         </div>
 
-        {/* Summary & Controls Strip */}
+        {/* Summary Strip */}
         {data && (
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3">
-              <p className="text-[11px] font-semibold text-amber-800">Pending Receipts</p>
-              <p className="mt-0.5 text-lg font-bold text-amber-900 tabular-nums">
-                {data.summary.pendingCount}
-              </p>
+          <div className="space-y-2">
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3">
+                <p className="text-[11px] font-semibold text-amber-800">Pending Receipts</p>
+                <p className="mt-0.5 text-lg font-bold text-amber-900 tabular-nums">
+                  {data.summary.pendingCount}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
+                <p className="text-[11px] font-semibold text-emerald-800">Received (Filtered)</p>
+                <p className="mt-0.5 text-lg font-bold text-emerald-900 tabular-nums">
+                  {formatINR(data.summary.totalReceivedAmount)}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-3">
+                <p className="text-[11px] font-semibold text-slate-500">Total Balance Due</p>
+                <p className="mt-0.5 text-lg font-bold text-slate-900 tabular-nums">
+                  {formatINR(data.summary.totalPendingBalance)}
+                </p>
+              </div>
             </div>
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
-              <p className="text-[11px] font-semibold text-emerald-800">Received (Filtered)</p>
-              <p className="mt-0.5 text-lg font-bold text-emerald-900 tabular-nums">
-                {formatINR(data.summary.totalReceivedAmount)}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-3">
-              <p className="text-[11px] font-semibold text-slate-500">Total Balance Due</p>
-              <p className="mt-0.5 text-lg font-bold text-slate-900 tabular-nums">
-                {formatINR(data.summary.totalPendingBalance)}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={openYearTargetModal}
-              className="flex flex-col justify-between rounded-2xl border border-teal-200 bg-teal-50/60 p-3 text-left transition-colors hover:bg-teal-50"
-            >
-              <span className="flex items-center justify-between text-[11px] font-semibold text-teal-800">
-                <span>{feeType === 'COLLEGE' ? 'Year College Fee' : 'Monthly Hostel Fee'}</span>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => navigate('/admin/settings')}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 hover:underline"
+              >
                 <Settings2 className="h-3.5 w-3.5" />
-              </span>
-              <span className="mt-0.5 text-xs font-bold text-teal-900">
-                {typeof yearFilter === 'number'
-                  ? `BSc ${yearFilter}: ${formatINR(
-                      feeType === 'COLLEGE'
-                        ? data.yearDefaults.college[yearFilter]
-                        : data.yearDefaults.hostel[yearFilter]
-                    )}`
-                  : 'Set Year 1–4 Target'}
-              </span>
-            </button>
+                <span>Configure College &amp; Hostel Fee Defaults in Portal Settings</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -441,20 +422,54 @@ export function AdminFeesPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+          {/* Search (+ aligned Hostel Month when Hostel tab active) */}
+          <div
+            className={`grid gap-2 ${
+              feeType === 'HOSTEL' ? 'grid-cols-1 sm:grid-cols-2 sm:items-end' : 'grid-cols-1'
+            }`}
+          >
             <input
               type="search"
               value={searchQ}
               onChange={(e) => setSearchQ(e.target.value)}
               placeholder="Search name or roll no..."
-              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
+              className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
             />
 
+            {feeType === 'HOSTEL' && (
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="admin-hostel-month" className="text-[11px] font-semibold text-slate-600">
+                    Hostel Month <span className="font-normal text-slate-400">(e.g. 2026-12)</span>
+                  </label>
+                  {hostelMonth && (
+                    <button
+                      type="button"
+                      onClick={() => setHostelMonth('')}
+                      className="text-[11px] font-semibold text-teal-700 hover:underline"
+                    >
+                      Clear Month
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="admin-hostel-month"
+                  type="month"
+                  value={hostelMonth}
+                  onChange={(e) => setHostelMonth(e.target.value)}
+                  className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Pending Verification + Sort in single line next-to-next */}
+          <div className="grid grid-cols-2 gap-2">
             <select
               aria-label="Filter receipt status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'ALL' | FeeReceiptStatus)}
-              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800"
+              className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800"
             >
               <option value="PENDING">Pending Verification</option>
               <option value="ALL">All Statuses</option>
@@ -466,7 +481,7 @@ export function AdminFeesPage() {
               aria-label="Sort receipts and balances"
               value={sort}
               onChange={(e) => setSort(e.target.value as SortOption)}
-              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800"
+              className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800"
             >
               <option value="newest">Sort: Newest First</option>
               <option value="oldest">Sort: Oldest First</option>
@@ -474,49 +489,52 @@ export function AdminFeesPage() {
               <option value="balance_asc">Sort: Balance Low → High</option>
               <option value="received_desc">Sort: Paid High → Low</option>
             </select>
-
-            <input
-              type="date"
-              aria-label="Filter from date"
-              title="From date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-800"
-            />
-
-            <input
-              type="date"
-              aria-label="Filter to date"
-              title="To date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-800"
-            />
           </div>
 
-          {feeType === 'HOSTEL' && (
-            <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5">
-              <label htmlFor="admin-hostel-month" className="text-xs font-semibold text-slate-600">
-                Hostel Month:
+          {/* Start Date & End Date next-to-next with sample dates */}
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="fee-start-date" className="text-[11px] font-semibold text-slate-600">
+                Start Date <span className="font-normal text-slate-400">(e.g. 2026-12-01)</span>
               </label>
               <input
-                id="admin-hostel-month"
-                type="month"
-                value={hostelMonth}
-                onChange={(e) => setHostelMonth(e.target.value)}
-                className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                id="fee-start-date"
+                type="date"
+                aria-label="Filter from date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-800"
               />
-              {hostelMonth && (
-                <button
-                  type="button"
-                  onClick={() => setHostelMonth('')}
-                  className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200"
-                >
-                  Clear Month (Show All)
-                </button>
-              )}
             </div>
-          )}
+
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-1">
+                <label htmlFor="fee-end-date" className="text-[11px] font-semibold text-slate-600">
+                  End Date <span className="font-normal text-slate-400">(e.g. 2026-12-31)</span>
+                </label>
+                {(startDate || endDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStartDate('');
+                      setEndDate('');
+                    }}
+                    className="text-[11px] font-semibold text-teal-700 hover:underline"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <input
+                id="fee-end-date"
+                type="date"
+                aria-label="Filter to date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-800"
+              />
+            </div>
+          </div>
         </section>
 
         {/* Content List */}
@@ -877,55 +895,20 @@ export function AdminFeesPage() {
         )}
       </Modal>
 
-      {/* Set Total Fee Modal (Year Default or Per Student) */}
+      {/* Set Student-Specific Total Fee Modal */}
       <Modal
         open={targetModal !== null}
         onClose={() => setTargetModal(null)}
-        title={
-          targetModal?.scope === 'student'
-            ? `Set ${feeType === 'COLLEGE' ? 'College' : 'Monthly Hostel'} Fee`
-            : `Set BSc ${targetModal?.year ?? 1} ${feeType === 'COLLEGE' ? 'Annual College' : 'Monthly Hostel'} Fee`
-        }
+        title={`Set ${feeType === 'COLLEGE' ? 'College' : 'Monthly Hostel'} Fee`}
         subtitle={
-          targetModal?.student
-            ? `${targetModal.student.rollNumber} · ${targetModal.student.name}`
-            : 'Applies as default for students in this year without a custom override'
+          targetModal
+            ? `${targetModal.rollNumber} · ${targetModal.name} (BSc ${targetModal.year})`
+            : undefined
         }
         maxWidthClass="max-w-sm"
       >
         {targetModal && (
           <form onSubmit={(e) => void handleSaveTarget(e)} className="space-y-4">
-            {targetModal.scope === 'year' && (
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-slate-700">BSc Year</label>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {[1, 2, 3, 4].map((yr) => (
-                    <button
-                      key={yr}
-                      type="button"
-                      onClick={() => {
-                        const existing =
-                          feeType === 'COLLEGE'
-                            ? data?.yearDefaults.college[yr]
-                            : data?.yearDefaults.hostel[yr];
-                        setTargetModal({ scope: 'year', year: yr });
-                        setTargetFeeInput(
-                          existing !== null && existing !== undefined ? String(existing) : ''
-                        );
-                      }}
-                      className={`min-h-[38px] rounded-xl border text-xs font-semibold ${
-                        targetModal.year === yr
-                          ? 'border-teal-700 bg-teal-700 text-white'
-                          : 'border-slate-200 bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      BSc {yr}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
             <Input
               label={feeType === 'COLLEGE' ? 'Total Annual College Fee (₹)' : 'Monthly Hostel Fee (₹)'}
               type="number"
@@ -933,7 +916,7 @@ export function AdminFeesPage() {
               step="0.01"
               value={targetFeeInput}
               onChange={(e) => setTargetFeeInput(e.target.value)}
-              placeholder="Leave blank to clear target"
+              placeholder="Leave blank to use year default"
               hint="Used to auto-calculate remaining student balance on receipt approval"
             />
 

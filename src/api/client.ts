@@ -30,6 +30,7 @@ import type {
   NoticeRecord,
   PaginatedResult,
   RoleLabel,
+  StudentActivityLog,
   StudentBulkPreview,
   StudentFeeReceipt,
   StudentFeesResponse,
@@ -443,6 +444,11 @@ export const api = {
           marks: Array<{ subjectId: string; examId: string; marksObtained: number | null; isAbsent: boolean }>;
         }>('/api/v1/me/marks'),
 
+  logMarksPdfDownload: (): Promise<void> =>
+    USE_MOCK
+      ? runMock(() => mock.apiLogMarksPdfDownload())
+      : http<void>('/api/v1/me/marks-pdf-log', { method: 'POST' }),
+
   // Admin logs
   getUploadLogs: (filters?: { type?: string; user?: string; date?: string }): Promise<UploadLog[]> => {
     if (USE_MOCK) return runMock(() => mock.apiGetUploadLogs(filters));
@@ -475,8 +481,25 @@ export const api = {
       ? runMock(() => mock.apiGetAdminActionLogs())
       : http<AdminActionLog[]>('/api/v1/admin/logs/actions'),
 
+  getStudentActivityLogs: (filters?: {
+    category?: string;
+    actorRole?: string;
+    q?: string;
+    date?: string;
+    studentId?: string;
+  }): Promise<StudentActivityLog[]> => {
+    if (USE_MOCK) return runMock(() => mock.apiGetStudentActivityLogs(filters));
+    const qs = new URLSearchParams();
+    if (filters?.category) qs.set('category', filters.category);
+    if (filters?.actorRole) qs.set('actorRole', filters.actorRole);
+    if (filters?.q) qs.set('q', filters.q);
+    if (filters?.date) qs.set('date', filters.date);
+    if (filters?.studentId) qs.set('studentId', filters.studentId);
+    return http<StudentActivityLog[]>(`/api/v1/admin/logs/student-activity?${qs.toString()}`);
+  },
+
   clearLogs: (
-    scope: 'uploads' | 'marks' | 'logins' | 'actions' | 'all'
+    scope: 'uploads' | 'marks' | 'logins' | 'actions' | 'studentActivity' | 'all'
   ): Promise<{ deletedCount: number }> =>
     USE_MOCK
       ? runMock(() => mock.apiClearLogs(scope))
@@ -963,6 +986,16 @@ export const api = {
           method: 'POST',
           body: JSON.stringify(input),
         }),
+
+  getFeeTargets: (): Promise<{
+    college: Record<number, number | null>;
+    hostel: Record<number, number | null>;
+  }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetFeeTargets())
+      : http<{ college: Record<number, number | null>; hostel: Record<number, number | null> }>(
+          '/api/v1/admin/fees/targets'
+        ),
 
   updateFeeTarget: (input: {
     scope: 'year' | 'student';

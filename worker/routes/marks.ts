@@ -138,10 +138,38 @@ export async function handleMarksRoutes(
       throw new HttpError(400, 'examId and edits array are required.');
     }
 
-    const exam = await env.DB.prepare('SELECT id, max_marks FROM exams WHERE id = ?')
+    const exam = await env.DB.prepare('SELECT id, name, max_marks FROM exams WHERE id = ?')
       .bind(body.examId)
-      .first<{ id: string; max_marks: number }>();
+      .first<{ id: string; name: string; max_marks: number }>();
     if (!exam) throw new HttpError(404, 'Exam not found.');
+
+    const studentIds = [...new Set(body.edits.map((e) => e.studentId))];
+    const subjectIds = [...new Set(body.edits.map((e) => e.subjectId))];
+    const studentMap = new Map<
+      string,
+      { id: string; user_id: string; roll_number: string; name: string; year: number }
+    >();
+    const subjectMap = new Map<string, string>();
+
+    if (studentIds.length > 0 && subjectIds.length > 0) {
+      const [stuRes, subRes] = await Promise.all([
+        env.DB.prepare(
+          `SELECT id, user_id, roll_number, name, year FROM students WHERE id IN (${studentIds.map(() => '?').join(', ')})`
+        )
+          .bind(...studentIds)
+          .all<{ id: string; user_id: string; roll_number: string; name: string; year: number }>(),
+        env.DB.prepare(
+          `SELECT id, name FROM subjects WHERE id IN (${subjectIds.map(() => '?').join(', ')})`
+        )
+          .bind(...subjectIds)
+          .all<{ id: string; name: string }>(),
+      ]);
+      for (const s of stuRes.results) studentMap.set(s.id, s);
+      for (const sub of subRes.results) subjectMap.set(sub.id, sub.name);
+    }
+
+    const fmtMark = (val: number | null, abs: boolean) =>
+      abs ? 'AB' : val === null ? '—' : String(val);
 
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [];
@@ -195,6 +223,42 @@ export async function handleMarksRoutes(
           now
         )
       );
+
+      const stu = studentMap.get(edit.studentId);
+      const subjectName = subjectMap.get(edit.subjectId) ?? 'Subject';
+      if (stu) {
+        stmts.push(
+          env.DB.prepare(
+            `INSERT INTO student_activity_logs (
+              id, student_id, student_user_id, roll_number, student_name, student_year,
+              actor_user_id, actor_name, actor_role, category, action, summary, details, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'MARKS', 'MARKS_UPDATED', ?, ?, ?)`
+          ).bind(
+            uid('sal'),
+            stu.id,
+            stu.user_id,
+            stu.roll_number,
+            stu.name,
+            stu.year,
+            actor.id,
+            actor.name,
+            actor.userType,
+            `Updated ${subjectName} (${exam.name}) marks: ${fmtMark(oldVal, oldAbs)} → ${fmtMark(newVal, newAbs)}`,
+            JSON.stringify({
+              examId: body.examId,
+              examName: exam.name,
+              subjectId: edit.subjectId,
+              subjectName,
+              oldValue: oldVal,
+              oldAbsent: oldAbs,
+              newValue: newVal,
+              newAbsent: newAbs,
+            }),
+            now
+          )
+        );
+      }
+
       updatedCount += 1;
     }
 
@@ -359,10 +423,12 @@ export async function handleMarksRoutes(
       fileName: string;
       year: number;
       examId: string;
+      examName?: string;
       totalRows: number;
       newEntries: Array<{
         studentId: string;
         subjectId: string;
+        subjectName?: string;
         oldValue: number | null;
         oldAbsent: boolean;
         newValue: number | null;
@@ -371,6 +437,7 @@ export async function handleMarksRoutes(
       updates: Array<{
         studentId: string;
         subjectId: string;
+        subjectName?: string;
         oldValue: number | null;
         oldAbsent: boolean;
         newValue: number | null;
@@ -379,19 +446,24 @@ export async function handleMarksRoutes(
       errors: Array<{ rowNumber: number; field: string; identifier?: string; reason: string }>;
     };
 
-    const existingMarksRes = await env.DB.prepare(
-      'SELECT id, student_id, subject_id FROM marks WHERE exam_id = ?'
-    )
-      .bind(preview.examId)
-      .all<{ id: string; student_id: string; subject_id: string }>();
+    const [existingMarksRes, studentsRes] = await Promise.all([
+      env.DB.prepare('SELECT id, student_id, subject_id FROM marks WHERE exam_id = ?')
+        .bind(preview.examId)
+        .all<{ id: string; student_id: string; subject_id: string }>(),
+      env.DB.prepare('SELECT id, user_id, roll_number, name, year FROM students WHERE year = ?')
+        .bind(preview.year)
+        .all<{ id: string; user_id: string; roll_number: string; name: string; year: number }>(),
+    ]);
     const existingIdByKey = new Map(
       existingMarksRes.results.map((m) => [`${m.student_id}:${m.subject_id}`, m.id])
     );
+    const studentById = new Map(studentsRes.results.map((s) => [s.id, s]));
 
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [];
     let added = 0;
     let updated = 0;
+    const subjectsByStudent = new Map<string, string[]>();
 
     for (const ch of [...preview.newEntries, ...preview.updates]) {
       const existingId = existingIdByKey.get(`${ch.studentId}:${ch.subjectId}`);
@@ -439,9 +511,45 @@ export async function handleMarksRoutes(
           now
         )
       );
+
+      const subList = subjectsByStudent.get(ch.studentId) ?? [];
+      subList.push(ch.subjectName ?? ch.subjectId);
+      subjectsByStudent.set(ch.studentId, subList);
     }
 
     const uploadLogId = uid('upl');
+    for (const [studentId, subjects] of subjectsByStudent.entries()) {
+      const stu = studentById.get(studentId);
+      if (!stu) continue;
+      stmts.push(
+        env.DB.prepare(
+          `INSERT INTO student_activity_logs (
+            id, student_id, student_user_id, roll_number, student_name, student_year,
+            actor_user_id, actor_name, actor_role, category, action, summary, details, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'MARKS', 'MARKS_BULK_UPDATED', ?, ?, ?)`
+        ).bind(
+          uid('sal'),
+          stu.id,
+          stu.user_id,
+          stu.roll_number,
+          stu.name,
+          stu.year,
+          actor.id,
+          actor.name,
+          actor.userType,
+          `Updated ${subjects.length} subject mark${subjects.length === 1 ? '' : 's'} in ${preview.examName ?? 'exam'} via Excel upload`,
+          JSON.stringify({
+            examId: preview.examId,
+            examName: preview.examName ?? null,
+            fileName: preview.fileName,
+            uploadLogId,
+            subjects,
+          }),
+          now
+        )
+      );
+    }
+
     stmts.push(
       env.DB.prepare(
         "INSERT INTO upload_logs (id, upload_type, uploaded_by, uploaded_at, file_name, year, exam_id, rows_total, rows_added, rows_updated, rows_failed, result_summary) VALUES (?, 'MARKS', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"

@@ -45,6 +45,7 @@ export function StudentMarksPage() {
           role: 'Student',
         },
       });
+      void api.logMarksPdfDownload().catch(() => {});
       showToast('Marks sheet PDF downloaded.', 'success');
     } catch {
       showToast('Failed to generate marks PDF.', 'error');

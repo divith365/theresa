@@ -10,11 +10,14 @@ import {
   Home,
   IndianRupee,
   MapPin,
+  Tags,
   Users,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
+import { FeeSettingsCard } from '../../components/settings/FeeSettingsCard';
+import { TeacherRolesCard } from '../../components/settings/TeacherRolesCard';
 import { Badge } from '../../components/ui/Badge';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useToast } from '../../context/ToastContext';
@@ -219,7 +222,7 @@ export function AdminSettingsPage() {
   return (
     <AppShell
       title="Portal Settings"
-      subtitle="Separate controls for Faculty & Student portals"
+      subtitle="Modules, fee settings & teacher roles in one place"
       showBack
       backTo="/admin"
     >
@@ -241,6 +244,26 @@ export function AdminSettingsPage() {
             {renderSection('Student Portal Modules', GraduationCap, STUDENT_MODULES)}
           </>
         )}
+
+        <section className="space-y-2.5">
+          <div className="flex items-center gap-2">
+            <IndianRupee className="h-4 w-4 text-teal-700" />
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Fee Settings (College &amp; Hostel)
+            </h2>
+          </div>
+          <FeeSettingsCard />
+        </section>
+
+        <section className="space-y-2.5">
+          <div className="flex items-center gap-2">
+            <Tags className="h-4 w-4 text-teal-700" />
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Teacher Role Settings
+            </h2>
+          </div>
+          <TeacherRolesCard />
+        </section>
       </div>
     </AppShell>
   );

@@ -157,6 +157,78 @@ export async function recordAdminAction(
     .run();
 }
 
+export type StudentActivityCategory = 'FEE' | 'MARKS' | 'NOTICE' | 'PROFILE' | 'AUTH' | 'ACCOUNT';
+
+export async function recordStudentActivity(
+  db: D1Database,
+  params: {
+    studentId?: string;
+    studentUserId?: string;
+    rollNumber?: string;
+    studentName?: string;
+    studentYear?: number;
+    actorUserId: string;
+    actorName: string;
+    actorRole: UserType;
+    category: StudentActivityCategory;
+    action: string;
+    summary: string;
+    details?: Record<string, unknown>;
+  }
+): Promise<void> {
+  let studentId = params.studentId;
+  let studentUserId = params.studentUserId;
+  let rollNumber = params.rollNumber;
+  let studentName = params.studentName;
+  let studentYear = params.studentYear;
+
+  if (!studentId || !studentUserId || !rollNumber || !studentName || studentYear === undefined) {
+    const row = studentId
+      ? await db
+          .prepare('SELECT id, user_id, roll_number, name, year FROM students WHERE id = ?')
+          .bind(studentId)
+          .first<{ id: string; user_id: string; roll_number: string; name: string; year: number }>()
+      : studentUserId
+        ? await db
+            .prepare('SELECT id, user_id, roll_number, name, year FROM students WHERE user_id = ?')
+            .bind(studentUserId)
+            .first<{ id: string; user_id: string; roll_number: string; name: string; year: number }>()
+        : null;
+
+    if (!row) return;
+    studentId = row.id;
+    studentUserId = row.user_id;
+    rollNumber = row.roll_number;
+    studentName = row.name;
+    studentYear = row.year;
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO student_activity_logs (
+        id, student_id, student_user_id, roll_number, student_name, student_year,
+        actor_user_id, actor_name, actor_role, category, action, summary, details, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      uid('sal'),
+      studentId,
+      studentUserId,
+      rollNumber,
+      studentName,
+      studentYear,
+      params.actorUserId,
+      params.actorName,
+      params.actorRole,
+      params.category,
+      params.action,
+      params.summary,
+      JSON.stringify(params.details ?? {}),
+      new Date().toISOString()
+    )
+    .run();
+}
+
 export async function enforceLoginRateLimit(db: D1Database, request: Request): Promise<void> {
   const ip = request.headers.get('CF-Connecting-IP') || '127.0.0.1';
   const windowSeconds = 300; // 5-minute window
