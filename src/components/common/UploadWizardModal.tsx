@@ -81,24 +81,23 @@ export function UploadWizardModal({
         : 'Bulk Upload Marks';
 
   const handleDownloadTemplate = async () => {
-    if (type === 'TEACHERS') {
-      downloadTeacherTemplate();
-      return;
-    }
-    if (type === 'STUDENTS') {
-      downloadStudentTemplate(`BSc Nursing - Semester ${year}`);
-      return;
-    }
-    // Prefill with students and subjects in the selected semester
     try {
+      if (type === 'TEACHERS') {
+        await downloadTeacherTemplate();
+        return;
+      }
+      if (type === 'STUDENTS') {
+        await downloadStudentTemplate(year);
+        return;
+      }
       const grid = await api.getMarksGrid(year, examId);
       const students = grid.rows.map((r) => ({ rollNumber: r.rollNumber, name: r.name }));
-      downloadMarksTemplate(students, grid.exam.name, year, grid.subjects.map((subject) => ({
+      await downloadMarksTemplate(students, grid.exam.name, year, grid.subjects.map((subject) => ({
         name: subject.name,
         maxMarks: subject.maxMarks ?? grid.exam.maxMarks,
       })));
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'Failed to generate marks template.', 'error');
+      showToast(err instanceof ApiError ? err.message : 'Failed to generate the Excel template.', 'error');
     }
   };
 

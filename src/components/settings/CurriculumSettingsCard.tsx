@@ -115,6 +115,18 @@ export function CurriculumSettingsCard() {
     }
   }
 
+  async function downloadTemplate() {
+    setError('');
+    const { exams = [], subjects = [] } = curriculum.data ?? {};
+    const firstMaximum = exams[0]?.maxMarks;
+    const sharedMaximum = exams.every((exam) => exam.maxMarks === firstMaximum) ? firstMaximum : undefined;
+    try {
+      await downloadCurriculumTemplate(semester, subjects, sharedMaximum);
+    } catch {
+      setError('Could not download the template.');
+    }
+  }
+
   return (
     <div className="space-y-3">
       <form className="grid gap-3 sm:grid-cols-3" onSubmit={(event) => {
@@ -191,7 +203,7 @@ export function CurriculumSettingsCard() {
         </ul>
       )}
       <h3 className="border-t border-slate-200 pt-3 text-sm font-semibold text-slate-900">Import Subjects from Excel</h3>
-      <Button variant="outline" onClick={() => void downloadCurriculumTemplate().catch(() => setError('Could not download the template.'))}>
+      <Button variant="outline" disabled={curriculum.isLoading} onClick={() => void downloadTemplate()}>
         Download Excel Template
       </Button>
       <label className="block text-sm font-medium text-slate-700">

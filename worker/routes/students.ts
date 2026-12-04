@@ -298,6 +298,9 @@ export async function handleStudentRoutes(
     if (!(file instanceof File)) throw new HttpError(400, 'Excel or CSV file is required.');
 
     const parsed = await parseUploadedSpreadsheet(file);
+    if (parsed.templateSemester !== undefined && parsed.templateSemester !== year) {
+      throw new HttpError(400, `This template is for Semester ${parsed.templateSemester}. Select that semester before uploading.`);
+    }
 
     const existingRollsRes = await env.DB.prepare(
       'SELECT LOWER(s.roll_number) AS roll FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.semester = ?'

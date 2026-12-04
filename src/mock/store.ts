@@ -1243,6 +1243,9 @@ export async function apiPreviewStudentsBulk(file: File, year = 1): Promise<Stud
   validateCurriculumSemester(year);
 
   const parsed = await parseSpreadsheetFile(file);
+  if (parsed.templateSemester !== undefined && parsed.templateSemester !== year) {
+    throw new ApiError(400, `This template is for Semester ${parsed.templateSemester}. Select that semester before uploading.`);
+  }
   const validRows: StudentBulkPreviewRow[] = [];
   const errors: UploadRowError[] = [];
   const seenPhones = new Set<string>();
@@ -1622,6 +1625,9 @@ export async function apiPreviewMarksBulk(
 
   const subjects = db.subjects.filter((s) => (s.semester ?? 1) === year);
   const parsed = await parseSpreadsheetFile(file);
+  if (parsed.templateSemester !== undefined && parsed.templateSemester !== year) {
+    throw new ApiError(400, `This template is for Semester ${parsed.templateSemester}. Select that semester before uploading.`);
+  }
 
   const studentsByRoll = new Map(
     db.students

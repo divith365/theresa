@@ -375,6 +375,9 @@ export async function handleMarksRoutes(
     if (!exam) throw new HttpError(404, 'Selected exam not found.');
 
     const parsed = await parseUploadedSpreadsheet(file);
+    if (parsed.templateSemester !== undefined && parsed.templateSemester !== year) {
+      throw new HttpError(400, `This template is for Semester ${parsed.templateSemester}. Select that semester before uploading.`);
+    }
 
     const [subjectsRes, studentsRes, existingMarksRes] = await Promise.all([
       env.DB.prepare('SELECT id, name, semester, max_marks FROM subjects WHERE semester = ? ORDER BY display_order, name')

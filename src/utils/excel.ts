@@ -7,6 +7,7 @@ import type {
   UploadRowError,
 } from '../types';
 import { formatIST } from './date';
+import { semesterTemplateLayout, semesterTemplateTitle, SUBJECT_MAXIMUM_ROW } from '../../shared/semesterTemplates';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_UPLOAD_ROWS = 1000;
@@ -18,6 +19,7 @@ async function getXlsx() {
 export interface ParsedSheet {
   headers: string[];
   rows: Array<{ rowNumber: number; values: Record<string, string> }>;
+  templateSemester?: number;
 }
 
 /**
@@ -52,7 +54,8 @@ export async function parseSpreadsheetFile(file: File): Promise<ParsedSheet> {
     throw new Error('The uploaded file is empty.');
   }
 
-  const rawHeaders = (matrix[0] ?? []).map((h) => String(h ?? '').trim());
+  const { headerIndex, firstDataIndex, templateSemester } = semesterTemplateLayout(matrix);
+  const rawHeaders = (matrix[headerIndex] ?? []).map((h) => String(h ?? '').trim());
   const normalizedHeaders = rawHeaders.map((h) => h.toLowerCase().replace(/\*/g, '').trim());
 
   if (normalizedHeaders.every((h) => h === '')) {
@@ -60,7 +63,7 @@ export async function parseSpreadsheetFile(file: File): Promise<ParsedSheet> {
   }
 
   const rows: ParsedSheet['rows'] = [];
-  for (let i = 1; i < matrix.length; i++) {
+  for (let i = firstDataIndex; i < matrix.length; i++) {
     const rawRow = matrix[i] ?? [];
     const values: Record<string, string> = {};
     let hasAnyValue = false;
@@ -93,6 +96,7 @@ export async function parseSpreadsheetFile(file: File): Promise<ParsedSheet> {
   return {
     headers: normalizedHeaders,
     rows,
+    templateSemester,
   };
 }
 
@@ -109,26 +113,37 @@ export async function downloadTeacherTemplate() {
   XLSX.writeFile(wb, 'teacher_upload_template.xlsx', { bookType: 'xlsx' });
 }
 
-export async function downloadStudentTemplate(yearLabel = 'BSc Nursing 1st Year') {
+export async function downloadStudentTemplate(semester: number) {
   const XLSX = await getXlsx();
   const data = [
+    [semesterTemplateTitle(semester, 'Student Upload')],
     ['Roll Number*', 'Registration Number', 'Name*', 'Student Phone*', 'Parent Phone'],
     ['BN26-001 (SAMPLE - delete)', 'TNNMC2026001', 'Divya Bharathi S', '9841000001', '9841000002'],
   ];
   const ws = XLSX.utils.aoa_to_sheet(data);
+  ws['!merges'] = [XLSX.utils.decode_range('A1:E1')];
   ws['!cols'] = [{ wch: 28 }, { wch: 22 }, { wch: 26 }, { wch: 16 }, { wch: 16 }];
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, yearLabel.slice(0, 31));
-  XLSX.writeFile(wb, 'student_upload_template.xlsx', { bookType: 'xlsx' });
+  XLSX.utils.book_append_sheet(wb, ws, `Semester ${semester} Students`);
+  XLSX.writeFile(wb, `student_upload_semester${semester}.xlsx`, { bookType: 'xlsx' });
 }
 
-export async function downloadCurriculumTemplate() {
+export async function downloadCurriculumTemplate(
+  semester: number,
+  subjects: Array<{ name: string; maxMarks?: number | null }>,
+  defaultMaximum?: number
+) {
   const XLSX = await getXlsx();
   const workbook = XLSX.utils.book_new();
-  const sheet = XLSX.utils.aoa_to_sheet([['Semester', 'Subject', 'Maximum Marks']]);
+  const sheet = XLSX.utils.aoa_to_sheet([
+    [semesterTemplateTitle(semester, 'Curriculum')],
+    ['Semester', 'Subject', 'Maximum Marks'],
+    ...subjects.map((subject) => [semester, subject.name, subject.maxMarks ?? defaultMaximum ?? '']),
+  ]);
+  sheet['!merges'] = [XLSX.utils.decode_range('A1:C1')];
   sheet['!cols'] = [{ wch: 14 }, { wch: 32 }, { wch: 18 }];
-  XLSX.utils.book_append_sheet(workbook, sheet, 'BSc Nursing Subjects');
-  XLSX.writeFile(workbook, 'bsc_nursing_curriculum.xlsx', { bookType: 'xlsx' });
+  XLSX.utils.book_append_sheet(workbook, sheet, `Semester ${semester} Subjects`);
+  XLSX.writeFile(workbook, `bsc_nursing_curriculum_semester${semester}.xlsx`, { bookType: 'xlsx' });
 }
 
 export async function downloadMarksTemplate(
@@ -141,9 +156,15 @@ export async function downloadMarksTemplate(
   const headers = ['Roll Number*', 'Name', ...subjects.map((subject) => subject.name)];
   const body = students.map((student) => [student.rollNumber, student.name]);
 
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...body]);
+  const ws = XLSX.utils.aoa_to_sheet([
+    [semesterTemplateTitle(year, 'Marks Upload', examName)],
+    headers,
+    [SUBJECT_MAXIMUM_ROW, '', ...subjects.map((subject) => subject.maxMarks)],
+    ...body,
+  ]);
+  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } }];
   ws['!cols'] = [
-    { wch: 16 },
+    { wch: 24 },
     { wch: 26 },
     ...subjects.map(() => ({ wch: 18 })),
   ];
@@ -161,7 +182,7 @@ export async function downloadMarksTemplate(
   notesWs['!cols'] = [{ wch: 16 }, { wch: 70 }];
 
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Marks');
+  XLSX.utils.book_append_sheet(wb, ws, `Semester ${year} Marks`);
   XLSX.utils.book_append_sheet(wb, notesWs, 'Instructions');
   const safeExam = examName.toLowerCase().replace(/[^a-z0-9]+/g, '_');
   XLSX.writeFile(wb, `marks_semester${year}_${safeExam}.xlsx`, { bookType: 'xlsx' });

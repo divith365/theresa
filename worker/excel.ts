@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { HttpError } from './types';
+import { semesterTemplateLayout } from '../shared/semesterTemplates';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const MAX_UPLOAD_ROWS = 1000;
@@ -7,6 +8,7 @@ const MAX_UPLOAD_ROWS = 1000;
 export interface ParsedSpreadsheet {
   headers: string[];
   rows: Array<{ rowNumber: number; values: Record<string, string> }>;
+  templateSemester?: number;
 }
 
 export async function parseUploadedSpreadsheet(file: File): Promise<ParsedSpreadsheet> {
@@ -36,14 +38,15 @@ export async function parseUploadedSpreadsheet(file: File): Promise<ParsedSpread
     throw new HttpError(400, 'The uploaded file is empty.');
   }
 
-  const rawHeaders = (matrix[0] ?? []).map((h) => String(h ?? '').trim());
+  const { headerIndex, firstDataIndex, templateSemester } = semesterTemplateLayout(matrix);
+  const rawHeaders = (matrix[headerIndex] ?? []).map((h) => String(h ?? '').trim());
   const normalizedHeaders = rawHeaders.map((h) => h.toLowerCase().replace(/\*/g, '').trim());
   if (normalizedHeaders.every((h) => h === '')) {
     throw new HttpError(400, 'Header row is missing or empty.');
   }
 
   const rows: ParsedSpreadsheet['rows'] = [];
-  for (let i = 1; i < matrix.length; i++) {
+  for (let i = firstDataIndex; i < matrix.length; i++) {
     const rawRow = matrix[i] ?? [];
     const values: Record<string, string> = {};
     let hasAnyValue = false;
@@ -67,5 +70,5 @@ export async function parseUploadedSpreadsheet(file: File): Promise<ParsedSpread
     throw new HttpError(400, `Maximum ${MAX_UPLOAD_ROWS} data rows allowed per upload.`);
   }
 
-  return { headers: normalizedHeaders, rows };
+  return { headers: normalizedHeaders, rows, templateSemester };
 }
