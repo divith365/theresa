@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Download, GraduationCap, Plus, Search, Upload } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useExamsAndSubjects } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
@@ -25,6 +25,7 @@ export function StudentsPage() {
   const isAdmin = session?.userType === 'ADMIN';
   const { showToast } = useToast();
   const [year, setYear] = useState(1);
+  const [examId, setExamId] = useState('');
   const [search, setSearch] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
   const [sort, setSort] = useState<StudentSort>('roll_asc');
@@ -48,6 +49,24 @@ export function StudentsPage() {
   });
 
   const data = query.data;
+  const meta = useExamsAndSubjects(year);
+  const selectedExam = meta.data?.exams.find((exam) => exam.id === examId) ?? meta.data?.exams[0];
+  const marks = useQuery({
+    queryKey: queryKeys.marksGrid(year, selectedExam?.id ?? ''),
+    queryFn: () => api.getMarksGrid(year, selectedExam?.id ?? ''),
+    enabled: Boolean(selectedExam),
+  });
+  const marksByStudent = new Map(marks.data?.rows.map((row) => [row.studentId, row.cells]));
+  const renderSubjectMarks = (studentId: string) => {
+    const grid = marks.data;
+    if (!grid) return null;
+    return grid.subjects.map((subject) => {
+      const cell = marksByStudent.get(studentId)?.[subject.id];
+      const maximum = subject.maxMarks ?? grid.exam.maxMarks;
+      const score = cell?.isAbsent ? 'AB' : cell?.marksObtained ?? '–';
+      return <span key={subject.id} className="whitespace-nowrap"><strong>{subject.name}</strong> {score}/{maximum}</span>;
+    });
+  };
 
   const handleExport = async () => {
     setExporting(true);
@@ -70,7 +89,7 @@ export function StudentsPage() {
   return (
     <AppShell
       title="Students"
-      subtitle="BSc Nursing · 1st Year"
+      subtitle="BSc Nursing"
       headerRight={
         <div className="flex items-center gap-1.5">
           <Button
@@ -97,24 +116,28 @@ export function StudentsPage() {
       }
     >
       <div className="space-y-4">
-        {/* Global search across years */}
-        <GlobalSearchBar placeholder="Global search across years (name, roll/reg ID, student or parent phone)..." />
+        {/* Global search across semesters */}
+        <GlobalSearchBar placeholder="Global search across semesters (name, roll/reg ID, student or parent phone)..." />
 
         {/* Year Filter, Local Filter & Sort */}
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           <select
             value={year}
             onChange={(e) => {
               setYear(Number(e.target.value));
               setPage(1);
             }}
-            aria-label="Select year"
+            aria-label="Select semester"
             className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900"
           >
-            <option value={1}>BSc Nursing – 1st Year</option>
-            <option value={2} disabled>BSc Nursing – 2nd Year (Later)</option>
-            <option value={3} disabled>BSc Nursing – 3rd Year (Later)</option>
-            <option value={4} disabled>BSc Nursing – 4th Year (Later)</option>
+            {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) => (
+                <option key={semester} value={semester}>BSc Nursing – Semester {semester}</option>
+              ))}
+          </select>
+
+          <select value={selectedExam?.id ?? ''} onChange={(event) => setExamId(event.target.value)}
+            aria-label="Select assessment" className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm">
+            {(meta.data?.exams ?? []).map((exam) => <option key={exam.id} value={exam.id}>{exam.name}</option>)}
           </select>
 
           <div className="relative">
@@ -123,7 +146,7 @@ export function StudentsPage() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter 1st year list..."
+              placeholder="Filter semester list..."
               className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-sm"
             />
           </div>
@@ -144,6 +167,7 @@ export function StudentsPage() {
           </select>
         </div>
 
+        {(marks.isError || meta.isError) && <ErrorBanner message="Could not load subject marks." onRetry={() => void (meta.isError ? meta.refetch() : marks.refetch())} />}
         {query.isLoading ? (
           <LoadingSkeleton rows={4} />
         ) : query.isError ? (
@@ -157,7 +181,7 @@ export function StudentsPage() {
             title={debouncedQ ? 'No matching students' : 'No students yet'}
             description={
               debouncedQ
-                ? `No students in Year ${year} match "${debouncedQ}".`
+                ? `No students in Semester ${year} match "${debouncedQ}".`
                 : 'Add a student manually or bulk upload from Excel.'
             }
             action={
@@ -190,6 +214,8 @@ export function StudentsPage() {
                       <StatusBadge status={s.status} />
                     </div>
                     <p className="truncate text-sm font-bold text-slate-900">{s.name}</p>
+                    <p className="text-xs text-slate-600">Registration No. {s.registrationNumber ?? '–'}</p>
+                    <div className="flex flex-wrap gap-x-3 text-xs text-slate-600">{renderSubjectMarks(s.id)}</div>
                     <p className="text-xs text-slate-500 tabular-nums">
                       Student: {formatPhoneDisplay(s.phone)}
                       {s.parentPhone ? ` · Parent: ${formatPhoneDisplay(s.parentPhone)}` : ''}
@@ -226,6 +252,8 @@ export function StudentsPage() {
                   <tr>
                     <th className="px-4 py-3">Roll No</th>
                     <th className="px-4 py-3">Name</th>
+                    <th className="px-4 py-3">Registration No.</th>
+                    <th className="px-4 py-3">Subject Marks</th>
                     <th className="px-4 py-3">Student Phone</th>
                     <th className="px-4 py-3">Parent Phone</th>
                     {isAdmin && <th className="px-4 py-3">College Fee</th>}
@@ -245,10 +273,9 @@ export function StudentsPage() {
                       </td>
                       <td className="px-4 py-3">
                         <p className="font-semibold text-slate-900">{s.name}</p>
-                        {s.registrationNumber && (
-                          <p className="text-xs text-slate-400 tabular-nums">{s.registrationNumber}</p>
-                        )}
                       </td>
+                      <td className="px-4 py-3 tabular-nums">{s.registrationNumber ?? '–'}</td>
+                      <td className="px-4 py-3 text-xs"><div className="flex flex-wrap gap-x-3 gap-y-1">{renderSubjectMarks(s.id)}</div></td>
                       <td className="px-4 py-3 tabular-nums text-slate-700">
                         {formatPhoneDisplay(s.phone)}
                       </td>
@@ -303,7 +330,7 @@ export function StudentsPage() {
       </div>
 
       <StudentFormModal open={addOpen} onClose={() => setAddOpen(false)} defaultYear={year} />
-      <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="STUDENTS" />
+      <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="STUDENTS" defaultSemester={year} />
     </AppShell>
   );
 }

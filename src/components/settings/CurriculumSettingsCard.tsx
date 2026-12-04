@@ -1,0 +1,168 @@
+import { useState } from 'react';
+import { api } from '../../api/client';
+import { useQueryClient } from '@tanstack/react-query';
+import { useExamsAndSubjects } from '../../api/hooks';
+import type { CurriculumRow } from '../../types';
+import { downloadCurriculumTemplate, parseSpreadsheetFile } from '../../utils/excel';
+import { Button } from '../ui/Button';
+
+export function CurriculumSettingsCard() {
+  const queryClient = useQueryClient();
+  const [rows, setRows] = useState<Array<CurriculumRow & { rowNumber: number; error?: string }>>([]);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [semester, setSemester] = useState(1);
+  const [subject, setSubject] = useState('');
+  const [maximum, setMaximum] = useState('');
+  const [editing, setEditing] = useState(false);
+  const curriculum = useExamsAndSubjects(semester);
+
+  async function preview(file: File) {
+    setBusy(true);
+    setRows([]);
+    setMessage('');
+    setError('');
+    try {
+      const sheet = await parseSpreadsheetFile(file);
+      if (!['semester', 'subject', 'maximum marks'].every((header) => sheet.headers.includes(header))) {
+        throw new Error('Use the template headers Semester, Subject, and Maximum Marks.');
+      }
+      const seen = new Set<string>();
+      setRows(sheet.rows.map(({ rowNumber, values }) => {
+        const semester = Number(values.semester);
+        const subject = values.subject ?? '';
+        const maxMarks = Number(values['maximum marks']);
+        const key = `${semester}:${subject.toLowerCase()}`;
+        let rowError: string | undefined;
+        if (!Number.isInteger(semester) || semester < 1 || semester > 8) rowError = 'Enter a semester from 1 to 8.';
+        else if (!subject) rowError = 'Enter a subject.';
+        else if (!Number.isFinite(maxMarks) || maxMarks <= 0) rowError = 'Maximum marks must be greater than zero.';
+        else if (seen.has(key)) rowError = 'Duplicate subject in this semester.';
+        seen.add(key);
+        return { rowNumber, semester, subject, maxMarks, error: rowError };
+      }));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not read the spreadsheet.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(input: CurriculumRow[], onSaved: () => void) {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const result = await api.saveCurriculum(input);
+      onSaved();
+      setMessage(`Saved ${result.saved} subject rows.`);
+      await queryClient.invalidateQueries();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save the curriculum.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+      <h2 className="font-semibold text-slate-900">BSc Nursing Semester Subjects</h2>
+      <form className="grid gap-3 sm:grid-cols-3" onSubmit={(event) => {
+        event.preventDefault();
+        if (busy || !subject.trim()) return;
+        if (!editing && curriculum.data?.subjects.some((item) => item.name.toLowerCase() === subject.trim().toLowerCase())) {
+          setError('This subject is already in the semester. Use Edit Maximum to update it.');
+          return;
+        }
+        void save([{ semester, subject: subject.trim(), maxMarks: Number(maximum) }], () => {
+          setSubject('');
+          setMaximum('');
+          setEditing(false);
+        });
+      }}>
+        <label className="text-sm font-medium text-slate-700">
+          Semester
+          <select value={semester} disabled={busy} onChange={(event) => {
+            setSemester(Number(event.target.value));
+            setEditing(false);
+            setSubject('');
+            setMaximum('');
+          }} className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2">
+            {Array.from({ length: 8 }, (_, index) => index + 1).map((number) => (
+              <option key={number} value={number}>Semester {number}</option>
+            ))}
+          </select>
+        </label>
+        <label className="text-sm font-medium text-slate-700">
+          Subject
+          <input required value={subject} disabled={busy || editing} onChange={(event) => setSubject(event.target.value)}
+            className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2" />
+        </label>
+        <label className="text-sm font-medium text-slate-700">
+          Maximum marks
+          <input required type="number" step="0.1" min="0.1" value={maximum} disabled={busy}
+            onChange={(event) => setMaximum(event.target.value)}
+            className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2" />
+        </label>
+        <div className="flex gap-2 sm:col-span-3">
+          <Button type="submit" disabled={busy || !subject.trim() || Number(maximum) <= 0}>
+            {editing ? 'Save Maximum' : 'Add Subject'}
+          </Button>
+          {editing && <Button type="button" variant="outline" disabled={busy} onClick={() => {
+            setEditing(false);
+            setSubject('');
+            setMaximum('');
+          }}>Cancel</Button>}
+        </div>
+      </form>
+      {curriculum.isError && <p role="alert" className="text-sm text-rose-700">Could not load subjects for this semester.</p>}
+      {curriculum.data && curriculum.data.subjects.length > 0 && (
+        <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 px-3 text-sm">
+          {curriculum.data.subjects.map((item) => (
+            <li className="flex items-center justify-between gap-3 py-2" key={item.id}>
+              <span>{item.name} · {item.maxMarks ?? 'Exam default'}</span>
+              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => {
+                setEditing(true);
+                setSubject(item.name);
+                setMaximum(item.maxMarks == null ? '' : String(item.maxMarks));
+              }}>Edit Maximum</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3 className="border-t border-slate-200 pt-3 text-sm font-semibold text-slate-900">Import Subjects from Excel</h3>
+      <Button variant="outline" onClick={() => void downloadCurriculumTemplate().catch(() => setError('Could not download the template.'))}>
+        Download Excel Template
+      </Button>
+      <label className="block text-sm font-medium text-slate-700">
+        Upload curriculum spreadsheet
+        <input type="file" accept=".xlsx,.xls,.csv" disabled={busy} className="mt-1 block w-full text-sm" onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void preview(file);
+        }} />
+      </label>
+      {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+      {message && <p role="status" className="text-sm text-emerald-700">{message}</p>}
+      {rows.length > 0 && (
+        <>
+          <div className="max-h-72 overflow-auto">
+            <table className="w-full text-left text-sm">
+              <thead><tr>{['Excel row', 'Semester', 'Subject', 'Maximum marks', 'Status'].map((label) => <th key={label} className="p-2">{label}</th>)}</tr></thead>
+              <tbody>{rows.map((row) => (
+                <tr key={row.rowNumber} className="border-t border-slate-100">
+                  <td className="p-2">{row.rowNumber}</td><td className="p-2">{row.semester || '–'}</td>
+                  <td className="p-2">{row.subject}</td><td className="p-2">{Number.isFinite(row.maxMarks) && row.maxMarks !== 0 ? row.maxMarks : '–'}</td>
+                  <td className={row.error ? 'p-2 text-rose-700' : 'p-2 text-emerald-700'}>{row.error ?? 'Ready'}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+          <Button onClick={() => void save(rows.map(({ semester, subject, maxMarks }) => ({ semester, subject, maxMarks })), () => setRows([]))}
+            loading={busy} disabled={rows.some((row) => Boolean(row.error))}>Save Curriculum</Button>
+        </>
+      )}
+    </section>
+  );
+}

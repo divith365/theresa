@@ -89,7 +89,7 @@ export function MarksPage() {
       const orig = row?.cells[subjectId];
       if (!orig) continue;
 
-      const parsed = parseCellInput(rawVal, maxMarks);
+      const parsed = parseCellInput(rawVal, grid.subjects.find((subject) => subject.id === subjectId)?.maxMarks ?? maxMarks);
       if (!parsed.valid) {
         invalid += 1;
         errors[key] = parsed.error ?? 'Invalid';
@@ -224,7 +224,7 @@ export function MarksPage() {
   return (
     <AppShell
       title="Marks Entry"
-      subtitle="Tap any cell to enter 0–75 or AB · No totals in POC"
+      subtitle="Enter marks up to each subject’s maximum, or enter AB for absent."
       headerRight={
         <div className="flex items-center gap-1.5">
           <Button
@@ -264,13 +264,12 @@ export function MarksPage() {
           <select
             value={year}
             onChange={(e) => setYear(Number(e.target.value))}
-            aria-label="Select year"
+            aria-label="Select semester"
             className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium"
           >
-            <option value={1}>BSc Nursing – 1st Year</option>
-            <option value={2} disabled>BSc Nursing – 2nd Year (Later)</option>
-            <option value={3} disabled>BSc Nursing – 3rd Year (Later)</option>
-            <option value={4} disabled>BSc Nursing – 4th Year (Later)</option>
+            {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) => (
+                <option key={semester} value={semester}>BSc Nursing – Semester {semester}</option>
+              ))}
           </select>
 
           <select
@@ -281,7 +280,7 @@ export function MarksPage() {
           >
             {(meta?.exams ?? []).map((ex) => (
               <option key={ex.id} value={ex.id}>
-                {ex.name} (/{ex.maxMarks})
+                {ex.name}
               </option>
             ))}
           </select>
@@ -342,7 +341,7 @@ export function MarksPage() {
         ) : !grid || sortedAndFilteredRows.length === 0 ? (
           <EmptyState
             title="No students found"
-            description="No active students match your filter for this year."
+            description="No active students match your filter for this semester."
           />
         ) : (
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
@@ -381,7 +380,7 @@ export function MarksPage() {
                           <span>{sub.name}</span>
                           {renderSortIcon(sub.id)}
                         </button>
-                        <div className="text-[10px] font-normal text-slate-400">/ {grid.exam.maxMarks}</div>
+                        <div className="text-[10px] font-normal text-slate-400">/ {sub.maxMarks ?? grid.exam.maxMarks}</div>
                       </th>
                     ))}
                   </tr>
@@ -403,7 +402,7 @@ export function MarksPage() {
                         const orig = row.cells[sub.id];
                         const val = getCellDisplayValue(row.studentId, sub.id);
                         const err = cellErrors[key];
-                        const parsed = parseCellInput(val, maxMarks);
+                        const parsed = parseCellInput(val, sub.maxMarks ?? maxMarks);
                         const isDirty =
                           key in drafts &&
                           parsed.valid &&

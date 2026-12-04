@@ -69,7 +69,8 @@ export interface StudentRecord {
   emergencyContact: string | null;
   email: string | null;
   program: string;
-  year: number; // 1-4
+  year: number; // Academic year used for fee settings
+  semester?: number;
   status: AccountStatus;
   failedAttempts: number;
   isActive: boolean;
@@ -78,7 +79,15 @@ export interface StudentRecord {
   feeSummary?: StudentFeeSummaryBrief;
 }
 
+export interface CurriculumRow {
+  semester: number;
+  subject: string;
+  maxMarks: number;
+}
+
 export interface Subject {
+  semester?: number;
+  maxMarks?: number | null;
   id: string;
   name: string;
   program: string;

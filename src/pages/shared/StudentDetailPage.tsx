@@ -73,7 +73,7 @@ export function StudentDetailPage() {
   return (
     <AppShell
       title={student?.name ?? 'Student Details'}
-      subtitle={student ? `${student.rollNumber} · ${student.program} (Year ${student.year})` : undefined}
+      subtitle={student ? `${student.rollNumber} · ${student.program} (Semester ${student.semester ?? 1})` : undefined}
       showBack
       backTo="/students"
       headerRight={
@@ -111,7 +111,7 @@ export function StudentDetailPage() {
                 </p>
               </div>
               <Badge tone="teal">
-                {student.program} · Year {student.year}
+                {student.program} · Semester {student.semester ?? 1}
               </Badge>
             </div>
 

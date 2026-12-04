@@ -43,7 +43,7 @@ export function StudentFormModal({
       setName(student?.name ?? '');
       setPhone(student?.phone ?? '');
       setParentPhone(student?.parentPhone ?? '');
-      setYear(student?.year ?? defaultYear);
+      setYear(student?.semester ?? defaultYear);
       setError('');
       setConfirmOpen(false);
     }
@@ -70,6 +70,7 @@ export function StudentFormModal({
           name: name.trim(),
           phone: normalizeIndianPhone(phone),
           parentPhone: parentPhone.trim() ? normalizeIndianPhone(parentPhone) : null,
+          semester: year,
         });
         showToast('Student details updated.');
         void queryClient.invalidateQueries({ queryKey: queryKeys.student(student.id) });
@@ -80,11 +81,12 @@ export function StudentFormModal({
           name: name.trim(),
           phone: normalizeIndianPhone(phone),
           parentPhone: parentPhone.trim() ? normalizeIndianPhone(parentPhone) : undefined,
-          year,
+          semester: year,
         });
         showToast('Student added in Pending PIN state.');
       }
       void queryClient.invalidateQueries({ queryKey: ['students'] });
+      void queryClient.invalidateQueries({ queryKey: ['marks'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminStats });
       setConfirmOpen(false);
       onClose();
@@ -116,21 +118,18 @@ export function StudentFormModal({
         open={open}
         onClose={onClose}
         title={isEdit ? 'Edit Student' : 'Add Student'}
-        subtitle="BSc Nursing · 1st Year"
+        subtitle="BSc Nursing"
       >
         <form onSubmit={handleSubmit} className="space-y-4">
-          {!isEdit && (
             <Select
-              label="Program & Year"
+              label="Program & Semester"
               value={year}
               onChange={(e) => setYear(Number(e.target.value))}
             >
-              <option value={1}>BSc Nursing – 1st Year</option>
-              <option value={2} disabled>BSc Nursing – 2nd Year (Out of POC scope)</option>
-              <option value={3} disabled>BSc Nursing – 3rd Year (Out of POC scope)</option>
-              <option value={4} disabled>BSc Nursing – 4th Year (Out of POC scope)</option>
+              {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) => (
+                <option key={semester} value={semester}>BSc Nursing – Semester {semester}</option>
+              ))}
             </Select>
-          )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Input

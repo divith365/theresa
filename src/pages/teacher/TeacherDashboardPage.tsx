@@ -105,7 +105,7 @@ export function TeacherDashboardPage() {
           >
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-teal-800">
-                BSc Nursing · 1st Year
+                BSc Nursing · Semester 1
               </p>
               <p className="mt-1 text-3xl font-bold text-slate-900 tabular-nums">
                 {studentsQuery.data?.total ?? 0}

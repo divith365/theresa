@@ -122,42 +122,40 @@ export async function downloadStudentTemplate(yearLabel = 'BSc Nursing 1st Year'
   XLSX.writeFile(wb, 'student_upload_template.xlsx', { bookType: 'xlsx' });
 }
 
+export async function downloadCurriculumTemplate() {
+  const XLSX = await getXlsx();
+  const workbook = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([['Semester', 'Subject', 'Maximum Marks']]);
+  sheet['!cols'] = [{ wch: 14 }, { wch: 32 }, { wch: 18 }];
+  XLSX.utils.book_append_sheet(workbook, sheet, 'BSc Nursing Subjects');
+  XLSX.writeFile(workbook, 'bsc_nursing_curriculum.xlsx', { bookType: 'xlsx' });
+}
+
 export async function downloadMarksTemplate(
   students: Array<{ rollNumber: string; name: string }>,
   examName: string,
   year: number,
-  existingMarksByRoll?: Record<string, Record<string, string>>
+  subjects: Array<{ name: string; maxMarks: number }>
 ) {
   const XLSX = await getXlsx();
-  const headers = ['Roll Number*', 'Name', 'Anatomy', 'Physiology', 'Psychology', 'Sociology'];
-  const body = students.map((s) => {
-    const existing = existingMarksByRoll?.[s.rollNumber] ?? {};
-    return [
-      s.rollNumber,
-      s.name,
-      existing['Anatomy'] ?? '',
-      existing['Physiology'] ?? '',
-      existing['Psychology'] ?? '',
-      existing['Sociology'] ?? '',
-    ];
-  });
+  const headers = ['Roll Number*', 'Name', ...subjects.map((subject) => subject.name)];
+  const body = students.map((student) => [student.rollNumber, student.name]);
 
   const ws = XLSX.utils.aoa_to_sheet([headers, ...body]);
   ws['!cols'] = [
     { wch: 16 },
     { wch: 26 },
-    { wch: 12 },
-    { wch: 12 },
-    { wch: 12 },
-    { wch: 12 },
+    ...subjects.map(() => ({ wch: 18 })),
   ];
 
   // Add subtle helper sheet with instructions
   const notesWs = XLSX.utils.aoa_to_sheet([
     ['Instructions for Marks Upload'],
     ['Exam', examName],
-    ['Year', `BSc Nursing - Year ${year}`],
-    ['Valid Values', '0 to 75 (up to 1 decimal place), AB for Absent, or leave blank to keep existing value unchanged.'],
+    ['Semester', year],
+    ['Valid Values', 'Enter a value up to the subject maximum, AB for absent, or leave blank.'],
+    ['Subject', 'Maximum Marks'],
+    ...subjects.map((subject) => [subject.name, subject.maxMarks]),
     ['Note', 'Do not edit Roll Number column. Name is for reference only.'],
   ]);
   notesWs['!cols'] = [{ wch: 16 }, { wch: 70 }];
@@ -166,7 +164,7 @@ export async function downloadMarksTemplate(
   XLSX.utils.book_append_sheet(wb, ws, 'Marks');
   XLSX.utils.book_append_sheet(wb, notesWs, 'Instructions');
   const safeExam = examName.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-  XLSX.writeFile(wb, `marks_year${year}_${safeExam}.xlsx`, { bookType: 'xlsx' });
+  XLSX.writeFile(wb, `marks_semester${year}_${safeExam}.xlsx`, { bookType: 'xlsx' });
 }
 
 export async function downloadErrorReport(errors: UploadRowError[], prefix = 'upload') {
@@ -238,15 +236,15 @@ export async function exportStudentsToExcel(
     { wch: 14 },
   ];
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, `Students Year ${year}`);
-  XLSX.writeFile(wb, `st_theresa_students_year${year}.xlsx`, { bookType: 'xlsx' });
+  XLSX.utils.book_append_sheet(wb, ws, `Students Semester ${year}`);
+  XLSX.writeFile(wb, `st_theresa_students_semester${year}.xlsx`, { bookType: 'xlsx' });
 }
 
 export async function exportMarksGridToExcel(params: {
   year: number;
   examName: string;
   maxMarks: number;
-  subjects: Array<{ id: string; name: string }>;
+  subjects: Array<{ id: string; name: string; maxMarks?: number | null }>;
   rows: Array<{
     rollNumber: string;
     name: string;
@@ -257,7 +255,7 @@ export async function exportMarksGridToExcel(params: {
   const headers = [
     'Roll Number',
     'Student Name',
-    ...params.subjects.map((s) => `${s.name} (/${params.maxMarks})`),
+    ...params.subjects.map((s) => `${s.name} (/${s.maxMarks ?? params.maxMarks})`),
   ];
   const body = params.rows.map((r) => [
     r.rollNumber,
@@ -275,18 +273,18 @@ export async function exportMarksGridToExcel(params: {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Marks');
   const safeExam = params.examName.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-  XLSX.writeFile(wb, `st_theresa_marks_year${params.year}_${safeExam}.xlsx`, { bookType: 'xlsx' });
+  XLSX.writeFile(wb, `st_theresa_marks_semester${params.year}_${safeExam}.xlsx`, { bookType: 'xlsx' });
 }
 
 export async function exportStudentAllExamsToExcel(params: {
-  student: { rollNumber: string; name: string; program: string; year: number };
-  subjects: Array<{ id: string; name: string }>;
+  student: { rollNumber: string; name: string; program: string; year: number; semester?: number };
+  subjects: Array<{ id: string; name: string; maxMarks?: number | null }>;
   exams: Array<{ id: string; name: string; maxMarks: number }>;
   marks: Array<{ subjectId: string; examId: string; marksObtained: number | null; isAbsent: boolean }>;
 }) {
   const XLSX = await getXlsx();
   const byKey = new Map(params.marks.map((m) => [`${m.subjectId}:${m.examId}`, m]));
-  const headers = ['Subject', ...params.exams.map((e) => `${e.name} (/${e.maxMarks})`)];
+  const headers = ['Subject', ...params.exams.map((e) => `${e.name}`)];
   const rows = params.subjects.map((sub) => [
     sub.name,
     ...params.exams.map((ex) => {
@@ -294,11 +292,11 @@ export async function exportStudentAllExamsToExcel(params: {
       if (!m) return '';
       if (m.isAbsent) return 'AB';
       if (m.marksObtained === null) return '';
-      return m.marksObtained;
+      return `${m.marksObtained}/${sub.maxMarks ?? ex.maxMarks}`;
     }),
   ]);
   const ws = XLSX.utils.aoa_to_sheet([
-    [`${params.student.rollNumber} - ${params.student.name} (${params.student.program} Year ${params.student.year})`],
+    [`${params.student.rollNumber} - ${params.student.name} (${params.student.program} Semester ${params.student.semester ?? 1})`],
     [],
     headers,
     ...rows,

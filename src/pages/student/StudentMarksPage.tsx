@@ -57,7 +57,7 @@ export function StudentMarksPage() {
   return (
     <AppShell
       title="My Marks"
-      subtitle={data ? `${data.student.rollNumber} · ${data.student.program} (Year ${data.student.year})` : 'BSc Nursing · 1st Year'}
+      subtitle={data ? `${data.student.rollNumber} · ${data.student.program} (Semester ${data.student.semester ?? 1})` : 'BSc Nursing'}
       headerRight={
         notificationsEnabled ? (
           <NoticeBellButton open={noticesOpen} onToggle={() => setNoticesOpen((v) => !v)} />

@@ -28,6 +28,7 @@ import {
   type LoginResult,
   type MarksBulkPreview,
   type MarksChangeLog,
+  type CurriculumRow,
   type MarksGridResponse,
   type MarksGridRow,
   type MarksPreviewChange,
@@ -979,7 +980,7 @@ export async function apiGetStudents(params?: {
   const page = Math.max(1, params?.page ?? 1);
   const pageSize = params?.pageSize ?? 25;
 
-  let list = db.students.filter((s) => s.isActive && s.year === year);
+  let list = db.students.filter((s) => s.isActive && (s.semester ?? 1) === year);
 
   if (q) {
     list = list.filter(
@@ -1062,7 +1063,7 @@ export async function apiGetStudentById(studentId: string): Promise<{
     throw new ApiError(404, 'Student not found.');
   }
   const subjects = [...db.subjects]
-    .filter((s) => s.year === student.year)
+    .filter((s) => (s.semester ?? 1) === (student.semester ?? 1))
     .sort((a, b) => a.displayOrder - b.displayOrder);
   const exams = [...db.exams].sort((a, b) => a.displayOrder - b.displayOrder);
   const marks = db.marks
@@ -1084,13 +1085,13 @@ export async function apiCreateStudent(input: {
   name: string;
   phone: string;
   parentPhone?: string;
+  semester?: number;
   year?: number;
 }): Promise<StudentRecord> {
   const { db, user: actor } = requireSession(['ADMIN', 'TEACHER']);
-  const year = input.year ?? 1;
-  if (year !== 1) {
-    throw new ApiError(400, 'Only BSc Nursing 1st Year is enabled in the POC.');
-  }
+  const semester = input.semester ?? input.year ?? 1;
+  validateCurriculumSemester(semester);
+  const year = Math.ceil(semester / 2);
 
   const rollNumber = input.rollNumber.trim();
   const name = input.name.trim();
@@ -1108,7 +1109,7 @@ export async function apiCreateStudent(input: {
   if (isPhoneTaken(db, phone)) {
     throw new ApiError(409, `Phone number ${phone} is already registered to another account.`);
   }
-  if (db.students.some((s) => s.isActive && s.year === year && s.rollNumber.toLowerCase() === rollNumber.toLowerCase())) {
+  if (db.students.some((s) => s.isActive && (s.semester ?? 1) === semester && s.rollNumber.toLowerCase() === rollNumber.toLowerCase())) {
     throw new ApiError(409, `Roll number ${rollNumber} already exists in Year ${year}.`);
   }
 
@@ -1143,6 +1144,7 @@ export async function apiCreateStudent(input: {
     email: null,
     program: 'BSc Nursing',
     year,
+    semester,
     status: 'PENDING_PIN',
     failedAttempts: 0,
     isActive: true,
@@ -1162,6 +1164,7 @@ export async function apiUpdateStudent(
     name?: string;
     phone?: string;
     parentPhone?: string | null;
+    semester?: number;
   }
 ): Promise<StudentRecord> {
   const { db } = requireSession(['ADMIN', 'TEACHER']);
@@ -1170,17 +1173,21 @@ export async function apiUpdateStudent(
   const user = db.users.find((u) => u.id === student.userId);
   if (!user) throw new ApiError(404, 'User record not found.');
 
-  if (input.rollNumber !== undefined) {
-    const roll = input.rollNumber.trim();
+  const semester = input.semester ?? student.semester ?? 1;
+  validateCurriculumSemester(semester);
+  if (input.rollNumber !== undefined || semester !== (student.semester ?? 1)) {
+    const roll = input.rollNumber?.trim() ?? student.rollNumber;
     if (!roll) throw new ApiError(400, 'Roll number is required.');
     if (
       db.students.some(
-        (s) => s.id !== studentId && s.isActive && s.year === student.year && s.rollNumber.toLowerCase() === roll.toLowerCase()
+        (s) => s.id !== studentId && s.isActive && (s.semester ?? 1) === semester && s.rollNumber.toLowerCase() === roll.toLowerCase()
       )
     ) {
       throw new ApiError(409, `Roll number ${roll} already exists in Year ${student.year}.`);
     }
     student.rollNumber = roll;
+    student.semester = semester;
+    student.year = Math.ceil(semester / 2);
   }
 
   if (input.name !== undefined) {
@@ -1233,9 +1240,7 @@ export async function apiDeleteStudent(studentId: string): Promise<void> {
 export async function apiPreviewStudentsBulk(file: File, year = 1): Promise<StudentBulkPreview> {
   const { db, user: actor } = requireSession(['ADMIN', 'TEACHER']);
   cleanupExpiredPreviews();
-  if (year !== 1) {
-    throw new ApiError(400, 'Only BSc Nursing 1st Year is enabled in the POC.');
-  }
+  validateCurriculumSemester(year);
 
   const parsed = await parseSpreadsheetFile(file);
   const validRows: StudentBulkPreviewRow[] = [];
@@ -1307,7 +1312,7 @@ export async function apiPreviewStudentsBulk(file: File, year = 1): Promise<Stud
       });
       continue;
     }
-    if (db.students.some((s) => s.isActive && s.year === year && s.rollNumber.toLowerCase() === rollKey)) {
+    if (db.students.some((s) => s.isActive && (s.semester ?? 1) === year && s.rollNumber.toLowerCase() === rollKey)) {
       errors.push({
         rowNumber: row.rowNumber,
         field: 'Roll Number',
@@ -1391,7 +1396,8 @@ export async function apiConfirmStudentsBulk(previewId: string): Promise<BulkCon
       emergencyContact: null,
       email: null,
       program: 'BSc Nursing',
-      year: preview.year,
+      year: Math.ceil(preview.year / 2),
+      semester: preview.year,
       status: 'PENDING_PIN',
       failedAttempts: 0,
       isActive: true,
@@ -1439,7 +1445,7 @@ export async function apiGetExamsAndSubjects(year = 1): Promise<{ exams: Exam[];
   const { db } = requireSession();
   return {
     exams: [...db.exams].sort((a, b) => a.displayOrder - b.displayOrder),
-    subjects: [...db.subjects].filter((s) => s.year === year).sort((a, b) => a.displayOrder - b.displayOrder),
+    subjects: [...db.subjects].filter((s) => (s.semester ?? 1) === year).sort((a, b) => a.displayOrder - b.displayOrder),
   };
 }
 
@@ -1449,11 +1455,11 @@ export async function apiGetMarksGrid(year = 1, examId: string): Promise<MarksGr
   if (!exam) throw new ApiError(404, 'Exam not found.');
 
   const subjects = [...db.subjects]
-    .filter((s) => s.year === year)
+    .filter((s) => (s.semester ?? 1) === year)
     .sort((a, b) => a.displayOrder - b.displayOrder);
 
   const students = db.students
-    .filter((s) => s.isActive && s.year === year)
+    .filter((s) => s.isActive && (s.semester ?? 1) === year)
     .sort((a, b) => a.rollNumber.localeCompare(b.rollNumber, undefined, { numeric: true }));
 
   const marksByKey = new Map(
@@ -1489,7 +1495,7 @@ function validateMarkInput(marksObtained: number | null, isAbsent: boolean, maxM
     return;
   }
   if (marksObtained === null) return;
-  if (Number.isNaN(marksObtained) || marksObtained < 0 || marksObtained > maxMarks) {
+  if (!Number.isFinite(marksObtained) || marksObtained < 0 || marksObtained > maxMarks) {
     throw new ApiError(400, `Marks must be between 0 and ${maxMarks}.`);
   }
   // Max 1 decimal place
@@ -1510,13 +1516,13 @@ export async function apiPatchMarks(
   let updatedCount = 0;
 
   for (const edit of edits) {
-    validateMarkInput(edit.marksObtained, edit.isAbsent, exam.maxMarks);
     const student = db.students.find((s) => s.id === edit.studentId && s.isActive);
     const subject = db.subjects.find((s) => s.id === edit.subjectId);
-    if (!student || !subject) {
+    if (!student || !subject || (student.semester ?? 1) !== (subject.semester ?? 1)) {
       throw new ApiError(404, 'Invalid student or subject in marks edit.');
     }
 
+    validateMarkInput(edit.marksObtained, edit.isAbsent, subject.maxMarks ?? exam.maxMarks);
     const existing = db.marks.find(
       (m) => m.studentId === edit.studentId && m.subjectId === edit.subjectId && m.examId === examId
     );
@@ -1610,12 +1616,12 @@ export async function apiPreviewMarksBulk(
   const exam = db.exams.find((e) => e.id === examId);
   if (!exam) throw new ApiError(404, 'Selected exam not found.');
 
-  const subjects = db.subjects.filter((s) => s.year === year);
+  const subjects = db.subjects.filter((s) => (s.semester ?? 1) === year);
   const parsed = await parseSpreadsheetFile(file);
 
   const studentsByRoll = new Map(
     db.students
-      .filter((s) => s.isActive && s.year === year)
+      .filter((s) => s.isActive && (s.semester ?? 1) === year)
       .map((s) => [s.rollNumber.toLowerCase(), s])
   );
 
@@ -1649,7 +1655,7 @@ export async function apiPreviewMarksBulk(
         continue;
       }
 
-      const parsedCell = parseMarksCell(cellRaw, exam.maxMarks);
+      const parsedCell = parseMarksCell(cellRaw, sub.maxMarks ?? exam.maxMarks);
       if (!parsedCell.valid) {
         errors.push({
           rowNumber: row.rowNumber,
@@ -1735,6 +1741,16 @@ export async function apiConfirmMarksBulk(previewId: string): Promise<BulkConfir
   let added = 0;
   let updated = 0;
 
+  const exam = db.exams.find((item) => item.id === preview.examId);
+  if (!exam) throw new ApiError(404, 'Exam not found.');
+  for (const ch of allChanges) {
+    const subject = db.subjects.find((item) => item.id === ch.subjectId);
+    const student = db.students.find((item) => item.id === ch.studentId && item.isActive);
+    if (!subject || !student || (subject.semester ?? 1) !== preview.year || (student.semester ?? 1) !== preview.year) {
+      throw new ApiError(409, 'The student or subject semester changed. Create a new upload preview.');
+    }
+    validateMarkInput(ch.newValue, ch.newAbsent, subject.maxMarks ?? exam.maxMarks);
+  }
   for (const ch of allChanges) {
     const existing = db.marks.find(
       (m) => m.studentId === ch.studentId && m.subjectId === ch.subjectId && m.examId === preview.examId
@@ -1915,7 +1931,7 @@ export async function apiGetMyStudentMarks(): Promise<{
   if (!student) throw new ApiError(404, 'Student profile not found.');
 
   const subjects = [...db.subjects]
-    .filter((s) => s.year === student.year)
+    .filter((s) => (s.semester ?? 1) === (student.semester ?? 1))
     .sort((a, b) => a.displayOrder - b.displayOrder);
   const exams = [...db.exams].sort((a, b) => a.displayOrder - b.displayOrder);
   const marks = db.marks
@@ -3966,3 +3982,39 @@ export async function apiLogMarksPdfDownload(): Promise<void> {
 
 
 
+
+function validateCurriculumSemester(semester: number) {
+  if (!Number.isInteger(semester) || semester < 1 || semester > 8) {
+    throw new ApiError(400, 'Semester must be between 1 and 8.');
+  }
+}
+
+export async function apiSaveCurriculum(rows: CurriculumRow[]): Promise<{ saved: number }> {
+  const { db } = requireSession(['ADMIN']);
+  const seen = new Set<string>();
+  for (const row of rows) {
+    validateCurriculumSemester(row.semester);
+    const name = row.subject.trim();
+    if (!name || !Number.isFinite(row.maxMarks) || row.maxMarks <= 0) {
+      throw new ApiError(400, 'Each subject needs a name and a positive maximum.');
+    }
+    const key = `${row.semester}:${name.toLowerCase()}`;
+    if (seen.has(key)) throw new ApiError(400, 'Duplicate subject in this semester.');
+    seen.add(key);
+    const existing = db.subjects.find((subject) => (subject.semester ?? 1) === row.semester &&
+      subject.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      if (db.marks.some((mark) => mark.subjectId === existing.id && (mark.marksObtained ?? 0) > row.maxMarks)) {
+        throw new ApiError(409, 'The maximum is below an existing score.');
+      }
+      existing.maxMarks = row.maxMarks;
+    } else {
+      db.subjects.push({
+        id: uid('sub'), name, program: 'BSc Nursing', year: Math.ceil(row.semester / 2),
+        semester: row.semester, maxMarks: row.maxMarks, displayOrder: db.subjects.length + 1,
+      });
+    }
+  }
+  saveDb(db);
+  return { saved: rows.length };
+}

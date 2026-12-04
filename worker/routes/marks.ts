@@ -2,12 +2,54 @@ import { parseUploadedSpreadsheet } from '../excel';
 import { json, readJson, requireAuth } from '../helpers';
 import { type Env, HttpError, uid } from '../types';
 
+type CurriculumSubject = {
+  id: string;
+  name: string;
+  program: string;
+  semester: number;
+  display_order: number;
+  max_marks: number | null;
+};
+
 export async function handleMarksRoutes(
   path: string,
   method: string,
   request: Request,
   env: Env
 ): Promise<Response | null> {
+  if (path === '/api/v1/curriculum' && method === 'PUT') {
+    await requireAuth(request, env, ['ADMIN']);
+    const rows = await readJson<Array<{ semester: number; subject: string; maxMarks: number }>>(request);
+    if (!Array.isArray(rows) || rows.length === 0 || rows.length > 1000) {
+      throw new HttpError(400, 'Upload between 1 and 1,000 subjects.');
+    }
+    const seen = new Set<string>();
+    const statements = rows.map((row, index) => {
+      const name = typeof row?.subject === 'string' ? row.subject.trim() : '';
+      if (!name || !Number.isInteger(row.semester) || row.semester < 1 || row.semester > 8 ||
+          !Number.isFinite(row.maxMarks) || row.maxMarks <= 0) {
+        throw new HttpError(400, `Invalid curriculum row ${index + 2}.`);
+      }
+      const key = `${row.semester}:${name.toLowerCase()}`;
+      if (seen.has(key)) throw new HttpError(400, `Duplicate subject "${name}" in Semester ${row.semester}.`);
+      seen.add(key);
+      return env.DB.prepare(
+        `INSERT INTO subjects (id, name, program, year, semester, display_order, max_marks)
+         VALUES (?, ?, 'BSc Nursing', ?, ?, ?, ?)
+         ON CONFLICT(program, semester, name COLLATE NOCASE) DO UPDATE SET max_marks = excluded.max_marks`
+      ).bind(uid('sub'), name, Math.ceil(row.semester / 2), row.semester, index + 100, row.maxMarks);
+    });
+    try {
+      await env.DB.batch(statements);
+    } catch (error) {
+      if (String(error).includes('Configured maximum is below existing marks')) {
+        throw new HttpError(409, 'A subject maximum is below an existing score. Correct that score before lowering the maximum.');
+      }
+      throw error;
+    }
+    return json({ saved: rows.length });
+  }
+
   if (path === '/api/v1/meta' && method === 'GET') {
     await requireAuth(request, env);
     const url = new URL(request.url);
@@ -20,10 +62,10 @@ export async function handleMarksRoutes(
         display_order: number;
       }>(),
       env.DB.prepare(
-        'SELECT id, name, program, year, display_order FROM subjects WHERE year = ? ORDER BY display_order ASC'
+        'SELECT id, name, program, semester, display_order, max_marks FROM subjects WHERE semester = ? ORDER BY display_order, name'
       )
         .bind(year)
-        .all<{ id: string; name: string; program: string; year: number; display_order: number }>(),
+        .all<CurriculumSubject>(),
     ]);
 
     return json({
@@ -37,7 +79,9 @@ export async function handleMarksRoutes(
         id: s.id,
         name: s.name,
         program: s.program,
-        year: s.year,
+        year: Math.ceil(s.semester / 2),
+        semester: s.semester,
+        maxMarks: s.max_marks,
         displayOrder: s.display_order,
       })),
     });
@@ -58,12 +102,12 @@ export async function handleMarksRoutes(
 
     const [subjectsRes, studentsRes, marksRes] = await Promise.all([
       env.DB.prepare(
-        'SELECT id, name, program, year, display_order FROM subjects WHERE year = ? ORDER BY display_order ASC'
+        'SELECT id, name, program, semester, display_order, max_marks FROM subjects WHERE semester = ? ORDER BY display_order, name'
       )
         .bind(year)
-        .all<{ id: string; name: string; program: string; year: number; display_order: number }>(),
+        .all<CurriculumSubject>(),
       env.DB.prepare(
-        'SELECT s.id, s.roll_number, s.name FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.year = ?'
+        'SELECT s.id, s.roll_number, s.name FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.semester = ?'
       )
         .bind(year)
         .all<{ id: string; roll_number: string; name: string }>(),
@@ -115,7 +159,9 @@ export async function handleMarksRoutes(
         id: s.id,
         name: s.name,
         program: s.program,
-        year: s.year,
+        year: Math.ceil(s.semester / 2),
+        semester: s.semester,
+        maxMarks: s.max_marks,
         displayOrder: s.display_order,
       })),
       rows,
@@ -147,25 +193,25 @@ export async function handleMarksRoutes(
     const subjectIds = [...new Set(body.edits.map((e) => e.subjectId))];
     const studentMap = new Map<
       string,
-      { id: string; user_id: string; roll_number: string; name: string; year: number }
+      { id: string; user_id: string; roll_number: string; name: string; year: number; semester: number }
     >();
-    const subjectMap = new Map<string, string>();
+    const subjectMap = new Map<string, Pick<CurriculumSubject, 'name' | 'semester' | 'max_marks'>>();
 
     if (studentIds.length > 0 && subjectIds.length > 0) {
       const [stuRes, subRes] = await Promise.all([
         env.DB.prepare(
-          `SELECT id, user_id, roll_number, name, year FROM students WHERE id IN (${studentIds.map(() => '?').join(', ')})`
+          `SELECT id, user_id, roll_number, name, year, semester FROM students WHERE id IN (${studentIds.map(() => '?').join(', ')})`
         )
           .bind(...studentIds)
-          .all<{ id: string; user_id: string; roll_number: string; name: string; year: number }>(),
+          .all<{ id: string; user_id: string; roll_number: string; name: string; year: number; semester: number }>(),
         env.DB.prepare(
-          `SELECT id, name FROM subjects WHERE id IN (${subjectIds.map(() => '?').join(', ')})`
+          `SELECT id, name, semester, max_marks FROM subjects WHERE id IN (${subjectIds.map(() => '?').join(', ')})`
         )
           .bind(...subjectIds)
-          .all<{ id: string; name: string }>(),
+          .all<Pick<CurriculumSubject, 'id' | 'name' | 'semester' | 'max_marks'>>(),
       ]);
       for (const s of stuRes.results) studentMap.set(s.id, s);
-      for (const sub of subRes.results) subjectMap.set(sub.id, sub.name);
+      for (const sub of subRes.results) subjectMap.set(sub.id, sub);
     }
 
     const fmtMark = (val: number | null, abs: boolean) =>
@@ -176,7 +222,11 @@ export async function handleMarksRoutes(
     let updatedCount = 0;
 
     for (const edit of body.edits) {
-      validateMarkInput(edit.marksObtained, edit.isAbsent, exam.max_marks);
+      const subject = subjectMap.get(edit.subjectId);
+      if (!subject || subject.semester !== studentMap.get(edit.studentId)?.semester) {
+        throw new HttpError(400, 'The subject must belong to the student’s semester.');
+      }
+      validateMarkInput(edit.marksObtained, edit.isAbsent, subject.max_marks ?? exam.max_marks);
 
       const existing = await env.DB.prepare(
         'SELECT id, marks_obtained, is_absent FROM marks WHERE student_id = ? AND subject_id = ? AND exam_id = ?'
@@ -225,7 +275,7 @@ export async function handleMarksRoutes(
       );
 
       const stu = studentMap.get(edit.studentId);
-      const subjectName = subjectMap.get(edit.subjectId) ?? 'Subject';
+      const subjectName = subjectMap.get(edit.subjectId)?.name ?? 'Subject';
       if (stu) {
         stmts.push(
           env.DB.prepare(
@@ -285,11 +335,11 @@ export async function handleMarksRoutes(
     const parsed = await parseUploadedSpreadsheet(file);
 
     const [subjectsRes, studentsRes, existingMarksRes] = await Promise.all([
-      env.DB.prepare('SELECT id, name FROM subjects WHERE year = ? ORDER BY display_order ASC')
+      env.DB.prepare('SELECT id, name, semester, max_marks FROM subjects WHERE semester = ? ORDER BY display_order, name')
         .bind(year)
-        .all<{ id: string; name: string }>(),
+        .all<Pick<CurriculumSubject, 'id' | 'name' | 'semester' | 'max_marks'>>(),
       env.DB.prepare(
-        'SELECT s.id, s.roll_number, s.name FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.year = ?'
+        'SELECT s.id, s.roll_number, s.name FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.semester = ?'
       )
         .bind(year)
         .all<{ id: string; roll_number: string; name: string }>(),
@@ -330,7 +380,7 @@ export async function handleMarksRoutes(
           rowNumber: row.rowNumber,
           field: 'Roll Number',
           identifier: rollRaw,
-          reason: `Unknown Roll Number "${rollRaw}" for Year ${year}.`,
+          reason: `Unknown Roll Number "${rollRaw}" for Semester ${year}.`,
         });
         continue;
       }
@@ -341,7 +391,7 @@ export async function handleMarksRoutes(
           unchangedCount += 1;
           continue;
         }
-        const parsedCell = parseMarksCell(cellRaw, exam.max_marks);
+        const parsedCell = parseMarksCell(cellRaw, sub.max_marks ?? exam.max_marks);
         if (!parsedCell.valid) {
           errors.push({
             rowNumber: row.rowNumber,
@@ -446,14 +496,20 @@ export async function handleMarksRoutes(
       errors: Array<{ rowNumber: number; field: string; identifier?: string; reason: string }>;
     };
 
-    const [existingMarksRes, studentsRes] = await Promise.all([
+    const [existingMarksRes, studentsRes, subjectsRes, currentExam] = await Promise.all([
       env.DB.prepare('SELECT id, student_id, subject_id FROM marks WHERE exam_id = ?')
         .bind(preview.examId)
         .all<{ id: string; student_id: string; subject_id: string }>(),
-      env.DB.prepare('SELECT id, user_id, roll_number, name, year FROM students WHERE year = ?')
+      env.DB.prepare('SELECT id, user_id, roll_number, name, year, semester FROM students WHERE semester = ?')
         .bind(preview.year)
-        .all<{ id: string; user_id: string; roll_number: string; name: string; year: number }>(),
+         .all<{ id: string; user_id: string; roll_number: string; name: string; year: number; semester: number }>(),
+      env.DB.prepare('SELECT id, max_marks FROM subjects WHERE semester = ?').bind(preview.year)
+        .all<{ id: string; max_marks: number | null }>(),
+      env.DB.prepare('SELECT max_marks FROM exams WHERE id = ?').bind(preview.examId)
+        .first<{ max_marks: number }>(),
     ]);
+    if (!currentExam) throw new HttpError(404, 'Exam not found.');
+    const currentSubjects = new Map(subjectsRes.results.map((subject) => [subject.id, subject]));
     const existingIdByKey = new Map(
       existingMarksRes.results.map((m) => [`${m.student_id}:${m.subject_id}`, m.id])
     );
@@ -466,6 +522,11 @@ export async function handleMarksRoutes(
     const subjectsByStudent = new Map<string, string[]>();
 
     for (const ch of [...preview.newEntries, ...preview.updates]) {
+      const subject = currentSubjects.get(ch.subjectId);
+      if (!subject || !studentById.has(ch.studentId)) {
+        throw new HttpError(409, 'The student or subject semester changed. Create a new upload preview.');
+      }
+      validateMarkInput(ch.newValue, ch.newAbsent, subject.max_marks ?? currentExam.max_marks);
       const existingId = existingIdByKey.get(`${ch.studentId}:${ch.subjectId}`);
       const marksId = existingId ?? uid('mrk');
 
@@ -594,7 +655,7 @@ function validateMarkInput(marksObtained: number | null, isAbsent: boolean, maxM
     return;
   }
   if (marksObtained === null) return;
-  if (Number.isNaN(marksObtained) || marksObtained < 0 || marksObtained > maxMarks) {
+  if (!Number.isFinite(marksObtained) || marksObtained < 0 || marksObtained > maxMarks) {
     throw new HttpError(400, `Marks must be between 0 and ${maxMarks}.`);
   }
   if (Math.round(marksObtained * 10) !== marksObtained * 10) {

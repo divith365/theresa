@@ -16,6 +16,7 @@ import {
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
+import { CurriculumSettingsCard } from '../../components/settings/CurriculumSettingsCard';
 import { FeeSettingsCard } from '../../components/settings/FeeSettingsCard';
 import { TeacherRolesCard } from '../../components/settings/TeacherRolesCard';
 import { Badge } from '../../components/ui/Badge';
@@ -254,6 +255,8 @@ export function AdminSettingsPage() {
           </div>
           <FeeSettingsCard />
         </section>
+
+        <CurriculumSettingsCard />
 
         <section className="space-y-2.5">
           <div className="flex items-center gap-2">

@@ -11,6 +11,7 @@ import type {
   AttendanceMode,
   AuthSession,
   BulkConfirmResult,
+  CurriculumRow,
   CollegeHoliday,
   Exam,
   FeeReceiptStatus,
@@ -325,12 +326,18 @@ export const api = {
           marks: Array<{ subjectId: string; examId: string; marksObtained: number | null; isAbsent: boolean }>;
         }>(`/api/v1/students/${encodeURIComponent(id)}`),
 
+  saveCurriculum: (rows: CurriculumRow[]): Promise<{ saved: number }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiSaveCurriculum(rows))
+      : http('/api/v1/curriculum', { method: 'PUT', body: JSON.stringify(rows) }),
+
   createStudent: (input: {
     rollNumber: string;
     registrationNumber?: string;
     name: string;
     phone: string;
     parentPhone?: string;
+    semester?: number;
     year?: number;
   }): Promise<StudentRecord> =>
     USE_MOCK
@@ -345,6 +352,7 @@ export const api = {
       name?: string;
       phone?: string;
       parentPhone?: string | null;
+      semester?: number;
     }
   ): Promise<StudentRecord> =>
     USE_MOCK

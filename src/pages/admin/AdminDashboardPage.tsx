@@ -49,7 +49,7 @@ export function AdminDashboardPage() {
   return (
     <AppShell
       title="Admin Dashboard"
-      subtitle="BSc Nursing · 1st Year POC"
+      subtitle="BSc Nursing"
       headerRight={
         <div className="flex items-center gap-2">
           <button

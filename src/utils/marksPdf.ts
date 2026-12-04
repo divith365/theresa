@@ -119,7 +119,7 @@ function drawStudentMetaCard(
       leftLabel: 'Student Name:',
       leftValue: student.name,
       rightLabel: 'Program & Year:',
-      rightValue: `${student.program} (Year ${student.year})`,
+      rightValue: `${student.program} (Semester ${student.semester ?? 1})`,
     },
     {
       leftLabel: 'Roll Number:',
@@ -189,11 +189,7 @@ function drawTableHeader(
     const shortLabel = SHORT_EXAM_LABEL[ex.name] ?? ex.name;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
-    doc.text(shortLabel, colX + examColW / 2, y + 5.2, { align: 'center' });
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7);
-    doc.text(`(Max ${ex.maxMarks})`, colX + examColW / 2, y + 9.6, { align: 'center' });
+    doc.text(shortLabel, colX + examColW / 2, y + 7.2, { align: 'center' });
   });
 
   return y + rowH;
@@ -320,60 +316,12 @@ export async function downloadStudentMarksPdf({
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(9);
         doc.setTextColor(15, 23, 42);
-        doc.text(`${val} / ${ex.maxMarks}`, cellCenterX, cellY, { align: 'center' });
+        doc.text(`${val} / ${sub.maxMarks ?? ex.maxMarks}`, cellCenterX, cellY, { align: 'center' });
       }
     });
 
     y += rowH;
   });
-
-  // Exam totals summary row
-  if (subjects.length > 0 && exams.length > 0) {
-    const totalRowH = 10;
-    if (y + totalRowH > footerReserveY) {
-      doc.addPage();
-      y = drawCollegeHeader(doc, logoDataUrl, pageWidth, margin);
-      y = drawTableHeader(doc, exams, margin, y, slColW, subjectColW, examColW);
-    }
-
-    doc.setFillColor(241, 245, 249);
-    doc.rect(margin, y, contentWidth, totalRowH, 'FD');
-    doc.setDrawColor(203, 213, 225);
-    doc.rect(margin, y, contentWidth, totalRowH, 'S');
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.setTextColor(15, 118, 110);
-    doc.text('Total Scored (Entered Subjects)', margin + slColW + 3, y + 6.3);
-
-    exams.forEach((ex, colIdx) => {
-      const colX = margin + slColW + subjectColW + colIdx * examColW;
-      doc.line(colX, y, colX, y + totalRowH);
-
-      let obtainedSum = 0;
-      let possibleSum = 0;
-      let hasAnyNumeric = false;
-      for (const sub of subjects) {
-        const entry = byKey.get(`${sub.id}:${ex.id}`);
-        if (entry && !entry.isAbsent && entry.marksObtained !== null) {
-          obtainedSum += entry.marksObtained;
-          possibleSum += ex.maxMarks;
-          hasAnyNumeric = true;
-        }
-      }
-
-      const display = hasAnyNumeric
-        ? `${Number.isInteger(obtainedSum) ? obtainedSum : obtainedSum.toFixed(1)} / ${possibleSum}`
-        : '–';
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.5);
-      doc.setTextColor(hasAnyNumeric ? 15 : 148, hasAnyNumeric ? 23 : 163, hasAnyNumeric ? 42 : 184);
-      doc.text(display, colX + examColW / 2, y + 6.3, { align: 'center' });
-    });
-
-    y += totalRowH;
-  }
 
   // Note below table
   y += 6;
@@ -392,5 +340,5 @@ export async function downloadStudentMarksPdf({
 
   const safeRoll = sanitizeFilenamePart(student.rollNumber);
   const safeName = sanitizeFilenamePart(student.name);
-  doc.save(`${safeRoll}-${safeName}-BSc${student.year}-Marks.pdf`);
+  doc.save(`${safeRoll}-${safeName}-BSc-Semester${student.semester ?? 1}-Marks.pdf`);
 }

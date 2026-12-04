@@ -31,9 +31,6 @@ export function StudentMarksMatrix({ subjects, exams, marks }: StudentMarksMatri
               {exams.map((ex) => (
                 <th key={ex.id} className="px-3 py-3 text-center">
                   <div>{SHORT_EXAM_LABEL[ex.name] ?? ex.name}</div>
-                  <div className="text-[10px] font-medium normal-case text-slate-400">
-                    / {ex.maxMarks}
-                  </div>
                 </th>
               ))}
             </tr>
@@ -61,7 +58,7 @@ export function StudentMarksMatrix({ subjects, exams, marks }: StudentMarksMatri
                         <span className="font-semibold text-slate-900">
                           {text}
                           <span className="ml-0.5 text-xs font-normal text-slate-400">
-                            /{ex.maxMarks}
+                            /{sub.maxMarks ?? ex.maxMarks}
                           </span>
                         </span>
                       )}

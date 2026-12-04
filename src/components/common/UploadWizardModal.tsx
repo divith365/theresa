@@ -35,6 +35,7 @@ interface UploadWizardModalProps {
   onClose: () => void;
   type: UploadType;
   defaultExamId?: string;
+  defaultSemester?: number;
 }
 
 export function UploadWizardModal({
@@ -42,13 +43,14 @@ export function UploadWizardModal({
   onClose,
   type,
   defaultExamId,
+  defaultSemester = 1,
 }: UploadWizardModalProps) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const { data: meta } = useExamsAndSubjects(1);
-  const [year, setYear] = useState(1);
+  const [year, setYear] = useState(defaultSemester);
   const [examId, setExamId] = useState(defaultExamId ?? 'exam-ia1');
   const [fileError, setFileError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -60,7 +62,7 @@ export function UploadWizardModal({
 
   useEffect(() => {
     if (open) {
-      setYear(1);
+      setYear(defaultSemester);
       setExamId(defaultExamId ?? meta?.exams[0]?.id ?? 'exam-ia1');
       setFileError('');
       setTeacherPreview(null);
@@ -69,7 +71,7 @@ export function UploadWizardModal({
       setResult(null);
       if (fileRef.current) fileRef.current.value = '';
     }
-  }, [open, defaultExamId, meta?.exams]);
+  }, [open, defaultExamId, defaultSemester, meta?.exams]);
 
   const title =
     type === 'TEACHERS'
@@ -84,14 +86,17 @@ export function UploadWizardModal({
       return;
     }
     if (type === 'STUDENTS') {
-      downloadStudentTemplate('BSc Nursing - 1st Year');
+      downloadStudentTemplate(`BSc Nursing - Semester ${year}`);
       return;
     }
-    // Marks template pre-filled with 1st-year students
+    // Prefill with students and subjects in the selected semester
     try {
       const grid = await api.getMarksGrid(year, examId);
       const students = grid.rows.map((r) => ({ rollNumber: r.rollNumber, name: r.name }));
-      downloadMarksTemplate(students, grid.exam.name, year);
+      downloadMarksTemplate(students, grid.exam.name, year, grid.subjects.map((subject) => ({
+        name: subject.name,
+        maxMarks: subject.maxMarks ?? grid.exam.maxMarks,
+      })));
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : 'Failed to generate marks template.', 'error');
     }
@@ -233,14 +238,13 @@ export function UploadWizardModal({
           {type !== 'TEACHERS' && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Select
-                label="Program & Year"
+                label="Program & Semester"
                 value={year}
                 onChange={(e) => setYear(Number(e.target.value))}
               >
-                <option value={1}>BSc Nursing – 1st Year</option>
-                <option value={2} disabled>BSc Nursing – 2nd Year (Later)</option>
-                <option value={3} disabled>BSc Nursing – 3rd Year (Later)</option>
-                <option value={4} disabled>BSc Nursing – 4th Year (Later)</option>
+                {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) => (
+                <option key={semester} value={semester}>BSc Nursing – Semester {semester}</option>
+              ))}
               </Select>
 
               {type === 'MARKS' && (
@@ -251,7 +255,7 @@ export function UploadWizardModal({
                 >
                   {(meta?.exams ?? []).map((ex) => (
                     <option key={ex.id} value={ex.id}>
-                      {ex.name} (/{ex.maxMarks})
+                      {ex.name}
                     </option>
                   ))}
                 </Select>
@@ -269,7 +273,7 @@ export function UploadWizardModal({
                   <p className="text-sm font-semibold text-slate-900">1. Download Excel Template</p>
                   <p className="text-xs text-slate-500">
                     {type === 'MARKS'
-                      ? 'Pre-filled with 1st Year student roll numbers & names.'
+                      ? 'Pre-filled with this semester’s students and subjects.'
                       : 'Includes required headers and a sample row (delete sample row before uploading).'}
                   </p>
                 </div>
@@ -376,7 +380,7 @@ export function UploadWizardModal({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
             <span className="font-semibold text-slate-700">
-              {studentPreview.fileName} · Year {studentPreview.year}
+              {studentPreview.fileName} · Semester {studentPreview.year}
             </span>
             <div className="flex items-center gap-2">
               <Badge tone="emerald">{studentPreview.validRows.length} Valid</Badge>

@@ -304,7 +304,7 @@ export async function handleMeRoutes(
     const stuRow = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, sc.address, sc.emergency_contact, sc.email,
-              s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
@@ -325,6 +325,7 @@ export async function handleMeRoutes(
         email: string | null;
         program: string;
         year: number;
+        semester: number;
         status: string;
         failed_attempts: number;
         is_active: number;
@@ -336,10 +337,10 @@ export async function handleMeRoutes(
 
     const [subjectsRes, examsRes, marksRes] = await Promise.all([
       env.DB.prepare(
-        'SELECT id, name, program, year, display_order FROM subjects WHERE year = ? ORDER BY display_order ASC'
+        'SELECT id, name, program, year, semester, max_marks, display_order FROM subjects WHERE semester = ? ORDER BY display_order, name'
       )
-        .bind(stuRow.year)
-        .all<{ id: string; name: string; program: string; year: number; display_order: number }>(),
+        .bind(stuRow.semester)
+        .all<{ id: string; name: string; program: string; year: number; semester: number; max_marks: number | null; display_order: number }>(),
       env.DB.prepare('SELECT id, name, max_marks, display_order FROM exams ORDER BY display_order ASC').all<{
         id: string;
         name: string;
@@ -367,6 +368,7 @@ export async function handleMeRoutes(
         email: stuRow.email ?? null,
         program: stuRow.program,
         year: stuRow.year,
+        semester: stuRow.semester,
         status: stuRow.status,
         failedAttempts: stuRow.failed_attempts,
         isActive: stuRow.is_active === 1,
@@ -378,6 +380,8 @@ export async function handleMeRoutes(
         name: s.name,
         program: s.program,
         year: s.year,
+        semester: s.semester,
+        maxMarks: s.max_marks,
         displayOrder: s.display_order,
       })),
       exams: examsRes.results.map((e) => ({

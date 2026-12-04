@@ -25,6 +25,7 @@ interface StudentRow {
   email: string | null;
   program: string;
   year: number;
+  semester: number;
   status: AccountStatus;
   failed_attempts: number;
   is_active: number;
@@ -46,6 +47,7 @@ function mapStudent(r: StudentRow) {
     email: r.email ?? null,
     program: r.program,
     year: r.year,
+    semester: r.semester,
     status: r.status,
     failedAttempts: r.failed_attempts,
     isActive: r.is_active === 1,
@@ -88,7 +90,7 @@ export async function handleStudentRoutes(
     const rows = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, sc.address, sc.emergency_contact, sc.email,
-              s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
@@ -139,12 +141,12 @@ export async function handleStudentRoutes(
     const rows = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, sc.address, sc.emergency_contact, sc.email,
-              s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
        LEFT JOIN student_contact_details sc ON sc.student_id = s.id
-       WHERE u.is_active = 1 AND s.year = ?`
+       WHERE u.is_active = 1 AND s.semester = ?`
     )
       .bind(year)
       .all<StudentRow>();
@@ -201,10 +203,12 @@ export async function handleStudentRoutes(
       phone?: string;
       parentPhone?: string;
       year?: number;
+      semester?: number;
     }>(request);
 
-    const year = body.year ?? 1;
-    if (year !== 1) throw new HttpError(400, 'Only BSc Nursing 1st Year is enabled in the POC.');
+    const semester = body.semester ?? body.year ?? 1;
+    validateSemester(semester);
+    const year = Math.ceil(semester / 2);
 
     const rollNumber = (body.rollNumber ?? '').trim();
     const name = (body.name ?? '').trim();
@@ -223,12 +227,12 @@ export async function handleStudentRoutes(
     }
 
     const dupRoll = await env.DB.prepare(
-      'SELECT s.id FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.year = ? AND LOWER(s.roll_number) = LOWER(?)'
+      'SELECT s.id FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.semester = ? AND LOWER(s.roll_number) = LOWER(?)'
     )
-      .bind(year, rollNumber)
+      .bind(semester, rollNumber)
       .first();
     if (dupRoll) {
-      throw new HttpError(409, `Roll number ${rollNumber} already exists in Year ${year}.`);
+      throw new HttpError(409, `Roll number ${rollNumber} already exists in Semester ${semester}.`);
     }
 
     const now = new Date().toISOString();
@@ -240,8 +244,8 @@ export async function handleStudentRoutes(
         "INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by) VALUES (?, ?, 'STUDENT', NULL, 'PENDING_PIN', 0, 1, ?, ?)"
       ).bind(userId, phone, now, actor.id),
       env.DB.prepare(
-        "INSERT INTO students (id, user_id, roll_number, registration_number, name, parent_phone, program, year, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, 'BSc Nursing', ?, ?, ?)"
-      ).bind(studentId, userId, rollNumber, registrationNumber, name, parentPhone, year, now, actor.id),
+        "INSERT INTO students (id, user_id, roll_number, registration_number, name, parent_phone, program, year, semester, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, 'BSc Nursing', ?, ?, ?, ?)"
+      ).bind(studentId, userId, rollNumber, registrationNumber, name, parentPhone, year, semester, now, actor.id),
     ]);
 
     await recordStudentActivity(env.DB, {
@@ -255,7 +259,7 @@ export async function handleStudentRoutes(
       actorRole: actor.userType,
       category: 'ACCOUNT',
       action: 'STUDENT_CREATED',
-      summary: `Created student account (${rollNumber}, Year ${year})`,
+      summary: `Created student account (${rollNumber}, Semester ${semester})`,
       details: { phone, parentPhone, registrationNumber },
     }).catch(() => {});
 
@@ -273,6 +277,7 @@ export async function handleStudentRoutes(
         email: null,
         program: 'BSc Nursing',
         year,
+        semester,
         status: 'PENDING_PIN',
         failedAttempts: 0,
         isActive: true,
@@ -289,13 +294,13 @@ export async function handleStudentRoutes(
     const form = await request.formData();
     const file = form.get('file');
     const year = Number(form.get('year') ?? 1) || 1;
-    if (year !== 1) throw new HttpError(400, 'Only BSc Nursing 1st Year is enabled in the POC.');
+    validateSemester(year);
     if (!(file instanceof File)) throw new HttpError(400, 'Excel or CSV file is required.');
 
     const parsed = await parseUploadedSpreadsheet(file);
 
     const existingRollsRes = await env.DB.prepare(
-      'SELECT LOWER(s.roll_number) AS roll FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.year = ?'
+      'SELECT LOWER(s.roll_number) AS roll FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.semester = ?'
     )
       .bind(year)
       .all<{ roll: string }>();
@@ -382,7 +387,7 @@ export async function handleStudentRoutes(
           rowNumber: row.rowNumber,
           field: 'Roll Number',
           identifier: rollNumber,
-          reason: `Roll number ${rollNumber} already exists in Year ${year}.`,
+          reason: `Roll number ${rollNumber} already exists in Semester ${year}.`,
         });
         continue;
       }
@@ -454,7 +459,7 @@ export async function handleStudentRoutes(
           "INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by) VALUES (?, ?, 'STUDENT', NULL, 'PENDING_PIN', 0, 1, ?, ?)"
         ).bind(userId, row.phone, now, actor.id),
         env.DB.prepare(
-          "INSERT INTO students (id, user_id, roll_number, registration_number, name, parent_phone, program, year, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, 'BSc Nursing', ?, ?, ?)"
+          "INSERT INTO students (id, user_id, roll_number, registration_number, name, parent_phone, program, year, semester, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, 'BSc Nursing', ?, ?, ?, ?)"
         ).bind(
           stuId,
           userId,
@@ -462,6 +467,7 @@ export async function handleStudentRoutes(
           row.registrationNumber,
           row.name,
           row.parentPhone,
+          Math.ceil(preview.year / 2),
           preview.year,
           now,
           actor.id
@@ -477,11 +483,11 @@ export async function handleStudentRoutes(
           userId,
           row.rollNumber,
           row.name,
-          preview.year,
+          Math.ceil(preview.year / 2),
           actor.id,
           actor.name,
           actor.userType,
-          `Created student account via bulk upload (${row.rollNumber}, Year ${preview.year})`,
+          `Created student account via bulk upload (${row.rollNumber}, Semester ${preview.year})`,
           JSON.stringify({ fileName: preview.fileName, phone: row.phone }),
           now
         )
@@ -529,7 +535,7 @@ export async function handleStudentRoutes(
     const row = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, sc.address, sc.emergency_contact, sc.email,
-              s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
@@ -543,10 +549,10 @@ export async function handleStudentRoutes(
 
     const [subjectsRes, examsRes, marksRes, enrichedStudents] = await Promise.all([
       env.DB.prepare(
-        'SELECT id, name, program, year, display_order FROM subjects WHERE year = ? ORDER BY display_order ASC'
+        'SELECT id, name, program, year, semester, max_marks, display_order FROM subjects WHERE semester = ? ORDER BY display_order, name'
       )
-        .bind(row.year)
-        .all<{ id: string; name: string; program: string; year: number; display_order: number }>(),
+        .bind(row.semester)
+        .all<{ id: string; name: string; program: string; year: number; semester: number; max_marks: number | null; display_order: number }>(),
       env.DB.prepare('SELECT id, name, max_marks, display_order FROM exams ORDER BY display_order ASC').all<{
         id: string;
         name: string;
@@ -568,6 +574,8 @@ export async function handleStudentRoutes(
         name: s.name,
         program: s.program,
         year: s.year,
+        semester: s.semester,
+        maxMarks: s.max_marks,
         displayOrder: s.display_order,
       })),
       exams: examsRes.results.map((e) => ({
@@ -591,7 +599,7 @@ export async function handleStudentRoutes(
     const existing = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, sc.address, sc.emergency_contact, sc.email,
-              s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
@@ -608,18 +616,21 @@ export async function handleStudentRoutes(
       name?: string;
       phone?: string;
       parentPhone?: string | null;
+      semester?: number;
     }>(request);
 
+    const nextSemester = body.semester ?? existing.semester;
+    validateSemester(nextSemester);
     let nextRoll = existing.roll_number;
-    if (body.rollNumber !== undefined) {
-      const r = body.rollNumber.trim();
+    if (body.rollNumber !== undefined || nextSemester !== existing.semester) {
+      const r = body.rollNumber?.trim() ?? existing.roll_number;
       if (!r) throw new HttpError(400, 'Roll number is required.');
       const dup = await env.DB.prepare(
-        'SELECT s.id FROM students s JOIN users u ON u.id = s.user_id WHERE s.id != ? AND u.is_active = 1 AND s.year = ? AND LOWER(s.roll_number) = LOWER(?)'
+        'SELECT s.id FROM students s JOIN users u ON u.id = s.user_id WHERE s.id != ? AND u.is_active = 1 AND s.semester = ? AND LOWER(s.roll_number) = LOWER(?)'
       )
-        .bind(stuId, existing.year, r)
+        .bind(stuId, nextSemester, r)
         .first();
-      if (dup) throw new HttpError(409, `Roll number ${r} already exists in Year ${existing.year}.`);
+      if (dup) throw new HttpError(409, `Roll number ${r} already exists in Semester ${nextSemester}.`);
       nextRoll = r;
     }
 
@@ -657,8 +668,8 @@ export async function handleStudentRoutes(
     await env.DB.batch([
       env.DB.prepare('UPDATE users SET phone = ? WHERE id = ?').bind(nextPhone, existing.user_id),
       env.DB.prepare(
-        'UPDATE students SET roll_number = ?, registration_number = ?, name = ?, parent_phone = ? WHERE id = ?'
-      ).bind(nextRoll, nextReg, nextName, nextParent, stuId),
+        'UPDATE students SET roll_number = ?, registration_number = ?, name = ?, parent_phone = ?, semester = ?, year = ? WHERE id = ?'
+      ).bind(nextRoll, nextReg, nextName, nextParent, nextSemester, Math.ceil(nextSemester / 2), stuId),
     ]);
 
     const changedFields: string[] = [];
@@ -667,6 +678,7 @@ export async function handleStudentRoutes(
     if (nextPhone !== existing.phone) changedFields.push('phone');
     if (nextParent !== existing.parent_phone) changedFields.push('parent phone');
     if (nextReg !== existing.registration_number) changedFields.push('registration number');
+    if (nextSemester !== existing.semester) changedFields.push('semester');
 
     if (changedFields.length > 0) {
       await recordStudentActivity(env.DB, {
@@ -688,7 +700,7 @@ export async function handleStudentRoutes(
     const updated = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, sc.address, sc.emergency_contact, sc.email,
-              s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
@@ -733,4 +745,10 @@ export async function handleStudentRoutes(
   }
 
   return null;
+}
+
+function validateSemester(value: number) {
+  if (!Number.isInteger(value) || value < 1 || value > 8) {
+    throw new HttpError(400, 'Semester must be between 1 and 8.');
+  }
 }
