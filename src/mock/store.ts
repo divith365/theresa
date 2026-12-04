@@ -544,6 +544,9 @@ export async function apiUnlockUser(targetUserId: string): Promise<void> {
 
 export async function apiLockUser(targetUserId: string): Promise<void> {
   const { db, user: admin } = requireSession(['ADMIN']);
+  if (!loadMockModuleSettings().accountLockControlsEnabled) {
+    throw new ApiError(403, 'Manual account lock controls are disabled by admin.');
+  }
   const target = db.users.find((u) => u.id === targetUserId && u.isActive && u.userType !== 'ADMIN');
   if (!target) throw new ApiError(404, 'User not found.');
   target.status = 'LOCKED';
@@ -559,6 +562,9 @@ export async function apiLockUser(targetUserId: string): Promise<void> {
 
 export async function apiBulkLockUsers(userType: 'TEACHER' | 'STUDENT', action: 'LOCK' | 'UNLOCK'): Promise<{ changed: number }> {
   const { db, user: admin } = requireSession(['ADMIN']);
+  if (!loadMockModuleSettings().accountLockControlsEnabled) {
+    throw new ApiError(403, 'Manual account lock controls are disabled by admin.');
+  }
   const targets = db.users.filter((u) => u.isActive && u.userType === userType &&
     (action === 'LOCK' ? u.status !== 'LOCKED' : u.status === 'LOCKED'));
   for (const target of targets) {
@@ -2867,6 +2873,7 @@ function loadMockModuleSettings(): ModuleSettings {
         feeManagementEnabled: parsed.feeManagementEnabled ?? true,
         studentFeeEnabled: parsed.studentFeeEnabled ?? true,
         studentNotificationsEnabled: parsed.studentNotificationsEnabled ?? legacyNotif,
+        accountLockControlsEnabled: parsed.accountLockControlsEnabled ?? false,
       };
     }
   } catch {
@@ -2881,6 +2888,7 @@ function loadMockModuleSettings(): ModuleSettings {
     feeManagementEnabled: true,
     studentFeeEnabled: true,
     studentNotificationsEnabled: true,
+    accountLockControlsEnabled: false,
   };
 }
 
@@ -2960,6 +2968,7 @@ export async function apiUpdateModuleSettings(
     studentFeeEnabled: patch.studentFeeEnabled ?? cur.studentFeeEnabled,
     studentNotificationsEnabled:
       patch.studentNotificationsEnabled ?? cur.studentNotificationsEnabled,
+    accountLockControlsEnabled: patch.accountLockControlsEnabled ?? cur.accountLockControlsEnabled,
   };
   localStorage.setItem(MOCK_MODULE_SETTINGS_KEY, JSON.stringify(next));
   return next;

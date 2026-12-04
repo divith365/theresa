@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { KeyRound, LockOpen, ShieldCheck } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import type { LockedUserItem } from '../../types';
 import { AppShell } from '../../components/layout/AppShell';
@@ -16,6 +16,7 @@ import { formatPhoneDisplay } from '../../utils/phone';
 export function LockedAccountsPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const { data: moduleSettings } = useModuleSettings();
   const [selected, setSelected] = useState<{ item: LockedUserItem; action: 'UNLOCK' | 'RESET_PIN' } | null>(
     null
   );
@@ -76,7 +77,7 @@ export function LockedAccountsPage() {
       showBack
       backTo="/admin"
     >
-      <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4">
+      {moduleSettings?.accountLockControlsEnabled && <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4">
         <h2 className="text-sm font-bold text-slate-900">Bulk account controls</h2>
         <p className="mt-1 text-xs text-slate-500">Lock or unlock all active accounts in a group. Unlock also clears failed-attempt locks.</p>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -89,7 +90,7 @@ export function LockedAccountsPage() {
             </div>;
           })}
         </div>
-      </section>
+      </section>}
       {query.isLoading ? (
         <LoadingSkeleton rows={3} />
       ) : query.isError ? (

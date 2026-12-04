@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Edit3, IndianRupee, KeyRound, LockOpen, Phone, Trash2, UserCheck } from 'lucide-react';
+import { Download, Edit3, IndianRupee, KeyRound, LockKeyhole, LockOpen, Phone, Trash2, UserCheck } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
@@ -319,8 +319,18 @@ export function StudentDetailPage() {
                     Unlock Account
                   </Button>
                 )}
-                {student.status !== 'LOCKED' && (
-                  <Button variant="outline" onClick={() => setConfirmAction('LOCK')}>Lock Student & Parent Access</Button>
+                {moduleSettings?.accountLockControlsEnabled && student.status !== 'LOCKED' && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    leftIcon={<LockKeyhole className="h-4 w-4" />}
+                    aria-label="Lock student and parent access"
+                    title="Lock student and parent access"
+                    className="!h-10 !w-10 !min-h-10 !px-0"
+                    onClick={() => setConfirmAction('LOCK')}
+                  >
+                    <span className="sr-only">Lock student and parent access</span>
+                  </Button>
                 )}
                 <Button
                   variant="outline"

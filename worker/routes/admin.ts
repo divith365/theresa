@@ -59,6 +59,9 @@ export async function handleAdminRoutes(
   // Locked Users
   if (path === '/api/v1/admin/accounts/bulk-lock' && method === 'POST') {
     const admin = await requireAuth(request, env, ['ADMIN']);
+    if (!(await getAppModuleSettings(env.DB)).accountLockControlsEnabled) {
+      throw new HttpError(403, 'Manual account lock controls are disabled by admin.');
+    }
     const body = await readJson<{ userType?: UserType; action?: 'LOCK' | 'UNLOCK' }>(request);
     if (!['TEACHER', 'STUDENT'].includes(body.userType ?? '') || !['LOCK', 'UNLOCK'].includes(body.action ?? '')) {
       throw new HttpError(400, 'Choose teachers or students and lock or unlock.');
@@ -80,6 +83,9 @@ export async function handleAdminRoutes(
   const lockMatch = path.match(/^\/api\/v1\/users\/([^/]+)\/lock$/);
   if (lockMatch && method === 'POST') {
     const admin = await requireAuth(request, env, ['ADMIN']);
+    if (!(await getAppModuleSettings(env.DB)).accountLockControlsEnabled) {
+      throw new HttpError(403, 'Manual account lock controls are disabled by admin.');
+    }
     const targetId = decodeURIComponent(lockMatch[1]);
     const target = await env.DB.prepare(
       `SELECT u.id, u.user_type, COALESCE(t.name, s.name, 'User') AS name

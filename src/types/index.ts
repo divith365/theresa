@@ -467,6 +467,7 @@ export interface ModuleSettings {
   feeManagementEnabled: boolean;
   studentFeeEnabled: boolean;
   studentNotificationsEnabled: boolean;
+  accountLockControlsEnabled: boolean;
 }
 
 export type AttendanceMode = 'CAMPUS' | 'WFH';

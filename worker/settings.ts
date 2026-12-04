@@ -9,6 +9,7 @@ export interface AppModuleSettings {
   feeManagementEnabled: boolean;
   studentFeeEnabled: boolean;
   studentNotificationsEnabled: boolean;
+  accountLockControlsEnabled: boolean;
 }
 
 export const SETTING_KEYS = {
@@ -21,6 +22,7 @@ export const SETTING_KEYS = {
   FEE_MANAGEMENT_ENABLED: 'fee_management_enabled',
   STUDENT_FEE_ENABLED: 'student_fee_enabled',
   STUDENT_NOTIFICATIONS_ENABLED: 'student_notifications_enabled',
+  ACCOUNT_LOCK_CONTROLS_ENABLED: 'account_lock_controls_enabled',
   WEEKLY_OFF_DAYS: 'weekly_off_days',
 } as const;
 
@@ -41,7 +43,7 @@ export async function getWeeklyOffDays(db: D1Database): Promise<number[]> {
 
 export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSettings> {
   const rows = await db
-    .prepare('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .prepare('SELECT key, value FROM app_settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(
       SETTING_KEYS.ATTENDANCE_ENABLED,
       SETTING_KEYS.LEAVE_ENABLED,
@@ -51,7 +53,8 @@ export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSet
       SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED,
       SETTING_KEYS.FEE_MANAGEMENT_ENABLED,
       SETTING_KEYS.STUDENT_FEE_ENABLED,
-      SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED
+      SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED,
+      SETTING_KEYS.ACCOUNT_LOCK_CONTROLS_ENABLED
     )
     .all<{ key: string; value: string }>();
 
@@ -79,6 +82,7 @@ export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSet
       SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED,
       legacyNotifications
     ),
+    accountLockControlsEnabled: readBool(SETTING_KEYS.ACCOUNT_LOCK_CONTROLS_ENABLED, false),
   };
 }
 

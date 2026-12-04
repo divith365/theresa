@@ -227,6 +227,7 @@ export async function handleAttendanceRoutes(
       feeManagementEnabled?: boolean;
       studentFeeEnabled?: boolean;
       studentNotificationsEnabled?: boolean;
+      accountLockControlsEnabled?: boolean;
     }>(request);
 
     const patches: Array<[keyof typeof body, string]> = [
@@ -238,6 +239,7 @@ export async function handleAttendanceRoutes(
       ['feeManagementEnabled', SETTING_KEYS.FEE_MANAGEMENT_ENABLED],
       ['studentFeeEnabled', SETTING_KEYS.STUDENT_FEE_ENABLED],
       ['studentNotificationsEnabled', SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED],
+      ['accountLockControlsEnabled', SETTING_KEYS.ACCOUNT_LOCK_CONTROLS_ENABLED],
     ];
 
     for (const [prop, settingKey] of patches) {

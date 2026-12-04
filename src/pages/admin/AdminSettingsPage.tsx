@@ -14,6 +14,7 @@ import {
   MapPin,
   Tags,
   Users,
+  ShieldCheck,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
@@ -124,6 +125,16 @@ const FEE_MODULES: ModuleCardConfig[] = [
   },
 ];
 
+const ACCOUNT_MODULES: ModuleCardConfig[] = [
+  {
+    key: 'accountLockControlsEnabled',
+    title: 'Manual Account Lock Controls',
+    description: 'Allow admins to manually lock individual student or teacher accounts and lock or unlock everyone in a group. Automatic locks after repeated incorrect PINs continue to work when this is off.',
+    icon: ShieldCheck,
+    iconBgClass: 'bg-rose-50 text-rose-700',
+  },
+];
+
 function SettingsSection({ title, icon: Icon, children }: {
   title: string;
   icon: typeof Users;
@@ -157,6 +168,7 @@ export function AdminSettingsPage() {
     feeManagementEnabled: true,
     studentFeeEnabled: true,
     studentNotificationsEnabled: true,
+    accountLockControlsEnabled: false,
   };
 
   const handleToggle = async (key: ToggleKey, nextVal: boolean, label: string) => {
@@ -276,6 +288,7 @@ export function AdminSettingsPage() {
           <>
             {renderSection('Teacher / Faculty Modules', Users, TEACHER_MODULES)}
             {renderSection('Student Portal Modules', GraduationCap, STUDENT_MODULES)}
+            {renderSection('Account Security Settings', ShieldCheck, ACCOUNT_MODULES)}
           </>
         )}
 

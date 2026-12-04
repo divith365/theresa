@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Edit3, KeyRound, LockOpen, Mail, Phone, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import { AppShell } from '../../components/layout/AppShell';
 import { TeacherFormModal } from '../../components/teachers/TeacherFormModal';
@@ -19,6 +19,7 @@ export function TeacherDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const { data: moduleSettings } = useModuleSettings();
 
   const [editOpen, setEditOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'LOCK' | 'DELETE' | null>(null);
@@ -163,7 +164,7 @@ export function TeacherDetailPage() {
                   Unlock Account
                 </Button>
               )}
-              {teacher.status !== 'LOCKED' && (
+              {moduleSettings?.accountLockControlsEnabled && teacher.status !== 'LOCKED' && (
                 <Button variant="outline" onClick={() => setConfirmAction('LOCK')}>Lock Account</Button>
               )}
               <Button
