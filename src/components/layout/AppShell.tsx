@@ -129,6 +129,9 @@ export function AppShell({
     { to: '/students', label: 'Students', icon: GraduationCap },
     { to: '/admin/teachers', label: 'Teachers', icon: Users },
     { to: '/marks', label: 'Marks', icon: ClipboardCheck },
+    ...(studentFeeEnabled
+      ? [{ to: '/admin/fees', label: 'Fees', icon: IndianRupee }]
+      : []),
   ];
 
   const adminMoreNav: NavItem[] = [
@@ -140,9 +143,6 @@ export function AppShell({
       : []),
     ...(leaveEnabled
       ? [{ to: '/admin/leaves', label: 'Teacher Leaves', icon: CalendarOff }]
-      : []),
-    ...(studentFeeEnabled
-      ? [{ to: '/admin/fees', label: 'Student Fees', icon: IndianRupee }]
       : []),
     { to: '/admin/settings', label: 'Portal Settings', icon: Settings },
     { to: '/admin/locked', label: 'Locked Accounts', icon: Lock },
