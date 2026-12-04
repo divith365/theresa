@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Download, GraduationCap, Plus, Search, Upload } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys, useExamsAndSubjects, useModuleSettings } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
@@ -26,7 +26,6 @@ export function StudentsPage() {
   const showFeeSummaries = session?.userType === 'ADMIN' && moduleSettings?.feeManagementEnabled === true;
   const { showToast } = useToast();
   const [year, setYear] = useState(1);
-  const [examId, setExamId] = useState('');
   const [search, setSearch] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
   const [sort, setSort] = useState<StudentSort>('roll_asc');
@@ -50,24 +49,6 @@ export function StudentsPage() {
   });
 
   const data = query.data;
-  const meta = useExamsAndSubjects(year);
-  const selectedExam = meta.data?.exams.find((exam) => exam.id === examId) ?? meta.data?.exams[0];
-  const marks = useQuery({
-    queryKey: queryKeys.marksGrid(year, selectedExam?.id ?? ''),
-    queryFn: () => api.getMarksGrid(year, selectedExam?.id ?? ''),
-    enabled: Boolean(selectedExam),
-  });
-  const marksByStudent = new Map(marks.data?.rows.map((row) => [row.studentId, row.cells]));
-  const renderSubjectMarks = (studentId: string) => {
-    const grid = marks.data;
-    if (!grid) return null;
-    return grid.subjects.map((subject) => {
-      const cell = marksByStudent.get(studentId)?.[subject.id];
-      const maximum = subject.maxMarks ?? grid.exam.maxMarks;
-      const score = cell?.isAbsent ? 'AB' : cell?.marksObtained ?? '–';
-      return <span key={subject.id} className="whitespace-nowrap"><strong>{subject.name}</strong> {score}/{maximum}</span>;
-    });
-  };
 
   const handleExport = async () => {
     setExporting(true);
@@ -120,8 +101,8 @@ export function StudentsPage() {
         {/* Global search across semesters */}
         <GlobalSearchBar placeholder="Global search across semesters (name, roll/reg ID, student or parent phone)..." />
 
-        {/* Year Filter, Local Filter & Sort */}
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        {/* Semester filter, search, and sort */}
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           <select
             value={year}
             onChange={(e) => {
@@ -134,11 +115,6 @@ export function StudentsPage() {
             {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) => (
                 <option key={semester} value={semester}>BSc Nursing – Semester {semester}</option>
               ))}
-          </select>
-
-          <select value={selectedExam?.id ?? ''} onChange={(event) => setExamId(event.target.value)}
-            aria-label="Select assessment" className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm">
-            {(meta.data?.exams ?? []).map((exam) => <option key={exam.id} value={exam.id}>{exam.name}</option>)}
           </select>
 
           <div className="relative">
@@ -168,7 +144,6 @@ export function StudentsPage() {
           </select>
         </div>
 
-        {(marks.isError || meta.isError) && <ErrorBanner message="Could not load subject marks." onRetry={() => void (meta.isError ? meta.refetch() : marks.refetch())} />}
         {query.isLoading ? (
           <LoadingSkeleton rows={4} />
         ) : query.isError ? (
@@ -216,7 +191,6 @@ export function StudentsPage() {
                     </div>
                     <p className="truncate text-sm font-bold text-slate-900">{s.name}</p>
                     <p className="text-xs text-slate-600">Registration No. {s.registrationNumber ?? '–'}</p>
-                    <div className="flex flex-wrap gap-x-3 text-xs text-slate-600">{renderSubjectMarks(s.id)}</div>
                     <p className="text-xs text-slate-500 tabular-nums">
                       Student: {formatPhoneDisplay(s.phone)}
                       {s.parentPhone ? ` · Parent: ${formatPhoneDisplay(s.parentPhone)}` : ''}
@@ -254,7 +228,6 @@ export function StudentsPage() {
                     <th className="px-4 py-3">Roll No</th>
                     <th className="px-4 py-3">Name</th>
                     <th className="px-4 py-3">Registration No.</th>
-                    <th className="px-4 py-3">Subject Marks</th>
                     <th className="px-4 py-3">Student Phone</th>
                     <th className="px-4 py-3">Parent Phone</th>
                     {showFeeSummaries && <th className="px-4 py-3">College Fee</th>}
@@ -276,7 +249,6 @@ export function StudentsPage() {
                         <p className="font-semibold text-slate-900">{s.name}</p>
                       </td>
                       <td className="px-4 py-3 tabular-nums">{s.registrationNumber ?? '–'}</td>
-                      <td className="px-4 py-3 text-xs"><div className="flex flex-wrap gap-x-3 gap-y-1">{renderSubjectMarks(s.id)}</div></td>
                       <td className="px-4 py-3 tabular-nums text-slate-700">
                         {formatPhoneDisplay(s.phone)}
                       </td>
