@@ -163,16 +163,18 @@ const FEATURE_LABELS: Array<{ key: ModuleFeatureKey; label: string }> = [
   { key: 'marksEnabled', label: 'Marks & Results' },
 ];
 
-function SettingsSection({ title, icon: Icon, children }: {
+function SettingsSection({ title, icon: Icon, children, headerControl }: {
   title: string;
   icon: typeof Users;
   children: ReactNode;
+  headerControl?: ReactNode;
 }) {
   return (
     <details className="group rounded-2xl border border-slate-200 bg-white">
       <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2.5 rounded-2xl px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 [&::-webkit-details-marker]:hidden">
         <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-teal-700" />
         <span className="flex-1">{title}</span>
+        {headerControl}
         <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
       </summary>
       <div className="border-t border-slate-100 p-3 sm:p-4">{children}</div>
@@ -308,8 +310,68 @@ export function AdminSettingsPage() {
     }
   };
 
-  const renderSection = (heading: string, IconHeader: typeof Users, items: ModuleCardConfig[], content?: ReactNode) => (
-    <SettingsSection title={heading} icon={IconHeader}>
+  const handleGroupToggle = async (items: ModuleCardConfig[], nextVal: boolean, heading: string) => {
+    const eligible = items.filter((item) => settings.featureEntitlements[item.key] &&
+      (item.key !== 'studentFeeEnabled' || settings.feeManagementEnabled));
+    if (!session?.isSuperAdmin && eligible.length === 0) return;
+    setUpdatingKey(items[0]?.key ?? null);
+    try {
+      let updated: ModuleSettings;
+      if (session?.isSuperAdmin) {
+        updated = await api.setFeatureEntitlements(items.map((item) => item.key), nextVal);
+        showToast(`${heading} features ${nextVal ? 'made available to' : 'disabled for'} the College Admin.`);
+      } else {
+        const patch = Object.fromEntries(eligible.map((item) => [item.key, nextVal])) as Partial<ModuleSettings>;
+        updated = await api.updateModuleSettings(patch);
+        showToast(`${heading} ${nextVal ? 'enabled' : 'disabled'}.`);
+      }
+      queryClient.setQueryData(queryKeys.moduleSettings, updated);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.moduleSettings });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.unreadNoticeCount });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : `Could not update ${heading}.`, 'error');
+    } finally {
+      setUpdatingKey(null);
+    }
+  };
+
+  const renderSection = (heading: string, IconHeader: typeof Users, items: ModuleCardConfig[], content?: ReactNode) => {
+    const licensedItems = items.filter((item) => settings.featureEntitlements[item.key]);
+    const groupItems = session?.isSuperAdmin
+      ? licensedItems
+      : licensedItems.filter((item) => item.key !== 'studentFeeEnabled' || settings.feeManagementEnabled);
+    const groupEnabled = session?.isSuperAdmin
+      ? items.length > 0 && items.every((item) => settings.featureEntitlements[item.key])
+      : groupItems.length > 0 && groupItems.every((item) => Boolean(settings[item.key]));
+    const groupDisabled = updatingKey !== null || (!session?.isSuperAdmin && groupItems.length === 0);
+    const headerControl = (
+      <div className="flex shrink-0 items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
+      <span className="text-[10px] font-semibold text-slate-500 sm:text-xs">
+        <span className="sm:hidden">All</span>
+        <span className="hidden sm:inline">{session?.isSuperAdmin ? 'Allow all' : 'Enable all'}</span>
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={groupEnabled}
+        aria-label={`${session?.isSuperAdmin ? 'Make' : 'Enable'} all ${heading} features ${groupEnabled ? 'off' : 'on'}`}
+        title={session?.isSuperAdmin ? 'Grant or remove all features in this section' : 'Enable or disable all features available to this college'}
+        disabled={groupDisabled}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          void handleGroupToggle(items, !groupEnabled, heading);
+        }}
+        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${groupEnabled ? 'bg-teal-700' : 'bg-slate-300'}`}
+      >
+        <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${groupEnabled ? 'translate-x-6' : 'translate-x-1'}`} />
+      </button>
+      </div>
+    );
+
+    return (
+    <SettingsSection title={heading} icon={IconHeader} headerControl={headerControl}>
       <div className="space-y-3">
         {items.map((item) => {
           const Icon = item.icon;
@@ -378,7 +440,8 @@ export function AdminSettingsPage() {
         {content}
       </div>
     </SettingsSection>
-  );
+    );
+  };
 
   return (
     <AppShell

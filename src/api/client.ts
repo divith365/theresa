@@ -824,6 +824,13 @@ export const api = {
           method: 'PATCH', body: JSON.stringify({ feature, enabled }),
         }),
 
+  setFeatureEntitlements: (features: ModuleFeatureKey[], enabled: boolean): Promise<ModuleSettings> =>
+    USE_MOCK
+      ? runMock(() => mock.apiSetFeatureEntitlements(features, enabled))
+      : http<ModuleSettings>('/api/v1/admin/settings/feature-entitlements', {
+          method: 'PATCH', body: JSON.stringify({ features, enabled }),
+        }),
+
   getSuperAdminAccounts: (): Promise<SuperAdminAccount[]> =>
     USE_MOCK ? runMock(() => mock.apiGetSuperAdminAccounts()) :
       http<SuperAdminAccount[]>('/api/v1/superadmin/admin-accounts'),

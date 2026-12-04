@@ -220,13 +220,17 @@ export async function handleAttendanceRoutes(
   if (path === '/api/v1/admin/settings/feature-entitlements' && method === 'PATCH') {
     const superAdmin = await requireAuth(request, env, ['ADMIN']);
     if (!superAdmin.isSuperAdmin) throw new HttpError(403, 'Super Admin access required.');
-    const body = await readJson<{ feature?: string; enabled?: boolean }>(request);
-    if (!body.feature || !Object.hasOwn(FEATURE_SETTING_KEYS, body.feature) || typeof body.enabled !== 'boolean') {
+    const body = await readJson<{ feature?: string; features?: string[]; enabled?: boolean }>(request);
+    const features = body.features ?? (body.feature ? [body.feature] : []);
+    if (!features.length || features.length > 20 || features.some((feature) => !Object.hasOwn(FEATURE_SETTING_KEYS, feature)) || typeof body.enabled !== 'boolean') {
       throw new HttpError(400, 'Choose a valid feature and enabled value.');
     }
-    const feature = body.feature as keyof typeof FEATURE_SETTING_KEYS;
-    await upsertAppSetting(env.DB, ENTITLEMENT_SETTING_KEYS[feature], String(body.enabled), superAdmin.id);
-    await recordAdminAction(env.DB, superAdmin.id, 'FEATURE_ENTITLEMENT_UPDATED', null, feature, { enabled: body.enabled });
+    const now = new Date().toISOString();
+    await env.DB.batch(features.map((feature) => env.DB.prepare(
+      `INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+    ).bind(ENTITLEMENT_SETTING_KEYS[feature as keyof typeof ENTITLEMENT_SETTING_KEYS], String(body.enabled), now, superAdmin.id)));
+    await recordAdminAction(env.DB, superAdmin.id, 'FEATURE_ENTITLEMENT_UPDATED', null, features.join(', '), { enabled: body.enabled });
     return json(await getAppModuleSettings(env.DB));
   }
 

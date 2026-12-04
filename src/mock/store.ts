@@ -2993,10 +2993,16 @@ export async function apiUpdateModuleSettings(
 }
 
 export async function apiSetFeatureEntitlement(feature: ModuleFeatureKey, enabled: boolean): Promise<ModuleSettings> {
+  return apiSetFeatureEntitlements([feature], enabled);
+}
+
+export async function apiSetFeatureEntitlements(features: ModuleFeatureKey[], enabled: boolean): Promise<ModuleSettings> {
   const { session } = requireSession(['ADMIN']);
   if (!session.isSuperAdmin) throw new ApiError(403, 'Super Admin access required.');
   const current = loadMockModuleSettings();
-  const next = { ...current, featureEntitlements: { ...current.featureEntitlements, [feature]: enabled } };
+  const entitlements = { ...current.featureEntitlements };
+  for (const feature of features) entitlements[feature] = enabled;
+  const next = { ...current, featureEntitlements: entitlements };
   localStorage.setItem(MOCK_MODULE_SETTINGS_KEY, JSON.stringify(next));
   return next;
 }
