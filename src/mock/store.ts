@@ -63,6 +63,7 @@ import { isValidIndianPhone, normalizeIndianPhone } from '../utils/phone';
 import { parseSpreadsheetFile } from '../utils/excel';
 import { calculateLeaveDays, getISTDateKey } from '../utils/date';
 import { buildClientZipBlob } from '../utils/zip';
+import { parseFeeAmount } from '../../shared/feeAmounts';
 
 const STORAGE_KEY = 'theresa_nursing_poc_db_v1';
 const SESSION_KEY = 'theresa_nursing_poc_session_v1';
@@ -3666,12 +3667,15 @@ export async function apiUploadFeeReceipt(input: {
   feeType: FeeType;
   hostelMonth?: string;
   paymentDate?: string;
+  paidAmount: number;
   studentComment?: string;
   file: File;
 }): Promise<StudentFeeReceipt> {
   const { db, session } = requireMockFeeAccess('STUDENT');
   const stu = db.students.find((s) => s.userId === session.userId);
   if (!stu) throw new ApiError(404, 'Student not found.');
+  const paidAmount = parseFeeAmount(input.paidAmount);
+  if (!(paidAmount > 0)) throw new ApiError(400, 'Enter a paid amount greater than zero, with up to two decimal places.');
   if (input.feeType === 'HOSTEL' && !/^\d{4}-\d{2}$/.test(input.hostelMonth ?? '')) {
     throw new ApiError(400, 'Please select a valid Hostel month.');
   }
@@ -3690,6 +3694,7 @@ export async function apiUploadFeeReceipt(input: {
     receiptType: isPdf ? 'PDF' : 'IMAGE',
     receiptName: input.file.name,
     studentComment: input.studentComment?.trim() || null,
+    paidAmount,
     status: 'PENDING',
     receivedAmount: null,
     balanceAmount: null,
@@ -3791,15 +3796,19 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
     .map((r) => {
       const stu = stuById.get(r.studentId)!;
       const bal = stuBalMap.get(r.studentId);
+      const totalFee = bal?.totalFee ?? getTarget(stu.id, stu.year);
+      const monthly = filters.feeType === 'HOSTEL' && r.hostelMonth && r.hostelMonth !== monthFilter
+        ? computeMockFeeBalance(allReceipts.filter((receipt) => receipt.studentId === stu.id), totalFee, r.hostelMonth)
+        : null;
       return {
         ...r,
         studentName: stu.name,
         rollNumber: stu.rollNumber,
         studentYear: stu.year,
         studentSemester: stu.semester ?? 1,
-        studentTotalFee: bal?.totalFee ?? getTarget(stu.id, stu.year),
-        studentPaidTotal: bal?.paidTotal ?? 0,
-        studentCurrentBalance: bal?.balanceAmount ?? null,
+        studentTotalFee: totalFee,
+        studentPaidTotal: monthly ? monthly.paidTotal : (bal?.paidTotal ?? 0),
+        studentCurrentBalance: monthly ? monthly.balanceAmount : (bal?.balanceAmount ?? null),
       };
     });
 
@@ -3884,11 +3893,16 @@ export async function apiReviewFeeReceipt(
   if (idx === -1) throw new ApiError(404, 'Fee receipt not found.');
   const now = new Date().toISOString();
   const target = list[idx];
+  const receivedAmount = parseFeeAmount(input.receivedAmount);
+  const balanceAmount = parseFeeAmount(input.balanceAmount);
+  if (input.status === 'RECEIVED' && (!Number.isFinite(receivedAmount) || !Number.isFinite(balanceAmount) || !input.receivedDate)) {
+    throw new ApiError(400, 'Enter a valid received amount, pending balance, and received date.');
+  }
   const updated: StudentFeeReceipt = {
     ...target,
     status: input.status,
-    receivedAmount: input.status === 'RECEIVED' ? Number(input.receivedAmount ?? 0) : null,
-    balanceAmount: input.status === 'RECEIVED' ? Number(input.balanceAmount ?? 0) : null,
+    receivedAmount: input.status === 'RECEIVED' ? receivedAmount : null,
+    balanceAmount: input.status === 'RECEIVED' ? balanceAmount : null,
     receivedDate: input.status === 'RECEIVED' ? (input.receivedDate || null) : null,
     adminComment: input.adminComment?.trim() || null,
     reviewedBy: session.userId,

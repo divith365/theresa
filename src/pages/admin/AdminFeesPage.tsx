@@ -40,6 +40,7 @@ import type {
 } from '../../types';
 import { formatINR, formatISTShort, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
 import { downloadFeeBalancesCsv } from '../../utils/feeExports';
+import { parseFeeAmount } from '../../../shared/feeAmounts';
 
 type ViewMode = 'receipts' | 'balances';
 type SortOption = NonNullable<AdminFeeFilterParams['sort']>;
@@ -61,6 +62,20 @@ function semesterColor(semester: number | 'ALL') {
 
 function SemesterBadge({ semester }: { semester: number }) {
   return <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${semesterColor(semester)}`}>Semester {semester}</span>;
+}
+
+function suggestedReviewBalance(receipt: AdminFeeReceiptRow, amount: number): number | null {
+  if (receipt.status === 'RECEIVED' && receipt.receivedAmount === amount && receipt.balanceAmount !== null) {
+    return receipt.balanceAmount;
+  }
+  if (receipt.studentTotalFee === null || !Number.isFinite(amount)) return null;
+  const previouslyVerified = receipt.status === 'RECEIVED' ? (receipt.receivedAmount ?? 0) : 0;
+  const priorPaid = Math.max(0, receipt.studentPaidTotal - previouslyVerified);
+  return Math.max(0, Math.round((receipt.studentTotalFee - priorPaid - amount) * 100) / 100);
+}
+
+function balanceNote(balance: number) {
+  return `Pending balance: ${formatINR(balance)}.`;
 }
 
 function FeeStatusBadge({ status }: { status: FeeReceiptStatus }) {
@@ -130,10 +145,18 @@ export function AdminFeesPage() {
     mode: 'RECEIVED' | 'REJECTED';
   } | null>(null);
   const [recAmount, setRecAmount] = useState('');
-  const [balAmount, setBalAmount] = useState('');
+  const [balanceOverride, setBalanceOverride] = useState<string | null>(null);
   const [recDate, setRecDate] = useState(todayIST);
-  const [adminComment, setAdminComment] = useState('');
+  const [commentOverride, setCommentOverride] = useState<string | null>(null);
   const [savingReview, setSavingReview] = useState(false);
+  const verifiedAmount = parseFeeAmount(recAmount);
+  const suggestedBalance = reviewTarget?.mode === 'RECEIVED'
+    ? suggestedReviewBalance(reviewTarget.receipt, verifiedAmount)
+    : null;
+  const balAmount = balanceOverride ?? (suggestedBalance === null ? '' : String(suggestedBalance));
+  const verifiedBalance = parseFeeAmount(balAmount);
+  const adminComment = commentOverride ?? (reviewTarget?.mode === 'RECEIVED' && Number.isFinite(verifiedBalance)
+    ? balanceNote(verifiedBalance) : '');
 
   // Delete confirm
   const [deleteTarget, setDeleteTarget] = useState<AdminFeeReceiptRow | null>(null);
@@ -189,56 +212,28 @@ export function AdminFeesPage() {
   const openReviewModal = (receipt: AdminFeeReceiptRow, mode: 'RECEIVED' | 'REJECTED') => {
     setReviewTarget({ receipt, mode });
     setRecDate(receipt.receivedDate || receipt.paymentDate || todayIST);
-    setAdminComment(receipt.adminComment || '');
-
-    if (mode === 'RECEIVED') {
-      const initialRec =
-        receipt.receivedAmount !== null && receipt.receivedAmount !== undefined
-          ? String(receipt.receivedAmount)
-          : '';
-      setRecAmount(initialRec);
-
-      if (receipt.balanceAmount !== null && receipt.balanceAmount !== undefined) {
-        setBalAmount(String(receipt.balanceAmount));
-      } else if (receipt.studentTotalFee !== null) {
-        const priorPaid =
-          receipt.status === 'RECEIVED'
-            ? Math.max(0, receipt.studentPaidTotal - (receipt.receivedAmount ?? 0))
-            : receipt.studentPaidTotal;
-        const suggestedBal = Math.max(0, receipt.studentTotalFee - priorPaid);
-        setBalAmount(String(suggestedBal));
-      } else {
-        setBalAmount('0');
-      }
-    }
-  };
-
-  const handleReceivedAmountChange = (val: string) => {
-    setRecAmount(val);
-    if (!reviewTarget || reviewTarget.mode !== 'RECEIVED') return;
-    const r = reviewTarget.receipt;
-    if (r.studentTotalFee === null) return;
-    const numRec = Number(val);
-    if (!Number.isFinite(numRec) || numRec < 0) return;
-
-    const priorPaid =
-      r.status === 'RECEIVED'
-        ? Math.max(0, r.studentPaidTotal - (r.receivedAmount ?? 0))
-        : r.studentPaidTotal;
-    const autoBal = Math.max(0, Math.round((r.studentTotalFee - (priorPaid + numRec)) * 100) / 100);
-    setBalAmount(String(autoBal));
+    const amount = receipt.receivedAmount ?? receipt.paidAmount;
+    setRecAmount(amount == null ? '' : String(amount));
+    setBalanceOverride(null);
+    const priorAutoNote = receipt.balanceAmount == null ? null : balanceNote(receipt.balanceAmount);
+    setCommentOverride(receipt.adminComment === priorAutoNote ? null : receipt.adminComment);
   };
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewTarget) return;
+    const confirming = reviewTarget.mode === 'RECEIVED';
+    if (confirming && (!Number.isFinite(verifiedAmount) || !Number.isFinite(verifiedBalance))) {
+      showToast('Enter a valid received amount and pending balance.', 'error');
+      return;
+    }
 
     setSavingReview(true);
     try {
       await api.reviewFeeReceipt(reviewTarget.receipt.id, {
         status: reviewTarget.mode,
-        receivedAmount: reviewTarget.mode === 'RECEIVED' ? Number(recAmount) : null,
-        balanceAmount: reviewTarget.mode === 'RECEIVED' ? Number(balAmount) : null,
+        receivedAmount: confirming ? verifiedAmount : null,
+        balanceAmount: confirming ? verifiedBalance : null,
         receivedDate: reviewTarget.mode === 'RECEIVED' ? recDate : null,
         adminComment: adminComment.trim() || null,
       });
@@ -697,6 +692,10 @@ export function AdminFeesPage() {
                     </div>
                   </div>
 
+                  {r.paidAmount != null && (
+                    <p className="text-xs font-medium text-slate-700">Student reported: {formatINR(r.paidAmount)}</p>
+                  )}
+
                   {r.studentComment && (
                     <p className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
                       <span className="font-semibold text-slate-600">Student note: </span>
@@ -814,6 +813,9 @@ export function AdminFeesPage() {
                     ? 'College Fee Receipt'
                     : `Hostel Fee (${formatMonthYYYYMM(reviewTarget.receipt.hostelMonth)})`}
                 </p>
+                {reviewTarget.receipt.paidAmount != null && (
+                  <p className="text-slate-600">Student reported: {formatINR(reviewTarget.receipt.paidAmount)}</p>
+                )}
                 {reviewTarget.receipt.studentTotalFee !== null && (
                   <p className="text-slate-600 tabular-nums">
                     Target: {formatINR(reviewTarget.receipt.studentTotalFee)} · Paid so far:{' '}
@@ -848,7 +850,7 @@ export function AdminFeesPage() {
                     step="0.01"
                     required
                     value={recAmount}
-                    onChange={(e) => handleReceivedAmountChange(e.target.value)}
+                    onChange={(e) => setRecAmount(e.target.value)}
                     placeholder="e.g., 5000"
                   />
 
@@ -859,7 +861,7 @@ export function AdminFeesPage() {
                     step="0.01"
                     required
                     value={balAmount}
-                    onChange={(e) => setBalAmount(e.target.value)}
+                    onChange={(e) => setBalanceOverride(e.target.value)}
                     placeholder="e.g., 15000"
                     hint={
                       reviewTarget.receipt.studentTotalFee !== null
@@ -887,7 +889,7 @@ export function AdminFeesPage() {
 
             <div>
               <label htmlFor="rev-comment" className="mb-1 block text-sm font-medium text-slate-700">
-                {reviewTarget.mode === 'RECEIVED' ? 'Admin Comment (Optional)' : 'Decline Reason'}{' '}
+                {reviewTarget.mode === 'RECEIVED' ? 'Admin Note (Optional)' : 'Decline Reason'}{' '}
                 {reviewTarget.mode === 'REJECTED' && <span className="text-rose-600">*</span>}
               </label>
               <textarea
@@ -896,7 +898,7 @@ export function AdminFeesPage() {
                 maxLength={400}
                 required={reviewTarget.mode === 'REJECTED'}
                 value={adminComment}
-                onChange={(e) => setAdminComment(e.target.value)}
+                onChange={(e) => setCommentOverride(e.target.value)}
                 placeholder={
                   reviewTarget.mode === 'RECEIVED'
                     ? 'e.g., Recvd 5000, pending 15000 — verified in bank statement'

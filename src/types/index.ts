@@ -601,6 +601,7 @@ export interface StudentFeeReceipt {
   receiptType: NoticeAttachmentType;
   receiptName: string;
   studentComment: string | null;
+  paidAmount: number | null;
   status: FeeReceiptStatus;
   receivedAmount: number | null;
   balanceAmount: number | null;

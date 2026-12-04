@@ -29,12 +29,14 @@ import { HostelMonthSelect } from '../../components/fees/HostelMonthSelect';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { Input } from '../../components/ui/Input';
 import { ConfirmDialog, Modal } from '../../components/ui/Modal';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useToast } from '../../context/ToastContext';
 import type { FeeReceiptStatus, FeeType, StudentFeeReceipt } from '../../types';
 import { formatINR, formatISTShort, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
 import { compressReceiptImageToWebp } from '../../utils/image';
+import { parseFeeAmount } from '../../../shared/feeAmounts';
 
 const ALLOWED_MIME = new Set([
   'image/jpeg',
@@ -92,6 +94,7 @@ export function StudentFeePage() {
   const [feeType, setFeeType] = useState<FeeType>('COLLEGE');
   const [hostelMonth, setHostelMonth] = useState(currentMonth);
   const [paymentDate, setPaymentDate] = useState(todayIST);
+  const [paidAmount, setPaidAmount] = useState('');
   const [studentComment, setStudentComment] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [compressing, setCompressing] = useState(false);
@@ -112,6 +115,7 @@ export function StudentFeePage() {
     setFeeType(initialType);
     setHostelMonth(currentMonth);
     setPaymentDate(todayIST);
+    setPaidAmount('');
     setStudentComment('');
     setFile(null);
     setUploadError('');
@@ -176,6 +180,11 @@ export function StudentFeePage() {
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setUploadError('');
+    const amount = parseFeeAmount(paidAmount);
+    if (!(amount > 0)) {
+      setUploadError('Enter a paid amount greater than zero, with up to two decimal places.');
+      return;
+    }
     if (!file) {
       setUploadError('Please attach your fee receipt image or PDF.');
       return;
@@ -191,6 +200,7 @@ export function StudentFeePage() {
         feeType,
         hostelMonth: feeType === 'HOSTEL' ? hostelMonth : undefined,
         paymentDate: paymentDate || undefined,
+        paidAmount: amount,
         studentComment: studentComment.trim() || undefined,
         file,
       });
@@ -427,6 +437,10 @@ export function StudentFeePage() {
                       </div>
                     </div>
 
+                    {r.paidAmount != null && (
+                      <p className="text-xs font-medium text-slate-700">Amount you entered: {formatINR(r.paidAmount)}</p>
+                    )}
+
                     {r.studentComment && (
                       <p className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
                         <span className="font-semibold text-slate-600">Your note: </span>
@@ -514,6 +528,9 @@ export function StudentFeePage() {
               <p className="mt-1 text-xs text-slate-500">Choose the month the payment covers.</p>
             </fieldset>
           )}
+
+          <Input label="Amount Paid (₹)" type="number" min="0.01" step="0.01" required
+            value={paidAmount} onChange={(event) => setPaidAmount(event.target.value)} />
 
           <div>
             <label htmlFor="fee-pay-date" className="mb-1 block text-sm font-medium text-slate-700">

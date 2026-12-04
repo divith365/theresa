@@ -973,6 +973,7 @@ export const api = {
     feeType: FeeType;
     hostelMonth?: string;
     paymentDate?: string;
+    paidAmount: number;
     studentComment?: string;
     file: File;
   }): Promise<StudentFeeReceipt> => {
@@ -988,6 +989,7 @@ export const api = {
     form.set('feeType', input.feeType);
     if (input.hostelMonth) form.set('hostelMonth', input.hostelMonth);
     if (input.paymentDate) form.set('paymentDate', input.paymentDate);
+    form.set('paidAmount', String(input.paidAmount));
     if (input.studentComment?.trim()) form.set('studentComment', input.studentComment.trim());
     form.set('file', safeFile);
 
@@ -1009,6 +1011,7 @@ export const api = {
           feeType: input.feeType,
           hostelMonth: input.hostelMonth,
           paymentDate: input.paymentDate,
+          paidAmount: input.paidAmount,
           studentComment: input.studentComment?.trim() || undefined,
           fileName: safeFile.name,
           fileBase64: btoa(bin),

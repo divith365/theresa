@@ -12,17 +12,18 @@ import { json, readJson, recordAdminAction, recordStudentActivity, requireAuth }
 import { assertFeeAccess, getAppModuleSettings, upsertAppSetting } from '../settings';
 import { type AttachmentType, type Env, type UserType, HttpError, uid } from '../types';
 import { buildZipArchive, type ZipEntry } from '../zip';
+import { parseFeeAmount } from '../../shared/feeAmounts';
 
 export type FeeType = 'COLLEGE' | 'HOSTEL';
 export type FeeReceiptStatus = 'PENDING' | 'RECEIVED' | 'REJECTED';
 
 const FEE_RECEIPT_COLS = `id, student_id, user_id, fee_type, hostel_month, payment_date,
-  receipt_url, receipt_r2_key, receipt_type, receipt_name, student_comment,
+  receipt_url, receipt_r2_key, receipt_type, receipt_name, student_comment, paid_amount,
   status, received_amount, balance_amount, received_date, admin_comment,
   reviewed_by, reviewed_at, created_at, updated_at`;
 
 const FEE_RECEIPT_R_COLS = `r.id, r.student_id, r.user_id, r.fee_type, r.hostel_month, r.payment_date,
-  r.receipt_url, r.receipt_r2_key, r.receipt_type, r.receipt_name, r.student_comment,
+  r.receipt_url, r.receipt_r2_key, r.receipt_type, r.receipt_name, r.student_comment, r.paid_amount,
   r.status, r.received_amount, r.balance_amount, r.received_date, r.admin_comment,
   r.reviewed_by, r.reviewed_at, r.created_at, r.updated_at`;
 
@@ -38,6 +39,7 @@ interface FeeReceiptDbRow {
   receipt_type: AttachmentType;
   receipt_name: string;
   student_comment: string | null;
+  paid_amount: number | null;
   status: FeeReceiptStatus;
   received_amount: number | null;
   balance_amount: number | null;
@@ -119,6 +121,7 @@ function mapFeeReceipt(r: FeeReceiptDbRow) {
     receiptType: r.receipt_type,
     receiptName: r.receipt_name,
     studentComment: r.student_comment,
+    paidAmount: r.paid_amount,
     status: r.status,
     receivedAmount: r.received_amount,
     balanceAmount: r.balance_amount,
@@ -413,10 +416,7 @@ export async function handleFeeRoutes(
         .bind(stu.id)
         .all<{ fee_type: FeeType; total_fee: number }>(),
       env.DB.prepare(
-        `SELECT id, student_id, user_id, fee_type, hostel_month, payment_date,
-                receipt_url, receipt_r2_key, receipt_type, receipt_name, student_comment,
-                status, received_amount, balance_amount, received_date, admin_comment,
-                reviewed_by, reviewed_at, created_at, updated_at
+        `SELECT ${FEE_RECEIPT_COLS}
          FROM student_fee_receipts
          WHERE student_id = ?
          ORDER BY created_at DESC`
@@ -474,12 +474,14 @@ export async function handleFeeRoutes(
     let hostelMonthRaw = '';
     let paymentDateRaw: string | null = null;
     let studentCommentRaw = '';
+    let paidAmountRaw: unknown;
     let file: ReceiptInputFile | null = null;
 
     if (contentType.includes('multipart/form-data')) {
       const form = await request.formData();
       feeTypeRaw = String(form.get('feeType') ?? '');
       hostelMonthRaw = String(form.get('hostelMonth') ?? '').trim();
+      paidAmountRaw = form.get('paidAmount');
       paymentDateRaw =
         typeof form.get('paymentDate') === 'string' ? String(form.get('paymentDate')) : null;
       studentCommentRaw =
@@ -493,6 +495,7 @@ export async function handleFeeRoutes(
         feeType?: string;
         hostelMonth?: string;
         paymentDate?: string;
+        paidAmount?: number;
         studentComment?: string;
         fileName?: string;
         fileBase64?: string;
@@ -500,6 +503,7 @@ export async function handleFeeRoutes(
       feeTypeRaw = String(body.feeType ?? '');
       hostelMonthRaw = String(body.hostelMonth ?? '').trim();
       paymentDateRaw = typeof body.paymentDate === 'string' ? body.paymentDate : null;
+      paidAmountRaw = body.paidAmount;
       studentCommentRaw =
         typeof body.studentComment === 'string' ? body.studentComment.trim() : '';
 
@@ -544,6 +548,10 @@ export async function handleFeeRoutes(
     }
 
     const paymentDate = validateDateOpt(paymentDateRaw, 'Payment date');
+    const paidAmount = paidAmountRaw == null ? null : parseFeeAmount(paidAmountRaw);
+    if (paidAmount !== null && !(paidAmount > 0)) {
+      throw new HttpError(400, 'Enter a paid amount greater than zero, with up to two decimal places.');
+    }
     if (studentCommentRaw.length > 400) {
       throw new HttpError(400, 'Comment must be 400 characters or fewer.');
     }
@@ -561,10 +569,10 @@ export async function handleFeeRoutes(
     await env.DB.prepare(
       `INSERT INTO student_fee_receipts (
         id, student_id, user_id, fee_type, hostel_month, payment_date,
-        receipt_url, receipt_r2_key, receipt_data, receipt_type, receipt_name, student_comment,
+        receipt_url, receipt_r2_key, receipt_data, receipt_type, receipt_name, student_comment, paid_amount,
         status, received_amount, balance_amount, received_date, admin_comment,
         reviewed_by, reviewed_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`
     )
       .bind(
         receiptId,
@@ -579,6 +587,7 @@ export async function handleFeeRoutes(
         saved.attachmentType,
         saved.attachmentName,
         studentComment,
+        paidAmount,
         now,
         now
       )
@@ -598,6 +607,7 @@ export async function handleFeeRoutes(
         feeType,
         hostelMonth,
         paymentDate,
+        paidAmount,
         fileName: saved.attachmentName,
       },
     }).catch(() => {});
@@ -803,6 +813,7 @@ export async function handleFeeRoutes(
         'Admin Comment',
         'Zip Filename',
         'Semester',
+        'Student-Reported Paid Amount',
       ].join(','),
     ];
 
@@ -860,6 +871,7 @@ export async function handleFeeRoutes(
           csvCell(r.admin_comment ?? ''),
           csvCell(fileName),
           csvCell(r.student_semester),
+          csvCell(r.paid_amount),
         ].join(',')
       );
     }
@@ -1003,6 +1015,7 @@ export async function handleFeeRoutes(
       };
     });
 
+    const monthlyBalanceMap = new Map<string, ReturnType<typeof computeBalanceFromReceipts>>();
     const items = filteredRowsRes.results.map((r) => {
       const stuStats = studentBalanceMap.get(r.student_id) ?? {
         totalFee: getStudentTarget(r.student_id, r.student_year),
@@ -1010,6 +1023,17 @@ export async function handleFeeRoutes(
         balanceAmount: null,
         latestReceivedDate: null,
       };
+      let reviewStats = stuStats;
+      if (filters.feeType === 'HOSTEL' && r.hostel_month && r.hostel_month !== filters.hostelMonth) {
+        const key = `${r.student_id}:${r.hostel_month}`;
+        let monthly = monthlyBalanceMap.get(key);
+        if (!monthly) {
+          const studentReceipts = receiptsByStudent.get(r.student_id) ?? [];
+          monthly = computeBalanceFromReceipts(studentReceipts.map(mapFeeReceipt), stuStats.totalFee, r.hostel_month);
+          monthlyBalanceMap.set(key, monthly);
+        }
+        reviewStats = { ...stuStats, ...monthly };
+      }
       return {
         ...mapFeeReceipt(r),
         studentName: r.student_name,
@@ -1017,8 +1041,8 @@ export async function handleFeeRoutes(
         studentYear: r.student_year,
         studentSemester: r.student_semester,
         studentTotalFee: stuStats.totalFee,
-        studentPaidTotal: stuStats.paidTotal,
-        studentCurrentBalance: stuStats.balanceAmount,
+        studentPaidTotal: reviewStats.paidTotal,
+        studentCurrentBalance: reviewStats.balanceAmount,
       };
     });
 
@@ -1128,8 +1152,8 @@ export async function handleFeeRoutes(
     let receivedDate: string | null = null;
 
     if (body.status === 'RECEIVED') {
-      const rec = Number(body.receivedAmount);
-      const bal = Number(body.balanceAmount);
+      const rec = parseFeeAmount(body.receivedAmount);
+      const bal = parseFeeAmount(body.balanceAmount);
       if (!Number.isFinite(rec) || rec < 0) {
         throw new HttpError(400, 'Please enter a valid received amount (0 or more).');
       }
