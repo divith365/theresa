@@ -33,7 +33,7 @@ export default {
           (await handlePushRoutes(path, request.method, request, env)) ??
           (await handleLeaveRoutes(path, request.method, request, env)) ??
           (await handleAttendanceRoutes(path, request.method, request, env)) ??
-          (await handleFeeRoutes(path, request.method, request, env));
+          (await handleFeeRoutes(path, request.method, request, env, ctx));
 
         if (res) return res;
         return json({ error: 'API endpoint not found.' }, 404);

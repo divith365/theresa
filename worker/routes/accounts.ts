@@ -1,11 +1,11 @@
 import { json, readJson, requireAuth } from '../helpers';
 import { type Env, HttpError, uid } from '../types';
 
-async function cleanDeletedAttachments(env: Env): Promise<number> {
+export async function cleanDeletedAttachments(env: Env, objectPattern = '*'): Promise<number> {
   if (env.ATTACHMENTS) {
     const { results } = await env.DB.prepare(
-      'SELECT object_key FROM account_attachment_cleanup LIMIT 100'
-    ).all<{ object_key: string }>();
+      'SELECT object_key FROM account_attachment_cleanup WHERE object_key GLOB ? LIMIT 100'
+    ).bind(objectPattern).all<{ object_key: string }>();
     if (results.length) {
       const keys = results.map((row) => row.object_key);
       const removed = await env.ATTACHMENTS.delete(keys).then(() => true, () => false);
@@ -16,7 +16,8 @@ async function cleanDeletedAttachments(env: Env): Promise<number> {
       }
     }
   }
-  return (await env.DB.prepare('SELECT COUNT(*) AS count FROM account_attachment_cleanup')
+  return (await env.DB.prepare('SELECT COUNT(*) AS count FROM account_attachment_cleanup WHERE object_key GLOB ?')
+    .bind(objectPattern)
     .first<{ count: number }>())?.count ?? 0;
 }
 

@@ -6,6 +6,14 @@ export const FEE_ACCOUNT_LABELS: Record<FeeAccount, string> = {
   FOOD: 'Hostel Food',
 };
 
+export const FEE_ACCOUNT_COLOURS = {
+  COLLEGE: { accent: '#1e40af', tint: '#eff6ff', border: '#93c5fd' },
+  ACCOMMODATION: { accent: '#6b21a8', tint: '#faf5ff', border: '#d8b4fe' },
+  FOOD: { accent: '#115e59', tint: '#f0fdfa', border: '#5eead4' },
+} satisfies Record<FeeAccount, { accent: string; tint: string; border: string }>;
+
+export const FEE_ENTRY_COLOURS = { debit: '#9f1239', credit: '#166534' } as const;
+
 export type PassbookPostingKind = 'BILL' | 'CHARGE' | 'CREDIT' | 'REFUND';
 
 export interface PassbookEntry {
@@ -40,4 +48,17 @@ export interface PassbookPosting {
 
 export function passbookBalance(entries: PassbookEntry[], account: FeeAccount): number {
   return entries.reduce((sum, entry) => entry.account === account && !entry.historical ? sum + entry.amountPaise : sum, 0);
+}
+
+export const PASSBOOK_ENTRY_LABELS: Record<PassbookEntry['kind'], string> = {
+  BILL: 'Fee charge', CHARGE: 'Other charge', CREDIT: 'Credit adjustment', REFUND: 'Refund paid', PAYMENT: 'Payment',
+};
+
+export function passbookRows(entries: PassbookEntry[], account: FeeAccount) {
+  let balance = 0;
+  return entries.filter((entry) => entry.account === account).map((entry) => {
+    if (entry.historical) return { ...entry, balance: null };
+    balance += entry.amountPaise;
+    return { ...entry, balance };
+  });
 }

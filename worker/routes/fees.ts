@@ -13,6 +13,7 @@ import { type AttachmentType, type Env, type UserType, HttpError, uid } from '..
 import { parseFeeAmount } from '../../shared/feeAmounts';
 import { FEE_ACCOUNT_LABELS, type FeeAccount } from '../../shared/feePassbook';
 import { getPassbook, getPassbookOverview, handleAdminPassbooks, isFeeAccount } from './passbooks';
+import { cleanDeletedAttachments } from './accounts';
 import {
   DEFAULT_RECEIPT_START, MAX_RECEIPT_NUMBER,
   parseHostelAllocations, parseReceiptNumber, readHostelAllocations,
@@ -195,7 +196,8 @@ export async function handleFeeRoutes(
   path: string,
   method: string,
   request: Request,
-  env: Env
+  env: Env,
+  ctx?: ExecutionContext,
 ): Promise<Response | null> {
   if (path === '/api/v1/admin/passbooks' && (method === 'GET' || method === 'POST')) {
     const admin = await requireFeeAccess(request, env, ['ADMIN']);
@@ -208,6 +210,9 @@ export async function handleFeeRoutes(
   }
   if (path === '/api/v1/admin/passbooks/payments' && method === 'GET') {
     await requireFeeAccess(request, env, ['ADMIN']);
+    ctx?.waitUntil(cleanDeletedAttachments(env, 'fees/*').catch((error) => {
+      console.error('Fee attachment cleanup failed:', error);
+    }));
     const { results } = await env.DB.prepare(
       `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number
        FROM student_fee_receipts r JOIN students s ON s.id = r.student_id
