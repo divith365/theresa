@@ -20,10 +20,12 @@ export function FeePassbook({ entries, student, admin = false }: {
   student: PassbookStudent;
   admin?: boolean;
 }) {
-  const [account, setAccount] = useState<FeeAccount>('COLLEGE');
+  const [account, setAccount] = useState<FeeAccount | 'ALL'>('ALL');
   const [downloading, setDownloading] = useState<'pdf' | 'excel' | null>(null);
   const { showToast } = useToast();
-  const selectedRows = passbookRows(entries, account);
+  const accounts = account === 'ALL' ? FEE_ACCOUNTS : [account];
+  const selectedRows = accounts.flatMap((value) => passbookRows(entries, value))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   async function exportPassbook(format: 'pdf' | 'excel') {
     setDownloading(format);
     try {
@@ -70,11 +72,21 @@ export function FeePassbook({ entries, student, admin = false }: {
           </button>;
         })}
       </div>
-      {!selectedRows.length ? <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">No entries in this account.</p>
-        : <ul className="divide-y divide-slate-200 rounded-xl border bg-white" style={{ borderColor: FEE_ACCOUNT_COLOURS[account].border }}>
-          {selectedRows.slice().reverse().map((row) => (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-slate-900">{account === 'ALL' ? 'All transactions' : FEE_ACCOUNT_LABELS[account]}</h3>
+        <Button size="sm" variant="outline" aria-pressed={account === 'ALL'} onClick={() => setAccount('ALL')}>All accounts</Button>
+      </div>
+      {!selectedRows.length ? <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+        {account === 'ALL' ? 'No fee transactions have been posted to this passbook yet.' : 'No entries in this account.'}
+      </p>
+        : <ul className="divide-y divide-slate-200 rounded-xl border bg-white"
+          style={{ borderColor: account === 'ALL' ? '#e2e8f0' : FEE_ACCOUNT_COLOURS[account].border }}>
+          {selectedRows.map((row) => (
             <li key={row.id} className="flex flex-wrap justify-between gap-2 px-4 py-3 text-sm">
               <div className="min-w-0">
+                {account === 'ALL' && <p className="text-xs font-semibold" style={{ color: FEE_ACCOUNT_COLOURS[row.account].accent }}>
+                  {FEE_ACCOUNT_LABELS[row.account]}
+                </p>}
                 <p className="font-medium text-slate-900 break-words">{row.reason}</p>
                 <p className="text-xs text-slate-600">{formatDateDMY(getISTDateKey(row.date))} · {PASSBOOK_ENTRY_LABELS[row.kind]}{row.period && ` · ${formatPassbookPeriod(row.account, row.period)}`}</p>
                 {row.studentNote && <p className="mt-1 break-words text-xs text-slate-700">Student note: {row.studentNote}</p>}
@@ -86,7 +98,7 @@ export function FeePassbook({ entries, student, admin = false }: {
               </div>
               <div className="text-right">
                 <p className="font-semibold" style={{ color: row.amountPaise > 0 ? FEE_ENTRY_COLOURS.debit : FEE_ENTRY_COLOURS.credit }}>{formatINR(Math.abs(row.amountPaise) / 100)} {row.amountPaise > 0 ? 'debit' : 'credit'}</p>
-                <p className="text-xs text-slate-600">{row.balance === null ? 'Historical payment' : passbookBalanceLabel(row.balance)}</p>
+                <p className="text-xs text-slate-600">{row.balance === null ? 'Historical payment' : `Account balance: ${passbookBalanceLabel(row.balance)}`}</p>
               </div>
             </li>
           ))}

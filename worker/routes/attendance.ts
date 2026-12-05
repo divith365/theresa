@@ -218,7 +218,7 @@ export async function handleAttendanceRoutes(
   if (path === '/api/v1/settings/modules' && method === 'GET') {
     await requireAuth(request, env);
     const settings = await getAppModuleSettings(env.DB);
-    return json(settings);
+    return json(settings, 200, { 'Cache-Control': 'no-store' });
   }
 
   if (path === '/api/v1/admin/settings/feature-entitlements' && method === 'PATCH') {

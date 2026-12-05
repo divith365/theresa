@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
+import { useModuleSettings } from '../../api/hooks';
 import { BILLING_MONTHS, FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, formatPassbookPeriod, type FeeAccount, type PassbookPosting, type PassbookPostingKind } from '../../../shared/feePassbook';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
 import { FeePassbook } from '../../components/fees/FeePassbook';
@@ -43,6 +44,7 @@ export function AdminFeesPage() {
 
   const client = useQueryClient();
   const { showToast } = useToast();
+  const modules = useModuleSettings();
   const payments = useQuery({ queryKey: ['fees', 'passbook-payments'], queryFn: api.getPassbookPayments, enabled: tab === 'payments' });
   const showRoster = tab === 'post' || tab === 'passbook';
   const roster = useQuery({ queryKey: ['fees', 'passbook-roster'], queryFn: api.getPassbookRoster, enabled: showRoster });
@@ -179,6 +181,12 @@ export function AdminFeesPage() {
         )}
         {tab === 'post' && roster.isSuccess && (
           <form onSubmit={preparePosting} className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+            {modules.data && !modules.data.studentFeeEnabled && (
+              <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                Students can see these entries after student fee access is enabled.{' '}
+                <Link to="/admin/settings" className="font-semibold underline">Open Portal Settings</Link>
+              </p>
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
               <Select label="Fee account" value={account} onChange={(event) => changeAccount(event.target.value as FeeAccount)}>
                 {FEE_ACCOUNTS.map((value) => <option key={value} value={value}>{FEE_ACCOUNT_LABELS[value]}</option>)}
@@ -256,6 +264,7 @@ export function AdminFeesPage() {
             {selectionNames.map((student) => <li key={student.id}>{student.rollNumber} · {student.name} · Sem {student.semester}</li>)}
           </ul>
           {posting.kind === 'BILL' && <p className="text-sm text-slate-600">Charges already posted for this account and period will be skipped.</p>}
+          {posting.kind === 'CREDIT' && <p className="text-sm text-slate-600">This credit reduces the amount due. Any excess becomes advance credit in this fee account.</p>}
           {posting.kind === 'REFUND' && <p className="text-sm text-slate-600">Record this only after sending the refund. Every selected account needs sufficient advance credit.</p>}
           {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
           <Button loading={busy} onClick={() => void post()}>Post Entries</Button>

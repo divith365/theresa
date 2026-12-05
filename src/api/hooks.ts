@@ -55,6 +55,7 @@ export function useModuleSettings(enabled = true) {
     queryFn: () => api.getModuleSettings(),
     enabled,
     staleTime: 60 * 1000,
+    refetchOnWindowFocus: 'always',
   });
 }
 

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
@@ -70,6 +71,11 @@ export function StudentMarksPage() {
           <LatestNoticesWidget onClose={() => setNoticesOpen(false)} />
         )}
         <CollegeBanner compact />
+        {modulesQuery.data?.feeManagementEnabled && modulesQuery.data.studentFeeEnabled && (
+          <Link to="/student/fee" className="inline-flex min-h-[44px] items-center rounded-xl border border-teal-200 bg-teal-50 px-4 text-sm font-semibold text-teal-800 hover:bg-teal-100">
+            Open Fee Passbook
+          </Link>
+        )}
       {query.isLoading ? (
         <LoadingSkeleton rows={3} />
       ) : query.isError ? (

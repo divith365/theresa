@@ -5,6 +5,8 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import type { UserType } from './types';
 import { useModuleSettings } from './api/hooks';
+import { AppShell } from './components/layout/AppShell';
+import { EmptyState, ErrorBanner } from './components/ui/States';
 
 import { LoginPage } from './pages/auth/LoginPage';
 import { AdminAttendancePage } from './pages/admin/AdminAttendancePage';
@@ -79,7 +81,16 @@ function FullScreenLoader() {
 function RequireFeeAccess({ role, children }: { role: 'ADMIN' | 'STUDENT'; children: React.ReactNode }) {
   const settings = useModuleSettings();
   if (settings.isLoading) return <FullScreenLoader />;
-  if (!settings.data?.feeManagementEnabled || (role === 'STUDENT' && !settings.data.studentFeeEnabled)) {
+  if (role === 'STUDENT' && (!settings.data?.feeManagementEnabled || !settings.data.studentFeeEnabled)) {
+    return (
+      <AppShell title="Fee Passbook" showBack backTo="/">
+        {settings.isError
+          ? <ErrorBanner message="Could not check passbook access." onRetry={() => void settings.refetch()} />
+          : <EmptyState title="Passbook access is off" description="Contact the college office to check your fee passbook access." />}
+      </AppShell>
+    );
+  }
+  if (!settings.data?.feeManagementEnabled) {
     return <Navigate to={roleHome(role)} replace />;
   }
   return <>{children}</>;

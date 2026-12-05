@@ -178,7 +178,7 @@ export function AppShell({
       ? [{ to: '/student/attendance', label: 'Attendance', icon: CalendarCheck }]
       : []),
     ...(studentFeeEnabled
-      ? [{ to: '/student/fee', label: 'Fee', icon: IndianRupee }]
+      ? [{ to: '/student/fee', label: 'Passbook', icon: IndianRupee }]
       : []),
     { to: '/profile', label: 'Profile', icon: User },
   ];
