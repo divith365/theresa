@@ -41,12 +41,19 @@ export function TeachersPage() {
   });
 
   const data = query.data;
+  const canExport = !query.isError && (data?.total ?? 0) > 0 && search.trim() === debouncedQ;
 
   const handleExport = async () => {
+    if (!canExport || exporting) return;
     setExporting(true);
     try {
       const first = await api.getTeachers({ q: debouncedQ, sort, page: 1, pageSize: 100 });
       const all = [...first.items];
+      if (!all.length) {
+        showToast('No teacher records match the current filters.', 'info');
+        void query.refetch();
+        return;
+      }
       for (let p = 2; p <= first.totalPages; p++) {
         const next = await api.getTeachers({ q: debouncedQ, sort, page: p, pageSize: 100 });
         all.push(...next.items);
@@ -76,7 +83,9 @@ export function TeachersPage() {
             size="sm"
             variant="outline"
             loading={exporting}
-            leftIcon={<Download className="h-4 w-4" />}
+            disabled={!canExport}
+            aria-label="Export teacher records"
+            leftIcon={<Download aria-hidden="true" className="h-4 w-4" />}
             onClick={() => void handleExport()}
           >
             <span className="hidden sm:inline">Export</span>
