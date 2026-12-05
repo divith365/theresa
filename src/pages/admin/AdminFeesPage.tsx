@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
-import { FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, type FeeAccount, type PassbookPosting, type PassbookPostingKind } from '../../../shared/feePassbook';
+import { BILLING_MONTHS, FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, formatPassbookPeriod, type FeeAccount, type PassbookPosting, type PassbookPostingKind } from '../../../shared/feePassbook';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
 import { FeePassbook } from '../../components/fees/FeePassbook';
 import { PassbookReports } from '../../components/fees/PassbookReports';
@@ -61,6 +61,7 @@ export function AdminFeesPage() {
   const selectionNames = students.filter((student) => postingIds.has(student.id));
   const reviewNeedsAccount = payment && !payment.account && !payment.hostelAllocations?.length;
   const today = getISTDateKey(new Date().toISOString());
+  const [billingYear, billingMonth] = period.split('-');
 
   function changeAccount(next: FeeAccount) {
     setAccount(next);
@@ -186,9 +187,24 @@ export function AdminFeesPage() {
                 <option value="BILL">Scheduled fee charge</option><option value="CHARGE">Other charge</option>
                 <option value="CREDIT">Credit adjustment or waiver</option><option value="REFUND">Record refund paid</option>
               </Select>
-              {kind === 'BILL' && <Input label={account === 'FOOD' ? 'Billing month' : 'Billing cycle'} required
-                type={account === 'FOOD' ? 'month' : 'text'} maxLength={30} placeholder={account === 'FOOD' ? undefined : '2026-27'}
-                value={period} onChange={(event) => setPeriod(event.target.value)} />}
+              {kind === 'BILL' && (account === 'FOOD' ? (
+                <fieldset>
+                  <legend className="mb-1.5 text-sm font-medium text-slate-700">Billing month</legend>
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+                    <Select aria-label="Billing month" required value={billingMonth}
+                      onChange={(event) => setPeriod(`${billingYear}-${event.target.value}`)}>
+                      {BILLING_MONTHS.map((label, index) => {
+                        const value = String(index + 1).padStart(2, '0');
+                        return <option key={value} value={value}>{label}</option>;
+                      })}
+                    </Select>
+                    <span aria-hidden="true">-</span>
+                    <Input aria-label="Billing year" type="text" inputMode="numeric" pattern="[0-9]{4}" maxLength={4}
+                      required value={billingYear} onChange={(event) => setPeriod(`${event.target.value}-${billingMonth}`)} />
+                  </div>
+                </fieldset>
+              ) : <Input label="Billing cycle" required maxLength={30} placeholder="2026-27"
+                value={period} onChange={(event) => setPeriod(event.target.value)} />)}
               <Input label="Amount per student (₹)" value={amount} type="number" min="0.01" max="100000000" step="0.01" required
                 onChange={(event) => setAmount(event.target.value)} />
               <Input label="Reason" value={reason} required maxLength={200} onChange={(event) => setReason(event.target.value)} />
@@ -233,7 +249,7 @@ export function AdminFeesPage() {
       <Modal open={Boolean(posting)} onClose={() => { if (!busy) setPosting(null); }} title="Confirm Passbook Posting">
         {posting && <div className="space-y-3">
           <p className="text-sm">{FEE_ACCOUNT_LABELS[posting.account]} · {formatINR(parseFeeAmount(posting.amount))} per student
-            {posting.period && posting.kind === 'BILL' && ` · ${posting.period}`}</p>
+            {posting.period && posting.kind === 'BILL' && ` · ${formatPassbookPeriod(posting.account, posting.period)}`}</p>
           <p className="text-sm font-semibold">{posting.kind === 'CREDIT' ? 'Credit' : posting.kind === 'REFUND' ? 'Refund paid' : 'Charge'} · {posting.reason}</p>
           <p className="text-sm">{posting.semester && `Semester ${posting.semester} · `}{posting.studentIds.length} selected · {formatINR(parseFeeAmount(posting.amount) * posting.studentIds.length)} before skips</p>
           <ul className="max-h-40 list-inside list-disc overflow-auto text-sm">

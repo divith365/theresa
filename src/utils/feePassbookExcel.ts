@@ -1,6 +1,6 @@
 import type { WorkBook, WorkSheet } from 'xlsx';
 import {
-  FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, PASSBOOK_ENTRY_LABELS, passbookRows, type FeeAccount,
+  FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, PASSBOOK_ENTRY_LABELS, formatPassbookPeriod, passbookRows, type FeeAccount,
   type PassbookEntry, type PassbookReportScope, type StudentPassbook,
 } from '../../shared/feePassbook';
 import { summarizePassbooks, type AccountTotals } from '../../shared/passbookReport';
@@ -14,7 +14,7 @@ type Cell = string | number | null;
 function ledgerRows(entries: PassbookEntry[], account: FeeAccount): Cell[][] {
   return passbookRows(entries, account).map((entry) => [
     formatDateDMY(getISTDateKey(entry.date)), entry.historical ? 'Historical payment' : PASSBOOK_ENTRY_LABELS[entry.kind],
-    entry.reason, entry.period, entry.receiptNumber, entry.studentNote ?? null, entry.adminNote ?? null,
+    entry.reason, formatPassbookPeriod(entry.account, entry.period) ?? null, entry.receiptNumber, entry.studentNote ?? null, entry.adminNote ?? null,
     entry.amountPaise > 0 ? entry.amountPaise / 100 : null,
     entry.amountPaise < 0 ? -entry.amountPaise / 100 : null,
     entry.balance === null ? null : entry.balance / 100,

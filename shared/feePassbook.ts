@@ -46,6 +46,14 @@ export interface StudentPassbook {
 
 export type PassbookReportScope = number | 'ALL';
 
+export const BILLING_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+export function formatPassbookPeriod(account: FeeAccount, period: string | null | undefined) {
+  if (account !== 'FOOD' || !period) return period;
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(period);
+  return match ? `${BILLING_MONTHS[Number(match[2]) - 1]} - ${match[1]}` : period;
+}
+
 export interface PassbookPosting {
   operationId: string;
   account: FeeAccount;

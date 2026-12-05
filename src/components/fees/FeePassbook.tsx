@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Download } from 'lucide-react';
 import {
   FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, FEE_ENTRY_COLOURS,
-  PASSBOOK_ENTRY_LABELS, passbookBalance, passbookRows, type FeeAccount, type PassbookEntry, type PassbookStudent,
+  PASSBOOK_ENTRY_LABELS, formatPassbookPeriod, passbookBalance, passbookRows, type FeeAccount, type PassbookEntry, type PassbookStudent,
 } from '../../../shared/feePassbook';
 import { useToast } from '../../context/ToastContext';
 import { formatDateDMY, formatINR, getISTDateKey } from '../../utils/date';
@@ -76,7 +76,7 @@ export function FeePassbook({ entries, student, admin = false }: {
             <li key={row.id} className="flex flex-wrap justify-between gap-2 px-4 py-3 text-sm">
               <div className="min-w-0">
                 <p className="font-medium text-slate-900 break-words">{row.reason}</p>
-                <p className="text-xs text-slate-600">{formatDateDMY(getISTDateKey(row.date))} · {PASSBOOK_ENTRY_LABELS[row.kind]}{row.period && ` · ${row.period}`}</p>
+                <p className="text-xs text-slate-600">{formatDateDMY(getISTDateKey(row.date))} · {PASSBOOK_ENTRY_LABELS[row.kind]}{row.period && ` · ${formatPassbookPeriod(row.account, row.period)}`}</p>
                 {row.studentNote && <p className="mt-1 break-words text-xs text-slate-700">Student note: {row.studentNote}</p>}
                 {row.adminNote && row.adminNote !== row.reason && <p className="mt-1 break-words text-xs text-slate-700">Admin note: {row.adminNote}</p>}
                 {row.receiptId && row.receiptNumber && <button type="button" className="mt-1 text-xs font-medium text-teal-700 underline"
