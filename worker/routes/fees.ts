@@ -2,7 +2,6 @@ import {
   decodeBase64Bytes,
   decodeDataUriBytes,
   MAX_UPLOAD_BYTES,
-  readR2ObjectBytes,
   type ReceiptInputFile,
   sanitizeFilename,
   serveR2ObjectResponse,
@@ -11,10 +10,11 @@ import {
 import { json, readJson, recordAdminAction, recordStudentActivity, requireAuth } from '../helpers';
 import { assertFeeAccess, getAppModuleSettings, upsertAppSetting } from '../settings';
 import { type AttachmentType, type Env, type UserType, HttpError, uid } from '../types';
-import { buildZipArchive, type ZipEntry } from '../zip';
 import { parseFeeAmount } from '../../shared/feeAmounts';
+import { FEE_ACCOUNT_LABELS, type FeeAccount } from '../../shared/feePassbook';
+import { getPassbook, getPassbookOverview, handleAdminPassbooks, isFeeAccount } from './passbooks';
 import {
-  DEFAULT_RECEIPT_START, HOSTEL_COMPONENTS, MAX_RECEIPT_NUMBER, monthlyAllocations,
+  DEFAULT_RECEIPT_START, MAX_RECEIPT_NUMBER,
   parseHostelAllocations, parseReceiptNumber, readHostelAllocations,
   type HostelAllocation, type HostelComponent,
 } from '../../shared/hostelFees';
@@ -25,14 +25,12 @@ export type FeeReceiptStatus = 'PENDING' | 'RECEIVED' | 'REJECTED';
 const FEE_RECEIPT_COLS = `id, student_id, user_id, fee_type, college_year, hostel_month, payment_date,
   receipt_url, receipt_r2_key, receipt_type, receipt_name, student_comment, paid_amount,
   status, received_amount, balance_amount, received_date, admin_comment,
-  reviewed_by, reviewed_at, created_at, updated_at, hostel_allocations, official_number, issued_at`;
+  reviewed_by, reviewed_at, created_at, updated_at, hostel_allocations, official_number, issued_at, passbook_account`;
 
 const FEE_RECEIPT_R_COLS = `r.id, r.student_id, r.user_id, r.fee_type, r.college_year, r.hostel_month, r.payment_date,
   r.receipt_url, r.receipt_r2_key, r.receipt_type, r.receipt_name, r.student_comment, r.paid_amount,
   r.status, r.received_amount, r.balance_amount, r.received_date, r.admin_comment,
-  r.reviewed_by, r.reviewed_at, r.created_at, r.updated_at, r.hostel_allocations, r.official_number, r.issued_at`;
-
-const ACTIVE_STUDENT_JOIN = 'JOIN users u ON u.id = s.user_id AND u.is_active = 1';
+  r.reviewed_by, r.reviewed_at, r.created_at, r.updated_at, r.hostel_allocations, r.official_number, r.issued_at, r.passbook_account`;
 
 interface FeeReceiptDbRow {
   id: string;
@@ -60,92 +58,7 @@ interface FeeReceiptDbRow {
   hostel_allocations: string | null;
   official_number: number | null;
   issued_at: string | null;
-}
-
-interface AdminFeeReceiptDbRow extends FeeReceiptDbRow {
-  student_name: string;
-  roll_number: string;
-  student_year: number;
-  student_semester: number;
-  receipt_data?: string | null;
-}
-
-function getISTTodayDate(): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
-}
-
-function getHostelMonths(receipts: FeeReceiptDbRow[]): string[] {
-  const receiptMonths = receipts.flatMap((receipt) => {
-    const allocations = readHostelAllocations(receipt.hostel_allocations);
-    return allocations.length
-      ? allocations.flatMap((allocation) => monthlyAllocations(allocation).map((line) => line.month))
-      : receipt.hostel_month ? [receipt.hostel_month] : [];
-  }).filter((month) => /^\d{4}-(0[1-9]|1[0-2])$/.test(month));
-  const currentMonth = getISTTodayDate().slice(0, 7);
-  const start = receiptMonths.sort()[0] ?? currentMonth;
-  const end = [currentMonth, ...receiptMonths].sort().at(-1) ?? currentMonth;
-  const months: string[] = [];
-  const [startYear, startMonth] = start.split('-').map(Number);
-  const [endYear, endMonth] = end.split('-').map(Number);
-  for (let year = startYear, month = startMonth; year < endYear || (year === endYear && month <= endMonth);) {
-    months.push(`${year}-${String(month).padStart(2, '0')}`);
-    if (++month > 12) { month = 1; year += 1; }
-  }
-  return months;
-}
-
-function defaultKey(feeType: FeeType | HostelComponent, year: number): string {
-  return `fee_default_${feeType}_y${year}`;
-}
-
-async function getYearDefaultFees(
-  db: D1Database
-): Promise<{
-  college: Record<number, number | null>;
-  hostel: Record<number, number | null>;
-  accommodation: Record<number, number | null>;
-  food: Record<number, number | null>;
-}> {
-  const keys = [
-    ...[1, 2, 3, 4].map((y) => defaultKey('COLLEGE', y)),
-    ...[1, 2, 3, 4].map((y) => defaultKey('HOSTEL', y)),
-    ...HOSTEL_COMPONENTS.flatMap((component) => [1, 2, 3, 4].map((y) => defaultKey(component, y))),
-  ];
-  const placeholders = keys.map(() => '?').join(', ');
-  const rows = await db
-    .prepare(`SELECT key, value FROM app_settings WHERE key IN (${placeholders})`)
-    .bind(...keys)
-    .all<{ key: string; value: string }>();
-  const map = new Map(rows.results.map((r) => [r.key, r.value]));
-
-  const readFee = (key: string): number | null => {
-    const raw = map.get(key);
-    if (raw === undefined || raw === '') return null;
-    const n = Number(raw);
-    return Number.isFinite(n) && n >= 0 ? n : null;
-  };
-
-  return {
-    college: {
-      1: readFee(defaultKey('COLLEGE', 1)),
-      2: readFee(defaultKey('COLLEGE', 2)),
-      3: readFee(defaultKey('COLLEGE', 3)),
-      4: readFee(defaultKey('COLLEGE', 4)),
-    },
-    hostel: {
-      1: readFee(defaultKey('HOSTEL', 1)),
-      2: readFee(defaultKey('HOSTEL', 2)),
-      3: readFee(defaultKey('HOSTEL', 3)),
-      4: readFee(defaultKey('HOSTEL', 4)),
-    },
-    accommodation: Object.fromEntries([1, 2, 3, 4].map((year) => [year, readFee(defaultKey('ACCOMMODATION', year))])),
-    food: Object.fromEntries([1, 2, 3, 4].map((year) => [year, readFee(defaultKey('FOOD', year))])),
-  };
+  passbook_account: FeeAccount | null;
 }
 
 function mapFeeReceipt(r: FeeReceiptDbRow) {
@@ -154,6 +67,7 @@ function mapFeeReceipt(r: FeeReceiptDbRow) {
     studentId: r.student_id,
     userId: r.user_id,
     feeType: r.fee_type,
+    account: r.passbook_account ?? (r.fee_type === 'COLLEGE' ? 'COLLEGE' : null),
     collegeYear: r.college_year,
     hostelMonth: r.hostel_month,
     paymentDate: r.payment_date,
@@ -189,21 +103,6 @@ function validatedAllocations(value: unknown, total: number | null): HostelAlloc
   }
 }
 
-function hostelMonthMatches(receipt: Pick<FeeReceiptDbRow, 'hostel_month' | 'hostel_allocations'>, month: string | null) {
-  if (!month) return true;
-  const allocations = readHostelAllocations(receipt.hostel_allocations);
-  return allocations.length
-    ? allocations.some((allocation) => allocation.from <= month && month <= allocation.to)
-    : receipt.hostel_month === month;
-}
-
-function hostelAmountForMonth(receipt: Pick<FeeReceiptDbRow, 'hostel_month' | 'hostel_allocations' | 'received_amount'>, month: string | null) {
-  const allocations = readHostelAllocations(receipt.hostel_allocations);
-  if (!month || !allocations.length) return hostelMonthMatches(receipt, month) ? receipt.received_amount ?? 0 : 0;
-  return allocations.reduce((sum, allocation) =>
-    sum + (monthlyAllocations(allocation).find((line) => line.month === month)?.amount ?? 0), 0);
-}
-
 function validateDateOpt(raw: string | undefined | null, label: string): string | null {
   if (!raw || !raw.trim()) return null;
   const trimmed = raw.trim();
@@ -211,14 +110,6 @@ function validateDateOpt(raw: string | undefined | null, label: string): string 
     throw new HttpError(400, `${label} must be in YYYY-MM-DD format.`);
   }
   return trimmed;
-}
-
-function csvCell(val: string | number | null | undefined): string {
-  const s = val === null || val === undefined ? '' : String(val);
-  if (/[",\n\r]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
 }
 
 function buildReceiptDownloadName(info: {
@@ -246,141 +137,6 @@ function buildReceiptDownloadName(info: {
   return `${cleanId}-${cleanName}-${cleanClass}-${feeTag}-${dateTag}${ext}`;
 }
 
-interface ReceiptFilterParams {
-  feeType: FeeType;
-  year: number | null;
-  semester: number | null;
-  status: FeeReceiptStatus | null;
-  hostelMonth: string | null;
-  startDate: string | null;
-  endDate: string | null;
-  q: string;
-  sort: string;
-}
-
-function parseAdminFeeFilters(url: URL): ReceiptFilterParams {
-  const feeTypeRaw = url.searchParams.get('feeType') ?? 'COLLEGE';
-  const feeType: FeeType = feeTypeRaw === 'HOSTEL' ? 'HOSTEL' : 'COLLEGE';
-
-  const yearRaw = url.searchParams.get('year') ?? 'ALL';
-  let year: number | null = null;
-  if (yearRaw !== 'ALL') {
-    const y = Number(yearRaw);
-    if (!Number.isInteger(y) || y < 1 || y > 4) {
-      throw new HttpError(400, 'Year filter must be ALL or 1–4.');
-    }
-    year = y;
-  }
-
-  const semesterRaw = url.searchParams.get('semester') ?? 'ALL';
-  const semester = semesterRaw === 'ALL' ? null : Number(semesterRaw);
-  if (semester !== null && (!Number.isInteger(semester) || semester < 1 || semester > 8)) {
-    throw new HttpError(400, 'Semester filter must be ALL or 1–8.');
-  }
-
-  const statusRaw = url.searchParams.get('status') ?? 'ALL';
-  const status: FeeReceiptStatus | null =
-    statusRaw === 'PENDING' || statusRaw === 'RECEIVED' || statusRaw === 'REJECTED'
-      ? statusRaw
-      : null;
-
-  const monthRaw = (url.searchParams.get('hostelMonth') ?? 'ALL').trim();
-  const hostelMonth =
-    feeType === 'HOSTEL' && /^\d{4}-\d{2}$/.test(monthRaw) ? monthRaw : null;
-
-  const startDate = validateDateOpt(url.searchParams.get('startDate'), 'Start date');
-  const endDate = validateDateOpt(url.searchParams.get('endDate'), 'End date');
-  const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
-  const sort = url.searchParams.get('sort') ?? 'newest';
-
-  return { feeType, year, semester, status, hostelMonth, startDate, endDate, q, sort };
-}
-
-function buildFilteredSql(filters: ReceiptFilterParams): { whereSql: string; bindings: unknown[] } {
-  const conditions: string[] = ['r.fee_type = ?'];
-  const bindings: unknown[] = [filters.feeType];
-
-  if (filters.year !== null) {
-    conditions.push('s.year = ?');
-    bindings.push(filters.year);
-  }
-  if (filters.semester !== null) {
-    conditions.push('s.semester = ?');
-    bindings.push(filters.semester);
-  }
-  if (filters.status !== null) {
-    conditions.push('r.status = ?');
-    bindings.push(filters.status);
-  }
-  if (filters.hostelMonth !== null) {
-    conditions.push(`((r.hostel_allocations IS NULL AND r.hostel_month = ?) OR EXISTS (
-      SELECT 1 FROM json_each(r.hostel_allocations)
-      WHERE json_extract(value, '$.from') <= ? AND json_extract(value, '$.to') >= ?
-    ))`);
-    bindings.push(filters.hostelMonth, filters.hostelMonth, filters.hostelMonth);
-  }
-  if (filters.startDate !== null) {
-    conditions.push('COALESCE(r.received_date, r.payment_date, substr(r.created_at, 1, 10)) >= ?');
-    bindings.push(filters.startDate);
-  }
-  if (filters.endDate !== null) {
-    conditions.push('COALESCE(r.received_date, r.payment_date, substr(r.created_at, 1, 10)) <= ?');
-    bindings.push(filters.endDate);
-  }
-  if (filters.q) {
-    conditions.push('(LOWER(s.name) LIKE ? OR LOWER(s.roll_number) LIKE ?)');
-    bindings.push(`%${filters.q}%`, `%${filters.q}%`);
-  }
-
-  return { whereSql: `WHERE ${conditions.join(' AND ')}`, bindings };
-}
-
-function computeBalanceFromReceipts(
-  receipts: Array<{
-    status: FeeReceiptStatus;
-    receivedAmount: number | null;
-    balanceAmount: number | null;
-    receivedDate: string | null;
-    reviewedAt: string | null;
-    hostelMonth: string | null;
-  }>,
-  targetFee: number | null,
-  filterMonth: string | null = null
-): { paidTotal: number; balanceAmount: number | null; latestReceivedDate: string | null } {
-  const received = receipts.filter(
-    (r) => r.status === 'RECEIVED' && (filterMonth === null || r.hostelMonth === filterMonth)
-  );
-  const paidTotal = received.reduce((sum, r) => sum + (r.receivedAmount ?? 0), 0);
-
-  if (received.length === 0) {
-    return {
-      paidTotal: 0,
-      balanceAmount: targetFee,
-      latestReceivedDate: null,
-    };
-  }
-
-  const sorted = [...received].sort((a, b) => {
-    const da = a.receivedDate || a.reviewedAt || '';
-    const db = b.receivedDate || b.reviewedAt || '';
-    return db.localeCompare(da);
-  });
-  const latest = sorted[0];
-
-  const balanceAmount =
-    latest.balanceAmount !== null && latest.balanceAmount !== undefined
-      ? latest.balanceAmount
-      : targetFee !== null
-        ? Math.max(0, targetFee - paidTotal)
-        : null;
-
-  return {
-    paidTotal,
-    balanceAmount,
-    latestReceivedDate: latest.receivedDate,
-  };
-}
-
 export interface StudentFeeSummaryBrief {
   collegeTotalFee: number | null;
   collegeReceived: number;
@@ -398,73 +154,34 @@ export async function getStudentFeeSummariesMap(
   const result = new Map<string, StudentFeeSummaryBrief>();
   if (students.length === 0) return result;
 
-  const placeholders = students.map(() => '?').join(', ');
-  const studentIds = students.map((s) => s.id);
-
-  const [defaults, customTargetsRes, receiptsRes, hostelTargetsRes] = await Promise.all([
-    getYearDefaultFees(db),
-    db
-      .prepare(
-        `SELECT student_id, fee_type, total_fee FROM student_fee_targets WHERE student_id IN (${placeholders})`
-      )
-      .bind(...studentIds)
-      .all<{ student_id: string; fee_type: FeeType; total_fee: number }>(),
-    db
-      .prepare(
-        `SELECT ${FEE_RECEIPT_COLS}
-         FROM student_fee_receipts
-         WHERE student_id IN (${placeholders})`
-      )
-      .bind(...studentIds)
-      .all<FeeReceiptDbRow>(),
-    db.prepare(`SELECT student_id, component, monthly_fee FROM hostel_fee_targets WHERE student_id IN (${placeholders})`)
-      .bind(...studentIds).all<{ student_id: string; component: HostelComponent; monthly_fee: number }>(),
+  const ids = JSON.stringify(students.map((student) => student.id));
+  const [entries, pending] = await Promise.all([
+    db.prepare(`SELECT student_id, account, SUM(CASE WHEN historical = 0 THEN amount_paise ELSE 0 END) AS balance,
+      SUM(CASE WHEN kind = 'PAYMENT' THEN -amount_paise ELSE 0 END) AS received,
+      SUM(CASE WHEN kind IN ('BILL', 'CHARGE') THEN amount_paise ELSE 0 END) AS charges
+      FROM fee_passbook_entries WHERE student_id IN (SELECT value FROM json_each(?))
+      GROUP BY student_id, account`).bind(ids)
+      .all<{ student_id: string; account: FeeAccount; balance: number; received: number; charges: number }>(),
+    db.prepare(`SELECT student_id, COUNT(*) AS total FROM student_fee_receipts
+      WHERE status = 'PENDING' AND student_id IN (SELECT value FROM json_each(?))
+      GROUP BY student_id`).bind(ids).all<{ student_id: string; total: number }>(),
   ]);
-
-  const customTargetMap = new Map<string, number>();
-  for (const t of customTargetsRes.results) {
-    customTargetMap.set(`${t.student_id}:${t.fee_type}`, t.total_fee);
-  }
-  const hostelTargets = new Map(hostelTargetsRes.results.map((target) =>
-    [`${target.student_id}:${target.component}`, target.monthly_fee]));
-
-  const receiptsByStudent = new Map<string, ReturnType<typeof mapFeeReceipt>[]>();
-  for (const r of receiptsRes.results) {
-    const arr = receiptsByStudent.get(r.student_id) ?? [];
-    arr.push(mapFeeReceipt(r));
-    receiptsByStudent.set(r.student_id, arr);
-  }
-
-  for (const stu of students) {
-    const collegeTarget =
-      customTargetMap.get(`${stu.id}:COLLEGE`) ?? defaults.college[stu.year] ?? null;
-    const hostelTarget =
-      customTargetMap.get(`${stu.id}:HOSTEL`) ?? defaults.hostel[stu.year] ?? null;
-    const stuReceipts = receiptsByStudent.get(stu.id) ?? [];
-
-    const collegeStats = computeBalanceFromReceipts(
-      stuReceipts.filter((r) => r.feeType === 'COLLEGE' && r.collegeYear === stu.year),
-      collegeTarget
-    );
-    const hostelReceived = stuReceipts
-      .filter((r) => r.feeType === 'HOSTEL' && r.status === 'RECEIVED')
-      .reduce((sum, r) => sum + (r.receivedAmount ?? 0), 0);
-    const pendingReceiptCount = stuReceipts.filter((r) => r.status === 'PENDING').length;
-
-    result.set(stu.id, {
-      collegeTotalFee: collegeTarget,
-      collegeReceived: collegeStats.paidTotal,
-      collegePending: collegeStats.balanceAmount,
-      hostelMonthlyFee: hostelTarget,
-      hostelRates: {
-        ACCOMMODATION: hostelTargets.get(`${stu.id}:ACCOMMODATION`) ?? defaults.accommodation[stu.year] ?? null,
-        FOOD: hostelTargets.get(`${stu.id}:FOOD`) ?? defaults.food[stu.year] ?? null,
-      },
-      hostelReceived,
-      pendingReceiptCount,
+  const pendingByStudent = new Map(pending.results.map((row) => [row.student_id, row.total]));
+  const byAccount = new Map(entries.results.map((row) => [`${row.student_id}:${row.account}`, row]));
+  for (const student of students) {
+    const college = byAccount.get(`${student.id}:COLLEGE`);
+    const accommodation = byAccount.get(`${student.id}:ACCOMMODATION`);
+    const food = byAccount.get(`${student.id}:FOOD`);
+    result.set(student.id, {
+      collegeTotalFee: college ? college.charges / 100 : null,
+      collegeReceived: (college?.received ?? 0) / 100,
+      collegePending: Math.max(0, college?.balance ?? 0) / 100,
+      hostelMonthlyFee: null,
+      hostelRates: { ACCOMMODATION: null, FOOD: null },
+      hostelReceived: ((accommodation?.received ?? 0) + (food?.received ?? 0)) / 100,
+      pendingReceiptCount: pendingByStudent.get(student.id) ?? 0,
     });
   }
-
   return result;
 }
 
@@ -480,6 +197,48 @@ export async function handleFeeRoutes(
   request: Request,
   env: Env
 ): Promise<Response | null> {
+  if (path === '/api/v1/admin/passbooks' && (method === 'GET' || method === 'POST')) {
+    const admin = await requireFeeAccess(request, env, ['ADMIN']);
+    return handleAdminPassbooks(request, env, admin.id);
+  }
+  if (path === '/api/v1/admin/passbooks/overview' && method === 'GET') {
+    await requireFeeAccess(request, env, ['ADMIN']);
+    const month = new URL(request.url).searchParams.get('month') ?? '';
+    return json(await getPassbookOverview(env.DB, month), 200, { 'Cache-Control': 'no-store' });
+  }
+  if (path === '/api/v1/admin/passbooks/payments' && method === 'GET') {
+    await requireFeeAccess(request, env, ['ADMIN']);
+    const { results } = await env.DB.prepare(
+      `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number
+       FROM student_fee_receipts r JOIN students s ON s.id = r.student_id
+       WHERE r.status = 'PENDING'
+         OR (r.status = 'RECEIVED' AND r.fee_type = 'HOSTEL' AND r.passbook_account IS NULL
+           AND COALESCE(json_array_length(r.hostel_allocations), 0) = 0)
+       ORDER BY r.created_at, r.id`
+    ).all<FeeReceiptDbRow & { student_name: string; roll_number: string }>();
+    return json(results.map((row) => ({ ...mapFeeReceipt(row), studentName: row.student_name, rollNumber: row.roll_number })),
+      200, { 'Cache-Control': 'no-store' });
+  }
+  if (path === '/api/v1/admin/passbooks/assign-payment' && method === 'POST') {
+    const admin = await requireFeeAccess(request, env, ['ADMIN']);
+    const { receiptId, account } = await readJson<{ receiptId?: string; account?: string }>(request);
+    if (typeof receiptId !== 'string' || (account !== 'FOOD' && account !== 'ACCOMMODATION')) {
+      throw new HttpError(400, 'Choose the hostel account for this historical payment.');
+    }
+    const updated = await env.DB.prepare(
+      `UPDATE student_fee_receipts SET passbook_account = ?
+       WHERE id = ? AND status = 'RECEIVED' AND fee_type = 'HOSTEL' AND passbook_account IS NULL
+         AND COALESCE(json_array_length(hostel_allocations), 0) = 0
+       RETURNING user_id`
+    ).bind(account, receiptId).first<{ user_id: string }>();
+    if (!updated) throw new HttpError(409, 'This payment has already been assigned or is unavailable.');
+    await recordStudentActivity(env.DB, {
+      studentUserId: updated.user_id, actorUserId: admin.id, actorName: admin.name, actorRole: 'ADMIN',
+      category: 'FEE', action: 'FEE_RECEIPT_ASSIGNED', summary: `Assigned historical payment to ${FEE_ACCOUNT_LABELS[account]}`,
+      details: { receiptId, account },
+    }).catch(() => {});
+    return json({ ok: true });
+  }
   const officialReceiptMatch = path.match(/^\/api\/v1\/fees\/receipts\/([^/]+)\/official$/);
   if (officialReceiptMatch && method === 'GET') {
     const user = await requireFeeAccess(request, env, ['ADMIN', 'STUDENT']);
@@ -512,36 +271,11 @@ export async function handleFeeRoutes(
 
     if (!stu) throw new HttpError(404, 'Student profile not found.');
 
-    const [defaults, customTargets, receiptRows, hostelTargets] = await Promise.all([
-      getYearDefaultFees(env.DB),
-      env.DB.prepare('SELECT fee_type, total_fee FROM student_fee_targets WHERE student_id = ?')
-        .bind(stu.id)
-        .all<{ fee_type: FeeType; total_fee: number }>(),
-      env.DB.prepare(
-        `SELECT ${FEE_RECEIPT_COLS}
-         FROM student_fee_receipts
-         WHERE student_id = ?
-         ORDER BY created_at DESC`
-      )
-        .bind(stu.id)
-        .all<FeeReceiptDbRow>(),
-      env.DB.prepare('SELECT component, monthly_fee FROM hostel_fee_targets WHERE student_id = ?')
-        .bind(stu.id).all<{ component: HostelComponent; monthly_fee: number }>(),
+    const [receiptRows, entries] = await Promise.all([
+      env.DB.prepare(`SELECT ${FEE_RECEIPT_COLS} FROM student_fee_receipts
+        WHERE student_id = ? ORDER BY created_at DESC`).bind(stu.id).all<FeeReceiptDbRow>(),
+      getPassbook(env.DB, stu.id),
     ]);
-
-    const targetMap = new Map(customTargets.results.map((t) => [t.fee_type, t.total_fee]));
-    const collegeTarget = targetMap.get('COLLEGE') ?? defaults.college[stu.year] ?? null;
-    const hostelTarget = targetMap.get('HOSTEL') ?? defaults.hostel[stu.year] ?? null;
-    const hostelRateMap = new Map(hostelTargets.results.map((target) => [target.component, target.monthly_fee]));
-
-    const items = receiptRows.results.map(mapFeeReceipt);
-    const collegeStats = computeBalanceFromReceipts(
-      items.filter((i) => i.feeType === 'COLLEGE' && i.collegeYear === stu.year),
-      collegeTarget
-    );
-    const hostelPaid = items
-      .filter((i) => i.feeType === 'HOSTEL' && i.status === 'RECEIVED')
-      .reduce((s, i) => s + (i.receivedAmount ?? 0), 0);
 
     return json({
       student: {
@@ -552,21 +286,9 @@ export async function handleFeeRoutes(
         year: stu.year,
         semester: stu.semester,
       },
-      collegeSummary: {
-        totalFee: collegeTarget,
-        paidTotal: collegeStats.paidTotal,
-        balanceAmount: collegeStats.balanceAmount,
-      },
-      hostelSummary: {
-        monthlyFee: hostelTarget,
-        paidTotal: hostelPaid,
-        rates: {
-          ACCOMMODATION: hostelRateMap.get('ACCOMMODATION') ?? defaults.accommodation[stu.year] ?? null,
-          FOOD: hostelRateMap.get('FOOD') ?? defaults.food[stu.year] ?? null,
-        },
-      },
-      items,
-    });
+      items: receiptRows.results.map(mapFeeReceipt),
+      entries,
+    }, 200, { 'Cache-Control': 'no-store' });
   }
 
   // Student: upload fee receipt (multipart form or JSON base64 fallback with WebP/JPEG/PNG image or PDF)
@@ -580,7 +302,7 @@ export async function handleFeeRoutes(
 
     const contentType = request.headers.get('Content-Type') || '';
     let feeTypeRaw = '';
-    let allocationsRaw: unknown;
+    let accountRaw: unknown;
     let paymentDateRaw: string | null = null;
     let studentCommentRaw = '';
     let paidAmountRaw: unknown;
@@ -590,11 +312,7 @@ export async function handleFeeRoutes(
     if (contentType.includes('multipart/form-data')) {
       const form = await request.formData();
       feeTypeRaw = String(form.get('feeType') ?? '');
-      try {
-        allocationsRaw = JSON.parse(String(form.get('hostelAllocations') ?? 'null'));
-      } catch {
-        throw new HttpError(400, 'Invalid hostel allocations.');
-      }
+      accountRaw = form.get('account');
       paidAmountRaw = form.get('paidAmount');
       submissionId = form.get('submissionId');
       paymentDateRaw =
@@ -608,7 +326,7 @@ export async function handleFeeRoutes(
     } else if (contentType.includes('application/json')) {
       const body = await readJson<{
         feeType?: string;
-        hostelAllocations?: unknown;
+        account?: unknown;
         submissionId?: string;
         paymentDate?: string;
         paidAmount?: number;
@@ -617,7 +335,7 @@ export async function handleFeeRoutes(
         fileBase64?: string;
       }>(request);
       feeTypeRaw = String(body.feeType ?? '');
-      allocationsRaw = body.hostelAllocations;
+      accountRaw = body.account;
       paymentDateRaw = typeof body.paymentDate === 'string' ? body.paymentDate : null;
       paidAmountRaw = body.paidAmount;
       submissionId = body.submissionId;
@@ -651,18 +369,17 @@ export async function handleFeeRoutes(
       throw new HttpError(400, 'Receipt upload must be multipart/form-data or application/json.');
     }
 
-    if (feeTypeRaw !== 'COLLEGE' && feeTypeRaw !== 'HOSTEL') {
-      throw new HttpError(400, "Fee category must be 'COLLEGE' or 'HOSTEL'.");
+    const account = accountRaw ?? (feeTypeRaw === 'COLLEGE' ? 'COLLEGE' : null);
+    if (!isFeeAccount(account)) {
+      throw new HttpError(400, 'Choose College Fee, Hostel Accommodation, or Hostel Food. Refresh the portal if these options are missing.');
     }
-    const feeType: FeeType = feeTypeRaw;
+    const feeType: FeeType = account === 'COLLEGE' ? 'COLLEGE' : 'HOSTEL';
 
     const paymentDate = validateDateOpt(paymentDateRaw, 'Payment date');
     const paidAmount = paidAmountRaw == null ? null : parseFeeAmount(paidAmountRaw);
-    if (paidAmount !== null && !(paidAmount > 0)) {
+    if (paidAmount === null || !(paidAmount > 0)) {
       throw new HttpError(400, 'Enter a paid amount greater than zero, with up to two decimal places.');
     }
-    const allocations = feeType === 'HOSTEL' ? validatedAllocations(allocationsRaw, paidAmount) : null;
-    const hostelMonth = allocations?.map((allocation) => allocation.from).sort()[0] ?? null;
     if (studentCommentRaw.length > 400) {
       throw new HttpError(400, 'Comment must be 400 characters or fewer.');
     }
@@ -690,7 +407,7 @@ export async function handleFeeRoutes(
         id, student_id, user_id, fee_type, hostel_month, payment_date,
         receipt_url, receipt_r2_key, receipt_data, receipt_type, receipt_name, student_comment, paid_amount,
         status, received_amount, balance_amount, received_date, admin_comment,
-        reviewed_by, reviewed_at, created_at, updated_at, hostel_allocations
+        reviewed_by, reviewed_at, created_at, updated_at, passbook_account
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', NULL, NULL, NULL, NULL, NULL, NULL, ?, ?, ?)
       ON CONFLICT(id) DO NOTHING`
     )
@@ -699,7 +416,7 @@ export async function handleFeeRoutes(
         stu.id,
         user.id,
         feeType,
-        hostelMonth,
+        null,
         paymentDate,
         receiptUrl,
         saved.r2Key,
@@ -710,7 +427,7 @@ export async function handleFeeRoutes(
         paidAmount,
         now,
         now,
-        allocations ? JSON.stringify(allocations) : null
+        account
       )
       .run();
 
@@ -725,11 +442,11 @@ export async function handleFeeRoutes(
       actorRole: 'STUDENT',
       category: 'FEE',
       action: 'FEE_RECEIPT_UPLOADED',
-      summary: `Uploaded ${feeType === 'HOSTEL' ? `Hostel (${hostelMonth})` : 'College'} fee receipt`,
+      summary: `Uploaded ${FEE_ACCOUNT_LABELS[account]} payment proof`,
       details: {
         receiptId,
         feeType,
-        hostelMonth,
+        account,
         paymentDate,
         paidAmount,
         fileName: saved.attachmentName,
@@ -901,431 +618,6 @@ export async function handleFeeRoutes(
     throw new HttpError(404, 'Receipt file is missing from storage.');
   }
 
-  // Admin: download filtered receipts + CSV summary as ZIP
-  if (path === '/api/v1/admin/fees/download-zip' && method === 'GET') {
-    await requireFeeAccess(request, env, ['ADMIN']);
-    const filters = parseAdminFeeFilters(new URL(request.url));
-    const { whereSql, bindings } = buildFilteredSql(filters);
-
-    const rows = await env.DB.prepare(
-      `SELECT ${FEE_RECEIPT_R_COLS}, r.receipt_data, s.name AS student_name, s.roll_number, s.year AS student_year, s.semester AS student_semester
-       FROM student_fee_receipts r
-       JOIN students s ON s.id = r.student_id
-       ${ACTIVE_STUDENT_JOIN}
-       ${whereSql}
-       ORDER BY s.semester ASC, s.roll_number ASC, r.created_at DESC
-       LIMIT 150`
-    )
-      .bind(...bindings)
-      .all<AdminFeeReceiptDbRow>();
-
-    if (rows.results.length === 0) {
-      throw new HttpError(404, 'No fee receipts match the current filters.');
-    }
-
-    const entries: ZipEntry[] = [];
-    const usedNames = new Set<string>();
-    const csvLines: string[] = [
-      [
-        'Roll No',
-        'Student Name',
-        'BSc Year',
-        'Fee Type',
-        'Hostel Month',
-        'Status',
-        'Uploaded Date',
-        'Received Amount',
-        'Balance Amount',
-        'Received Date',
-        'Student Comment',
-        'Admin Comment',
-        'Zip Filename',
-        'Semester',
-        'Student-Reported Paid Amount',
-        'Official Receipt Number',
-        'Accommodation From',
-        'Accommodation Through',
-        'Accommodation Amount',
-        'Food From',
-        'Food Through',
-        'Food Amount',
-      ].join(','),
-    ];
-
-    for (let idx = 0; idx < rows.results.length; idx++) {
-      const r = rows.results[idx];
-      let bytes: Uint8Array | null = null;
-      if (r.receipt_r2_key && env.ATTACHMENTS) {
-        const obj = await env.ATTACHMENTS.get(r.receipt_r2_key);
-        if (obj) bytes = await readR2ObjectBytes(obj);
-      }
-      if (!bytes && r.receipt_data) {
-        const decoded = decodeDataUriBytes(r.receipt_data);
-        if (decoded) bytes = decoded.bytes;
-      }
-      if (!bytes) continue;
-
-      const baseName = buildReceiptDownloadName({
-        rollNumber: r.roll_number,
-        studentName: r.student_name,
-        studentSemester: r.student_semester,
-        feeType: r.fee_type,
-        hostelMonth: r.hostel_month,
-        receivedDate: r.received_date,
-        paymentDate: r.payment_date,
-        createdAt: r.created_at,
-        receiptName: r.receipt_name,
-        receiptType: r.receipt_type,
-      });
-      const dotIdx = baseName.lastIndexOf('.');
-      const stem = dotIdx > 0 ? baseName.slice(0, dotIdx) : baseName;
-      const ext = dotIdx > 0 ? baseName.slice(dotIdx) : '';
-
-      let fileName = baseName;
-      let suffix = 2;
-      while (usedNames.has(fileName)) {
-        fileName = `${stem}-${suffix}${ext}`;
-        suffix += 1;
-      }
-      usedNames.add(fileName);
-      entries.push({ name: fileName, data: bytes });
-
-      const allocations = readHostelAllocations(r.hostel_allocations);
-      const accommodation = allocations.find((allocation) => allocation.component === 'ACCOMMODATION');
-      const food = allocations.find((allocation) => allocation.component === 'FOOD');
-      csvLines.push(
-        [
-          csvCell(r.roll_number),
-          csvCell(r.student_name),
-          csvCell(`BSc ${r.student_year}`),
-          csvCell(r.fee_type),
-          csvCell(r.hostel_month ?? ''),
-          csvCell(r.status),
-          csvCell(r.created_at.slice(0, 10)),
-          csvCell(r.received_amount ?? ''),
-          csvCell(r.balance_amount ?? ''),
-          csvCell(r.received_date ?? ''),
-          csvCell(r.student_comment ?? ''),
-          csvCell(r.admin_comment ?? ''),
-          csvCell(fileName),
-          csvCell(r.student_semester),
-          csvCell(r.paid_amount),
-          csvCell(r.status === 'RECEIVED' ? r.official_number : null),
-          csvCell(accommodation?.from),
-          csvCell(accommodation?.to),
-          csvCell(accommodation?.amount),
-          csvCell(food?.from),
-          csvCell(food?.to),
-          csvCell(food?.amount),
-        ].join(',')
-      );
-    }
-
-    if (entries.length === 0) {
-      throw new HttpError(404, 'Receipt files could not be read from storage.');
-    }
-
-    entries.unshift({
-      name: '00-Receipts-Summary.csv',
-      data: new TextEncoder().encode(csvLines.join('\r\n')),
-    });
-
-    const zipBytes = buildZipArchive(entries);
-    const groupSlug = filters.semester ? `Semester-${filters.semester}` : filters.year ? `BSc-${filters.year}` : 'All-Semesters';
-    const monthSlug = filters.hostelMonth ? `-${filters.hostelMonth}` : '';
-    const zipFilename = `${filters.feeType}-Receipts-${groupSlug}${monthSlug}-${getISTTodayDate()}.zip`;
-
-    return new Response(zipBytes, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/zip',
-        'Content-Disposition': `attachment; filename="${zipFilename}"`,
-        'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'no-store',
-      },
-    });
-  }
-
-  // Admin: list separated College / Hostel receipts + student balances
-  if (path === '/api/v1/admin/fees' && method === 'GET') {
-    await requireFeeAccess(request, env, ['ADMIN']);
-    const url = new URL(request.url);
-    const filters = parseAdminFeeFilters(url);
-    const summaryOnly = url.searchParams.get('summaryOnly') === '1';
-    const { whereSql, bindings } = buildFilteredSql(filters);
-
-    const stuConditions: string[] = [];
-    const stuBindings: unknown[] = [];
-    if (filters.year !== null) {
-      stuConditions.push('s.year = ?');
-      stuBindings.push(filters.year);
-    }
-    if (filters.semester !== null) {
-      stuConditions.push('s.semester = ?');
-      stuBindings.push(filters.semester);
-    }
-    if (filters.q) {
-      stuConditions.push('(LOWER(s.name) LIKE ? OR LOWER(s.roll_number) LIKE ?)');
-      stuBindings.push(`%${filters.q}%`, `%${filters.q}%`);
-    }
-    const stuWhere = stuConditions.length > 0 ? `WHERE ${stuConditions.join(' AND ')}` : '';
-
-    const [defaults, customTargetsRes, allTypeReceiptsRes, filteredRowsRes, studentsRes, componentTargets, numbering] =
-      await Promise.all([
-        getYearDefaultFees(env.DB),
-        env.DB.prepare('SELECT student_id, total_fee FROM student_fee_targets WHERE fee_type = ?')
-          .bind(filters.feeType)
-          .all<{ student_id: string; total_fee: number }>(),
-        env.DB.prepare(
-          `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number, s.year AS student_year, s.semester AS student_semester
-           FROM student_fee_receipts r
-           JOIN students s ON s.id = r.student_id
-           ${ACTIVE_STUDENT_JOIN}
-           WHERE r.fee_type = ?`
-        )
-          .bind(filters.feeType)
-          .all<AdminFeeReceiptDbRow>(),
-        summaryOnly ? Promise.resolve({ results: [] as AdminFeeReceiptDbRow[] }) : env.DB.prepare(
-          `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number, s.year AS student_year, s.semester AS student_semester
-           FROM student_fee_receipts r
-           JOIN students s ON s.id = r.student_id
-           ${ACTIVE_STUDENT_JOIN}
-           ${whereSql}
-           ORDER BY r.created_at DESC
-           LIMIT 300`
-        )
-          .bind(...bindings)
-          .all<AdminFeeReceiptDbRow>(),
-        env.DB.prepare(
-          `SELECT s.id, s.name, s.roll_number, s.year, s.semester
-           FROM students s
-           ${ACTIVE_STUDENT_JOIN}
-           ${stuWhere}
-           ORDER BY s.semester ASC, s.roll_number ASC`
-        )
-          .bind(...stuBindings)
-          .all<{ id: string; name: string; roll_number: string; year: number; semester: number }>(),
-        filters.feeType === 'HOSTEL'
-          ? env.DB.prepare('SELECT student_id, component, monthly_fee FROM hostel_fee_targets')
-            .all<{ student_id: string; component: HostelComponent; monthly_fee: number }>()
-          : Promise.resolve({ results: [] }),
-        summaryOnly ? null : env.DB.prepare(`SELECT ${nextReceiptNumberSql} AS number`).first<{ number: number }>(),
-      ]);
-
-    const targetMap = new Map(customTargetsRes.results.map((t) => [t.student_id, t.total_fee]));
-    const componentTargetMap = new Map(componentTargets.results.map((target) =>
-      [`${target.student_id}:${target.component}`, target.monthly_fee]));
-    const defaultsForType = filters.feeType === 'COLLEGE' ? defaults.college : defaults.hostel;
-
-    const receiptsByStudent = new Map<string, AdminFeeReceiptDbRow[]>();
-    for (const r of allTypeReceiptsRes.results) {
-      const arr = receiptsByStudent.get(r.student_id) ?? [];
-      arr.push(r);
-      receiptsByStudent.set(r.student_id, arr);
-    }
-
-    const getStudentTarget = (studentId: string, year: number): number | null =>
-      targetMap.get(studentId) ?? defaultsForType[year] ?? null;
-
-    const studentBalanceMap = new Map<
-      string,
-      { totalFee: number | null; paidTotal: number; balanceAmount: number | null; latestReceivedDate: string | null }
-    >();
-
-    const studentBalances = studentsRes.results.map((stu) => {
-      const legacyTarget = getStudentTarget(stu.id, stu.year);
-      const stuReceipts = (receiptsByStudent.get(stu.id) ?? []).filter(
-        (receipt) => receipt.fee_type !== 'COLLEGE' || receipt.college_year === stu.year
-      );
-      const mapped = stuReceipts.map(mapFeeReceipt);
-      const hostelRates = filters.feeType === 'HOSTEL' ? {
-        ACCOMMODATION: componentTargetMap.get(`${stu.id}:ACCOMMODATION`) ?? defaults.accommodation[stu.year] ?? null,
-        FOOD: componentTargetMap.get(`${stu.id}:FOOD`) ?? defaults.food[stu.year] ?? null,
-      } : undefined;
-      const totalFee = hostelRates ? (hostelRates.ACCOMMODATION == null && hostelRates.FOOD == null
-        ? legacyTarget : (hostelRates.ACCOMMODATION ?? 0) + (hostelRates.FOOD ?? 0)) : legacyTarget;
-      const stats = computeBalanceFromReceipts(mapped, totalFee, filters.hostelMonth);
-      const hostelComponentBalances = hostelRates && filters.hostelMonth ? Object.fromEntries(
-        HOSTEL_COMPONENTS.map((component) => {
-          const expected = hostelRates[component];
-          const received = stuReceipts
-            .filter((receipt) => receipt.status === 'RECEIVED')
-            .flatMap((receipt) => readHostelAllocations(receipt.hostel_allocations))
-            .filter((allocation) => allocation.component === component)
-            .flatMap(monthlyAllocations)
-            .filter((line) => line.month === filters.hostelMonth)
-            .reduce((sum, line) => sum + line.amount, 0);
-          return [component, {
-            expected,
-            received,
-            pending: expected === null ? null : Math.max(0, Math.round((expected - received) * 100) / 100),
-          }];
-        })
-      ) as Record<HostelComponent, { expected: number | null; received: number; pending: number | null }> : undefined;
-      if (hostelRates) {
-        const month = filters.hostelMonth;
-        const matched = stuReceipts.filter((receipt) => receipt.status === 'RECEIVED' && hostelMonthMatches(receipt, month));
-        stats.paidTotal = matched.reduce((sum, receipt) => sum + hostelAmountForMonth(receipt, month), 0);
-        stats.latestReceivedDate = matched.map((receipt) => receipt.received_date ?? '').sort().at(-1) || null;
-        if (month && (hostelRates.FOOD !== null || hostelRates.ACCOMMODATION !== null)) {
-          stats.balanceAmount = HOSTEL_COMPONENTS.reduce((sum, component) => {
-            const rate = hostelRates[component];
-            if (rate === null) return sum;
-            const paid = matched.flatMap((receipt) => readHostelAllocations(receipt.hostel_allocations))
-              .filter((allocation) => allocation.component === component)
-              .flatMap(monthlyAllocations)
-              .filter((line) => line.month === month)
-              .reduce((total, line) => total + line.amount, 0);
-            return sum + Math.max(0, Math.round((rate - paid) * 100)) / 100;
-          }, 0);
-        } else if (!month) {
-          stats.balanceAmount = null;
-        }
-      }
-      const pendingReceiptCount = stuReceipts.filter(
-        (r) =>
-          r.status === 'PENDING' &&
-          hostelMonthMatches(r, filters.hostelMonth)
-      ).length;
-      const receivedReceiptCount = stuReceipts.filter(
-        (r) =>
-          r.status === 'RECEIVED' &&
-          hostelMonthMatches(r, filters.hostelMonth)
-      ).length;
-
-      studentBalanceMap.set(stu.id, {
-        totalFee,
-        paidTotal: stats.paidTotal,
-        balanceAmount: stats.balanceAmount,
-        latestReceivedDate: stats.latestReceivedDate,
-      });
-
-      return {
-        studentId: stu.id,
-        name: stu.name,
-        rollNumber: stu.roll_number,
-        year: stu.year,
-        semester: stu.semester,
-        totalFee,
-        paidTotal: stats.paidTotal,
-        balanceAmount: stats.balanceAmount,
-        latestReceivedDate: stats.latestReceivedDate,
-        pendingReceiptCount,
-        receivedReceiptCount,
-        hostelRates,
-        hostelComponentBalances,
-      };
-    });
-
-    const monthlyBalanceMap = new Map<string, ReturnType<typeof computeBalanceFromReceipts>>();
-    const items = filteredRowsRes.results.map((r) => {
-      const stuStats = studentBalanceMap.get(r.student_id) ?? {
-        totalFee: getStudentTarget(r.student_id, r.student_year),
-        paidTotal: 0,
-        balanceAmount: null,
-        latestReceivedDate: null,
-      };
-      let reviewStats = stuStats;
-      if (r.fee_type === 'COLLEGE' && r.college_year !== null && r.college_year !== r.student_year) {
-        const totalFee = getStudentTarget(r.student_id, r.college_year);
-        const sameYear = (receiptsByStudent.get(r.student_id) ?? [])
-          .filter((receipt) => receipt.college_year === r.college_year);
-        reviewStats = { totalFee, ...computeBalanceFromReceipts(sameYear.map(mapFeeReceipt), totalFee) };
-      }
-      if (filters.feeType === 'HOSTEL' && !r.hostel_allocations && r.hostel_month && r.hostel_month !== filters.hostelMonth) {
-        const key = `${r.student_id}:${r.hostel_month}`;
-        let monthly = monthlyBalanceMap.get(key);
-        if (!monthly) {
-          const studentReceipts = receiptsByStudent.get(r.student_id) ?? [];
-          monthly = computeBalanceFromReceipts(studentReceipts.map(mapFeeReceipt), stuStats.totalFee, r.hostel_month);
-          monthlyBalanceMap.set(key, monthly);
-        }
-        reviewStats = { ...stuStats, ...monthly };
-      }
-      return {
-        ...mapFeeReceipt(r),
-        studentName: r.student_name,
-        rollNumber: r.roll_number,
-        studentYear: r.student_year,
-        studentSemester: r.student_semester,
-        studentTotalFee: reviewStats.totalFee,
-        studentPaidTotal: reviewStats.paidTotal,
-        studentCurrentBalance: reviewStats.balanceAmount,
-      };
-    });
-
-    // Apply sort consistently to both receipts & studentBalances
-    if (filters.sort === 'oldest') {
-      items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    } else if (filters.sort === 'balance_desc') {
-      items.sort(
-        (a, b) =>
-          (b.balanceAmount ?? b.studentCurrentBalance ?? -1) -
-          (a.balanceAmount ?? a.studentCurrentBalance ?? -1)
-      );
-      studentBalances.sort((a, b) => (b.balanceAmount ?? -1) - (a.balanceAmount ?? -1));
-    } else if (filters.sort === 'balance_asc') {
-      items.sort(
-        (a, b) =>
-          (a.balanceAmount ?? a.studentCurrentBalance ?? Number.MAX_SAFE_INTEGER) -
-          (b.balanceAmount ?? b.studentCurrentBalance ?? Number.MAX_SAFE_INTEGER)
-      );
-      studentBalances.sort(
-        (a, b) =>
-          (a.balanceAmount ?? Number.MAX_SAFE_INTEGER) -
-          (b.balanceAmount ?? Number.MAX_SAFE_INTEGER)
-      );
-    } else if (filters.sort === 'received_desc') {
-      items.sort((a, b) => (b.receivedAmount ?? -1) - (a.receivedAmount ?? -1));
-      studentBalances.sort((a, b) => b.paidTotal - a.paidTotal);
-    }
-
-    // Summary counts & Total Received apply year/month/date/search filters across ALL statuses
-    // so verifying a receipt updates both Received and Balance Due even on the Pending tab.
-    const summaryReceipts = allTypeReceiptsRes.results.filter((r) => {
-      if (filters.year !== null && r.student_year !== filters.year) return false;
-      if (filters.semester !== null && r.student_semester !== filters.semester) return false;
-      if (!hostelMonthMatches(r, filters.hostelMonth)) return false;
-      const effectiveDate = r.received_date || r.payment_date || r.created_at.slice(0, 10);
-      if (filters.startDate !== null && effectiveDate < filters.startDate) return false;
-      if (filters.endDate !== null && effectiveDate > filters.endDate) return false;
-      if (
-        filters.q &&
-        !r.student_name.toLowerCase().includes(filters.q) &&
-        !r.roll_number.toLowerCase().includes(filters.q)
-      ) {
-        return false;
-      }
-      return true;
-    });
-
-    const pendingCount = summaryReceipts.filter((i) => i.status === 'PENDING').length;
-    const receivedCount = summaryReceipts.filter((i) => i.status === 'RECEIVED').length;
-    const rejectedCount = summaryReceipts.filter((i) => i.status === 'REJECTED').length;
-    const totalReceivedAmount = summaryReceipts
-      .filter((i) => i.status === 'RECEIVED' && (i.fee_type !== 'COLLEGE' || i.college_year === i.student_year))
-      .reduce((s, i) => s + hostelAmountForMonth(i, filters.hostelMonth), 0);
-    const totalPendingBalance = studentBalances.reduce(
-      (s, stu) => s + (stu.balanceAmount ?? 0),
-      0
-    );
-    const availableHostelMonths = filters.feeType === 'HOSTEL' ? getHostelMonths(allTypeReceiptsRes.results) : undefined;
-
-    const summary = {
-      totalReceipts: summaryOnly ? (filters.status === null ? summaryReceipts.length :
-        summaryReceipts.filter((receipt) => receipt.status === filters.status).length) : items.length,
-      pendingCount,
-      receivedCount,
-      rejectedCount,
-      totalReceivedAmount,
-      totalPendingBalance,
-    };
-    return summaryOnly ? json(summary) : json({
-      feeType: filters.feeType, yearDefaults: defaults, summary, items, studentBalances, availableHostelMonths,
-      nextReceiptNumber: numbering?.number ?? DEFAULT_RECEIPT_START,
-    });
-  }
-
   // Admin: verify/receive or reject a fee receipt
   const reviewMatch = path.match(/^\/api\/v1\/admin\/fees\/([^/]+)\/review$/);
   if (reviewMatch && method === 'POST') {
@@ -1334,11 +626,10 @@ export async function handleFeeRoutes(
     const body = await readJson<{
       status?: string;
       receivedAmount?: number | null;
-      balanceAmount?: number | null;
       receivedDate?: string | null;
       adminComment?: string | null;
       officialReceiptNumber?: string | number;
-      hostelAllocations?: unknown;
+      account?: unknown;
       expectedUpdatedAt?: string;
     }>(request);
 
@@ -1356,6 +647,7 @@ export async function handleFeeRoutes(
       .first<FeeReceiptDbRow & { student_name: string; roll_number: string }>();
 
     if (!existing) throw new HttpError(404, 'Fee receipt not found.');
+    if (existing.status !== 'PENDING') throw new HttpError(409, 'This payment has already been reviewed. Post a passbook adjustment to correct its balance.');
     if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== existing.updated_at) {
       throw new HttpError(409, 'The receipt changed since you opened it. Refresh the list and review it again.');
     }
@@ -1366,28 +658,28 @@ export async function handleFeeRoutes(
     }
 
     let receivedAmount: number | null = null;
-    let balanceAmount: number | null = null;
     let receivedDate: string | null = null;
     let requestedNumber: number | null = null;
-    let allocations = existing.hostel_allocations;
+    let account = existing.passbook_account ?? (existing.fee_type === 'COLLEGE' ? 'COLLEGE' : null);
 
     if (body.status === 'RECEIVED') {
       const rec = parseFeeAmount(body.receivedAmount);
-      const bal = parseFeeAmount(body.balanceAmount);
-      if (!Number.isFinite(rec) || rec < 0) {
-        throw new HttpError(400, 'Please enter a valid received amount (0 or more).');
-      }
-      if (existing.fee_type === 'COLLEGE' && (!Number.isFinite(bal) || bal < 0)) {
-        throw new HttpError(400, 'Please enter a valid pending balance amount (0 or more).');
-      }
+      if (!(rec > 0)) throw new HttpError(400, 'Enter the verified amount received.');
       receivedDate = validateDateOpt(body.receivedDate, 'Received date');
       if (!receivedDate) {
         throw new HttpError(400, 'Please select the payment received date.');
       }
       receivedAmount = Math.round(rec * 100) / 100;
-      balanceAmount = existing.fee_type === 'COLLEGE' ? Math.round(bal * 100) / 100 : null;
-      if (existing.fee_type === 'HOSTEL' && (existing.hostel_allocations || body.hostelAllocations !== undefined)) {
-        allocations = JSON.stringify(validatedAllocations(body.hostelAllocations ?? readHostelAllocations(allocations), receivedAmount));
+      if (!account) {
+        const historicalSplit = readHostelAllocations(existing.hostel_allocations);
+        if (historicalSplit.length) {
+          validatedAllocations(historicalSplit, receivedAmount);
+        } else {
+          if (body.account !== 'FOOD' && body.account !== 'ACCOMMODATION') {
+            throw new HttpError(400, 'Choose Food or Accommodation for this historical payment.');
+          }
+          account = body.account;
+        }
       }
       if (body.officialReceiptNumber !== undefined && body.officialReceiptNumber !== '') {
         requestedNumber = parseReceiptNumber(body.officialReceiptNumber);
@@ -1406,16 +698,16 @@ export async function handleFeeRoutes(
     try {
       updated = await env.DB.prepare(
         `UPDATE student_fee_receipts
-         SET status = ?, received_amount = ?, balance_amount = ?, received_date = ?,
-             admin_comment = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ?, hostel_allocations = ?,
+         SET status = ?, received_amount = ?, balance_amount = NULL, received_date = ?,
+             admin_comment = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ?, passbook_account = ?,
              official_number = CASE WHEN ? = 'RECEIVED'
                THEN COALESCE(?, official_number, ${nextReceiptNumberSql}) ELSE official_number END,
              issued_at = CASE WHEN ? = 'RECEIVED' AND (official_number IS NULL OR (? IS NOT NULL AND ? <> official_number))
                THEN ? ELSE issued_at END
          WHERE id = ? AND updated_at = ?
          RETURNING *`
-      ).bind(body.status, receivedAmount, balanceAmount, receivedDate, adminComment, admin.id, now, now,
-        allocations, body.status, requestedNumber, body.status, requestedNumber, requestedNumber, now, id, existing.updated_at)
+      ).bind(body.status, receivedAmount, receivedDate, adminComment, admin.id, now, now,
+        account, body.status, requestedNumber, body.status, requestedNumber, requestedNumber, now, id, existing.updated_at)
         .first<FeeReceiptDbRow>();
     } catch (error) {
       if (String(error).includes('fee_receipt_numbers.number')) {
@@ -1441,14 +733,14 @@ export async function handleFeeRoutes(
       action,
       summary:
         body.status === 'RECEIVED'
-          ? `Admin verified ${feeLabel} fee receipt: ₹${receivedAmount} received${balanceAmount === null ? '' : `, ₹${balanceAmount} balance`}`
+          ? `Admin verified ${feeLabel} fee receipt: ₹${receivedAmount} received`
           : `Admin declined ${feeLabel} fee receipt${adminComment ? `: ${adminComment}` : ''}`,
       details: {
         receiptId: id,
         feeType: existing.fee_type,
         hostelMonth: existing.hostel_month,
         receivedAmount,
-        balanceAmount,
+        account,
         receivedDate,
         adminComment,
       },
@@ -1457,13 +749,11 @@ export async function handleFeeRoutes(
     return json(mapFeeReceipt(updated));
   }
 
-  // Admin: read year default College & Hostel fees
-  if (path === '/api/v1/admin/fees/targets' && method === 'GET') {
+  if (path === '/api/v1/admin/fees/receipt-number' && method === 'GET') {
     await requireFeeAccess(request, env, ['ADMIN']);
-    const defaults = await getYearDefaultFees(env.DB);
-    const numbers = await env.DB.prepare(`SELECT ${receiptStartSql} AS start, ${nextReceiptNumberSql} AS next`)
+    const row = await env.DB.prepare(`SELECT ${receiptStartSql} AS start, ${nextReceiptNumberSql} AS next`)
       .first<{ start: number; next: number }>();
-    return json({ ...defaults, receiptStart: numbers?.start ?? DEFAULT_RECEIPT_START, nextReceiptNumber: numbers?.next ?? DEFAULT_RECEIPT_START });
+    return json(row);
   }
 
   if (path === '/api/v1/admin/fees/receipt-number' && method === 'PUT') {
@@ -1473,173 +763,6 @@ export async function handleFeeRoutes(
     if (!Number.isFinite(start)) throw new HttpError(400, 'Enter a starting receipt number from 1 to 999999999.');
     await upsertAppSetting(env.DB, 'official_receipt_start', String(start), admin.id);
     await recordAdminAction(env.DB, admin.id, 'FEE_RECEIPT_START_UPDATED', null, 'Official receipt numbering', { start });
-    return json({ ok: true });
-  }
-
-  // Admin: set year default or student-specific Total Fee (Annual College or Monthly Hostel)
-  if (path === '/api/v1/admin/fees/targets' && method === 'PUT') {
-    const admin = await requireFeeAccess(request, env, ['ADMIN']);
-    const body = await readJson<{
-      scope?: 'year' | 'student';
-      feeType?: FeeType | HostelComponent;
-      year?: number;
-      studentId?: string;
-      totalFee?: number | null;
-    }>(request);
-
-    if (body.feeType !== 'COLLEGE' && body.feeType !== 'HOSTEL' && body.feeType !== 'ACCOMMODATION' && body.feeType !== 'FOOD') {
-      throw new HttpError(400, 'Choose a valid fee type.');
-    }
-
-    const amount =
-      body.totalFee === null || body.totalFee === undefined
-        ? null
-        : Math.round(Number(body.totalFee) * 100) / 100;
-    if (amount !== null && (!Number.isFinite(amount) || amount < 0)) {
-      throw new HttpError(400, 'Total fee must be 0 or greater.');
-    }
-
-    if (body.scope === 'year') {
-      const year = Number(body.year);
-      if (!Number.isInteger(year) || year < 1 || year > 4) {
-        throw new HttpError(400, 'Year must be 1–4.');
-      }
-      await upsertAppSetting(
-        env.DB,
-        defaultKey(body.feeType, year),
-        amount === null ? '' : String(amount),
-        admin.id
-      );
-      await recordAdminAction(
-        env.DB,
-        admin.id,
-        'FEE_TARGET_UPDATED',
-        null,
-        `BSc Year ${year} ${body.feeType}`,
-        { scope: 'year', year, feeType: body.feeType, totalFee: amount }
-      );
-      return json({ ok: true, totalFee: amount });
-    }
-
-    if (body.scope === 'student' && body.studentId) {
-      const stu = await env.DB.prepare('SELECT id, user_id, name, roll_number FROM students WHERE id = ?')
-        .bind(body.studentId)
-        .first<{ id: string; user_id: string; name: string; roll_number: string }>();
-      if (!stu) throw new HttpError(404, 'Student not found.');
-
-      const now = new Date().toISOString();
-      if (body.feeType === 'ACCOMMODATION' || body.feeType === 'FOOD') {
-        if (amount === null) {
-          await env.DB.prepare('DELETE FROM hostel_fee_targets WHERE student_id = ? AND component = ?')
-            .bind(stu.id, body.feeType).run();
-        } else {
-          await env.DB.prepare(
-            `INSERT INTO hostel_fee_targets (student_id, component, monthly_fee) VALUES (?, ?, ?)
-             ON CONFLICT(student_id, component) DO UPDATE SET monthly_fee = excluded.monthly_fee`
-          ).bind(stu.id, body.feeType, amount).run();
-        }
-      } else if (amount === null) {
-        await env.DB.prepare(
-          'DELETE FROM student_fee_targets WHERE student_id = ? AND fee_type = ?'
-        )
-          .bind(stu.id, body.feeType)
-          .run();
-      } else {
-        await env.DB.prepare(
-          `INSERT INTO student_fee_targets (student_id, fee_type, total_fee, updated_at, updated_by)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(student_id, fee_type) DO UPDATE SET
-             total_fee = excluded.total_fee,
-             updated_at = excluded.updated_at,
-             updated_by = excluded.updated_by`
-        )
-          .bind(stu.id, body.feeType, amount, now, admin.id)
-          .run();
-      }
-
-      await recordAdminAction(
-        env.DB,
-        admin.id,
-        'FEE_TARGET_UPDATED',
-        stu.user_id,
-        `${stu.roll_number} ${stu.name}`,
-        { scope: 'student', feeType: body.feeType, totalFee: amount }
-      );
-
-      await recordStudentActivity(env.DB, {
-        studentId: stu.id,
-        studentUserId: stu.user_id,
-        actorUserId: admin.id,
-        actorName: admin.name,
-        actorRole: 'ADMIN',
-        category: 'FEE',
-        action: 'FEE_TARGET_UPDATED',
-        summary: `Admin set ${body.feeType === 'HOSTEL' ? 'Hostel' : 'College'} fee target to ${amount !== null ? `₹${amount}` : 'year default'}`,
-        details: { feeType: body.feeType, totalFee: amount },
-      }).catch(() => {});
-
-      return json({ ok: true, totalFee: amount });
-    }
-
-    throw new HttpError(400, 'Invalid target scope.');
-  }
-
-  // Admin: delete any receipt
-  const adminDeleteMatch = path.match(/^\/api\/v1\/admin\/fees\/([^/]+)$/);
-  if (adminDeleteMatch && method === 'DELETE') {
-    const admin = await requireFeeAccess(request, env, ['ADMIN']);
-    const id = decodeURIComponent(adminDeleteMatch[1]);
-    const existing = await env.DB.prepare(
-      `SELECT r.id, r.student_id, r.user_id, r.receipt_r2_key, r.fee_type, r.hostel_month,
-              s.name AS student_name, s.roll_number
-       FROM student_fee_receipts r
-       JOIN students s ON s.id = r.student_id
-       WHERE r.id = ?`
-    )
-      .bind(id)
-      .first<{
-        id: string;
-        student_id: string;
-        user_id: string;
-        receipt_r2_key: string;
-        fee_type: FeeType;
-        hostel_month: string | null;
-        student_name: string;
-        roll_number: string;
-      }>();
-
-    if (!existing) throw new HttpError(404, 'Fee receipt not found.');
-
-    await env.DB.prepare('DELETE FROM student_fee_receipts WHERE id = ?').bind(id).run();
-    if (env.ATTACHMENTS && existing.receipt_r2_key) {
-      await env.ATTACHMENTS.delete(existing.receipt_r2_key).catch(() => {});
-    }
-
-    await recordAdminAction(
-      env.DB,
-      admin.id,
-      'FEE_RECEIPT_DELETED',
-      null,
-      `${existing.roll_number} ${existing.student_name}`,
-      { receiptId: id, feeType: existing.fee_type }
-    );
-
-    await recordStudentActivity(env.DB, {
-      studentId: existing.student_id,
-      studentUserId: existing.user_id,
-      actorUserId: admin.id,
-      actorName: admin.name,
-      actorRole: 'ADMIN',
-      category: 'FEE',
-      action: 'FEE_RECEIPT_DELETED',
-      summary: `Admin deleted ${existing.fee_type === 'HOSTEL' ? `Hostel (${existing.hostel_month})` : 'College'} fee receipt`,
-      details: {
-        receiptId: id,
-        feeType: existing.fee_type,
-        hostelMonth: existing.hostel_month,
-      },
-    }).catch(() => {});
-
     return json({ ok: true });
   }
 

@@ -36,10 +36,6 @@ export function AdminDashboardPage() {
   const notificationsEnabled = isNotificationsEnabledForRole(modulesQuery.data, 'ADMIN');
   const feeManagementEnabled = modulesQuery.data?.feeManagementEnabled === true;
   const hostelMonth = getISTDateKey(new Date().toISOString()).slice(0, 7);
-  const [hostelYear, hostelMonthNumber] = hostelMonth.split('-').map(Number);
-  const hostelStart = `${hostelMonth}-01`;
-  const hostelEnd = `${hostelMonth}-${new Date(Date.UTC(hostelYear, hostelMonthNumber, 0)).getUTCDate()}`;
-
   const statsQuery = useQuery({
     queryKey: queryKeys.adminStats,
     queryFn: () => api.getAdminStats(),
@@ -51,14 +47,9 @@ export function AdminDashboardPage() {
     enabled: leaveEnabled,
   });
 
-  const collegeFees = useQuery({
-    queryKey: queryKeys.adminFeeSummary('COLLEGE'),
-    queryFn: () => api.getAdminFeeSummary({ feeType: 'COLLEGE' }),
-    enabled: feeManagementEnabled,
-  });
-  const hostelFees = useQuery({
-    queryKey: queryKeys.adminFeeSummary('HOSTEL', hostelMonth),
-    queryFn: () => api.getAdminFeeSummary({ feeType: 'HOSTEL', startDate: hostelStart, endDate: hostelEnd }),
+  const feeOverview = useQuery({
+    queryKey: ['fees', 'passbook-overview', hostelMonth],
+    queryFn: () => api.getPassbookOverview(hostelMonth),
     enabled: feeManagementEnabled,
   });
 
@@ -101,21 +92,21 @@ export function AdminDashboardPage() {
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Fee Overview</h2>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
               <FeeStatCard label="College Fee Collected"
-                value={collegeFees.data ? formatINR(collegeFees.data.totalReceivedAmount) : null}
+                value={feeOverview.data ? formatINR(feeOverview.data.collegeReceived) : null}
                 compactOnMobile
-                detailsTo="/admin/fees?feeType=COLLEGE&status=RECEIVED" />
+                detailsTo="/admin/fees?view=passbook" />
               <FeeStatCard label="College Fee Pending"
-                value={collegeFees.data ? formatINR(collegeFees.data.totalPendingBalance) : null}
+                value={feeOverview.data ? formatINR(feeOverview.data.collegeDue) : null}
                 tone="amber"
                 compactOnMobile
-                detailsTo="/admin/fees?feeType=COLLEGE&view=balances" />
+                detailsTo="/admin/fees?view=passbook" />
               <FeeStatCard label={`Hostel Fee Collected · ${formatMonthYYYYMM(hostelMonth)}`}
-                value={hostelFees.data ? formatINR(hostelFees.data.totalReceivedAmount) : null}
+                value={feeOverview.data ? formatINR(feeOverview.data.hostelReceived) : null}
                 className="col-span-2 sm:col-span-1"
-                detailsTo={`/admin/fees?feeType=HOSTEL&status=RECEIVED&startDate=${hostelStart}&endDate=${hostelEnd}`} />
+                detailsTo="/admin/fees?view=passbook" />
             </div>
-            {(collegeFees.isError || hostelFees.isError) && <ErrorBanner message="Could not load fee totals."
-              onRetry={() => { void collegeFees.refetch(); void hostelFees.refetch(); }} />}
+            {feeOverview.isError && <ErrorBanner message="Could not load fee totals."
+              onRetry={() => void feeOverview.refetch()} />}
           </section>
         )}
 

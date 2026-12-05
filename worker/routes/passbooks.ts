@@ -1,0 +1,112 @@
+import { FEE_ACCOUNTS, type FeeAccount, type PassbookEntry, type PassbookStudent } from '../../shared/feePassbook';
+import { parseFeeAmount } from '../../shared/feeAmounts';
+import { json, readJson } from '../helpers';
+import { HttpError, type Env } from '../types';
+
+const STUDENT_FIELDS = 's.id, s.name, s.roll_number AS rollNumber, s.semester';
+const ACTIVE_STUDENTS = 'FROM students s JOIN users u ON u.id = s.user_id AND u.is_active = 1';
+
+export function isFeeAccount(value: unknown): value is FeeAccount {
+  return typeof value === 'string' && FEE_ACCOUNTS.includes(value as FeeAccount);
+}
+
+export async function getPassbook(db: D1Database, studentId: string) {
+  const { results } = await db.prepare(
+    `SELECT id, account, kind, amount_paise AS amountPaise, posted_at AS date, reason, period,
+      receipt_id AS receiptId, receipt_number AS receiptNumber, historical
+    FROM fee_passbook_entries WHERE student_id = ? ORDER BY posted_at, id`
+  ).bind(studentId).all<Omit<PassbookEntry, 'historical'> & { historical: number }>();
+  return results.map((entry) => ({ ...entry, historical: Boolean(entry.historical) }));
+}
+
+export async function getPassbookOverview(db: D1Database, month: string) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new HttpError(400, 'Choose a valid month.');
+  const [college, hostel] = await Promise.all([
+    db.prepare(`SELECT COALESCE(SUM(MAX(balance, 0)), 0) AS due, COALESCE(SUM(received), 0) AS received
+      FROM (SELECT SUM(CASE WHEN e.historical = 0 THEN e.amount_paise ELSE 0 END) AS balance,
+        SUM(CASE WHEN e.kind = 'PAYMENT' THEN -e.amount_paise ELSE 0 END) AS received
+        FROM fee_passbook_entries e JOIN students s ON s.id = e.student_id
+        JOIN users u ON u.id = s.user_id AND u.is_active = 1 WHERE e.account = 'COLLEGE' GROUP BY s.id)`)
+      .first<{ due: number; received: number }>(),
+    db.prepare(`SELECT COALESCE(SUM(ROUND(r.received_amount * 100)), 0) AS received
+      FROM student_fee_receipts r JOIN students s ON s.id = r.student_id
+      JOIN users u ON u.id = s.user_id AND u.is_active = 1
+      WHERE r.fee_type = 'HOSTEL' AND r.status = 'RECEIVED' AND substr(r.received_date, 1, 7) = ?`).bind(month)
+      .first<{ received: number }>(),
+  ]);
+  return { collegeDue: (college?.due ?? 0) / 100, collegeReceived: (college?.received ?? 0) / 100,
+    hostelReceived: (hostel?.received ?? 0) / 100 };
+}
+
+export async function handleAdminPassbooks(request: Request, env: Env, adminId: string) {
+  const db = env.DB;
+  if (request.method === 'GET') {
+    const studentId = new URL(request.url).searchParams.get('studentId');
+    if (studentId) {
+      const student = await db.prepare(`SELECT ${STUDENT_FIELDS} FROM students s WHERE s.id = ?`)
+        .bind(studentId).first<PassbookStudent>();
+      if (!student) throw new HttpError(404, 'Student not found.');
+      return json({ student, entries: await getPassbook(db, studentId) }, 200, { 'Cache-Control': 'no-store' });
+    }
+    const { results } = await db.prepare(`SELECT ${STUDENT_FIELDS} ${ACTIVE_STUDENTS} ORDER BY s.semester, s.roll_number`)
+      .all<PassbookStudent>();
+    return json(results, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  const body = await readJson<Record<string, unknown>>(request);
+  const { account, kind, operationId } = body;
+  const amount = parseFeeAmount(body.amount);
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  const period = kind === 'BILL' && typeof body.period === 'string' ? body.period.trim() : null;
+  if (!isFeeAccount(account) || (kind !== 'BILL' && kind !== 'CHARGE' && kind !== 'CREDIT' && kind !== 'REFUND')) {
+    throw new HttpError(400, 'Choose a fee account and entry type.');
+  }
+  if (!(amount > 0) || amount > 100_000_000 || !reason || reason.length > 200) {
+    throw new HttpError(400, 'Enter a positive amount up to ₹10 crore and a reason of 1 to 200 characters.');
+  }
+  if (kind === 'BILL' && (!period || (account === 'FOOD' ? !/^\d{4}-(0[1-9]|1[0-2])$/.test(period) : !/^[A-Za-z0-9][A-Za-z0-9-]{0,29}$/.test(period)))) {
+    throw new HttpError(400, account === 'FOOD' ? 'Choose the food billing month.' : 'Enter a billing cycle such as 2026-27.');
+  }
+  if (typeof operationId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(operationId)) {
+    throw new HttpError(400, 'Invalid posting ID.');
+  }
+  if (!Array.isArray(body.studentIds) || !body.studentIds.length ||
+      body.studentIds.some((id) => typeof id !== 'string' || id.length > 160)) {
+    throw new HttpError(400, 'Select at least one active student.');
+  }
+  const studentIds = [...new Set(body.studentIds)];
+  const amountPaise = Math.round(amount * 100);
+  // One statement checks the full selection and posts it atomically. A refund requires existing advance credit.
+  const result = await db.prepare(
+    `WITH selected AS (SELECT value AS id FROM json_each(?)),
+     eligible AS (
+       SELECT s.id ${ACTIVE_STUDENTS} JOIN selected sel ON sel.id = s.id
+     ), new_students AS (
+       SELECT id FROM eligible e WHERE NOT EXISTS (
+         SELECT 1 FROM fee_passbook_postings p WHERE p.student_id = e.id AND p.operation_id = ?
+       )
+     )
+     INSERT INTO fee_passbook_postings (operation_id, student_id, account, kind, amount_paise, period, reason, posted_at, posted_by)
+     SELECT ?, n.id, ?, ?, ?, ?, ?, ?, ? FROM new_students n
+     WHERE (SELECT COUNT(*) FROM eligible) = (SELECT COUNT(*) FROM selected)
+       AND (? <> 'REFUND' OR NOT EXISTS (
+         SELECT 1 FROM new_students r WHERE COALESCE((
+           SELECT SUM(amount_paise) FROM fee_passbook_entries WHERE student_id = r.id AND account = ? AND historical = 0
+         ), 0) > -?
+       ))
+     ON CONFLICT DO NOTHING`
+  ).bind(JSON.stringify(studentIds), operationId, operationId, account, kind, amountPaise,
+    period?.toUpperCase() ?? null, reason, new Date().toISOString(), adminId, kind, account, amountPaise).run();
+
+  if (!result.meta.changes) {
+    const prior = await db.prepare('SELECT COUNT(*) AS total FROM fee_passbook_postings WHERE operation_id = ?')
+      .bind(operationId).first<{ total: number }>();
+    if (!prior?.total) {
+      const eligible = await db.prepare(`SELECT COUNT(*) AS total ${ACTIVE_STUDENTS} JOIN json_each(?) j ON j.value = s.id`)
+        .bind(JSON.stringify(studentIds)).first<{ total: number }>();
+      if (eligible?.total !== studentIds.length) throw new HttpError(409, 'The selection includes a student who is inactive. Refresh the list and try again.');
+      if (kind === 'REFUND') throw new HttpError(409, 'Every selected student needs enough advance credit in this account for the refund.');
+    }
+  }
+  return json({ posted: result.meta.changes ?? 0, selected: studentIds.length }, 201);
+}

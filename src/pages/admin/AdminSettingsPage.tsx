@@ -126,7 +126,7 @@ const FEE_MODULES: ModuleCardConfig[] = [
   {
     key: 'feeManagementEnabled',
     title: 'Fee Management',
-    description: 'Enable fee settings and receipt management. Use Student Fee & Payments under Student Portal Modules to control student access.',
+    description: 'Enable fee passbooks, charge posting, and payment approval. Student access is controlled under Student Portal Modules.',
     icon: IndianRupee,
     iconBgClass: 'bg-sky-50 text-sky-700',
   },

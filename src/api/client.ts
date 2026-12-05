@@ -1,11 +1,9 @@
 import * as mock from '../mock/store';
-import type { HostelAllocation, HostelComponent } from '../../shared/hostelFees';
+import type { FeeAccount, PassbookEntry, PassbookPosting, PassbookStudent } from '../../shared/feePassbook';
 import type {
   AdminActionLog,
   AdminAttendanceExportResponse,
   AdminAttendanceResponse,
-  AdminFeeFilterParams,
-  AdminFeesResponse,
   AdminLeaveRecord,
   AdminStats,
   AttendanceLocation,
@@ -16,8 +14,6 @@ import type {
   CollegeHoliday,
   Exam,
   FeeReceiptStatus,
-  FeeType,
-  FeeTargetSettings,
   HolidayCategory,
   HolidayListResponse,
   LeaveBalance,
@@ -1051,9 +1047,7 @@ export const api = {
       : http<StudentFeesResponse>('/api/v1/me/fees'),
 
   uploadFeeReceipt: async (input: {
-    feeType: FeeType;
-    hostelMonth?: string;
-    hostelAllocations?: HostelAllocation[];
+    account: FeeAccount;
     submissionId?: string;
     paymentDate?: string;
     paidAmount: number;
@@ -1069,9 +1063,7 @@ export const api = {
     });
 
     const form = new FormData();
-    form.set('feeType', input.feeType);
-    if (input.hostelMonth) form.set('hostelMonth', input.hostelMonth);
-    if (input.hostelAllocations) form.set('hostelAllocations', JSON.stringify(input.hostelAllocations));
+    form.set('account', input.account);
     if (input.submissionId) form.set('submissionId', input.submissionId);
     if (input.paymentDate) form.set('paymentDate', input.paymentDate);
     form.set('paidAmount', String(input.paidAmount));
@@ -1093,9 +1085,7 @@ export const api = {
       return http<StudentFeeReceipt>('/api/v1/me/fees', {
         method: 'POST',
         body: JSON.stringify({
-          feeType: input.feeType,
-          hostelMonth: input.hostelMonth,
-          hostelAllocations: input.hostelAllocations,
+          account: input.account,
           submissionId: input.submissionId,
           paymentDate: input.paymentDate,
           paidAmount: input.paidAmount,
@@ -1112,26 +1102,35 @@ export const api = {
       ? runMock(() => mock.apiDeleteMyFeeReceipt(id))
       : http<void>(`/api/v1/me/fees/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  getAdminFees: (filters: AdminFeeFilterParams): Promise<AdminFeesResponse> => {
-    if (USE_MOCK) return runMock(() => mock.apiGetAdminFees(filters));
-    return http<AdminFeesResponse>(`/api/v1/admin/fees?${buildFeeQueryString(filters)}`);
-  },
+  getPassbookRoster: (): Promise<PassbookStudent[]> => USE_MOCK ? runMock(mock.apiGetPassbookRoster) : http('/api/v1/admin/passbooks'),
 
-  getAdminFeeSummary: (filters: AdminFeeFilterParams): Promise<AdminFeesResponse['summary']> =>
-    USE_MOCK
-      ? runMock(async () => (await mock.apiGetAdminFees(filters)).summary)
-      : http(`/api/v1/admin/fees?${buildFeeQueryString(filters)}&summaryOnly=1`),
+  getStudentPassbook: (studentId: string): Promise<{ student: PassbookStudent; entries: PassbookEntry[] }> =>
+    USE_MOCK ? runMock(() => mock.apiGetStudentPassbook(studentId)) : http(`/api/v1/admin/passbooks?studentId=${encodeURIComponent(studentId)}`),
+
+  postPassbookEntries: (posting: PassbookPosting): Promise<{ posted: number; selected: number }> =>
+    USE_MOCK ? runMock(() => mock.apiPostPassbookEntries(posting)) : http('/api/v1/admin/passbooks', { method: 'POST', body: JSON.stringify(posting) }),
+
+  getPassbookPayments: (): Promise<(StudentFeeReceipt & { studentName: string; rollNumber: string })[]> =>
+    USE_MOCK ? runMock(mock.apiGetPassbookPayments) : http('/api/v1/admin/passbooks/payments'),
+
+  assignHistoricalPassbookPayment: (receiptId: string, account: FeeAccount): Promise<{ ok: true }> =>
+    USE_MOCK ? runMock(() => mock.apiAssignHistoricalPayment(receiptId, account)) : http('/api/v1/admin/passbooks/assign-payment', { method: 'POST', body: JSON.stringify({ receiptId, account }) }),
+
+  getPassbookOverview: (month: string): Promise<{ collegeDue: number; collegeReceived: number; hostelReceived: number }> =>
+    USE_MOCK ? runMock(() => mock.apiGetPassbookOverview(month)) : http(`/api/v1/admin/passbooks/overview?month=${encodeURIComponent(month)}`),
+
+  getReceiptNumberSettings: (): Promise<{ start: number; next: number }> =>
+    USE_MOCK ? runMock(mock.apiGetReceiptNumberSettings) : http('/api/v1/admin/fees/receipt-number'),
 
   reviewFeeReceipt: (
     id: string,
     input: {
       status: Extract<FeeReceiptStatus, 'RECEIVED' | 'REJECTED'>;
       receivedAmount?: number | null;
-      balanceAmount?: number | null;
       receivedDate?: string | null;
       adminComment?: string | null;
       officialReceiptNumber?: string;
-      hostelAllocations?: HostelAllocation[];
+      account?: FeeAccount;
       expectedUpdatedAt?: string;
     }
   ): Promise<StudentFeeReceipt> =>
@@ -1142,79 +1141,11 @@ export const api = {
           body: JSON.stringify(input),
         }),
 
-  getFeeTargets: (): Promise<FeeTargetSettings> =>
-    USE_MOCK
-      ? runMock(() => mock.apiGetFeeTargets())
-      : http<FeeTargetSettings>('/api/v1/admin/fees/targets'),
-
   updateReceiptNumberStart: (start: number): Promise<{ ok: boolean }> =>
     USE_MOCK
       ? runMock(() => mock.apiUpdateReceiptNumberStart(start))
       : http('/api/v1/admin/fees/receipt-number', { method: 'PUT', body: JSON.stringify({ start }) }),
 
-  updateFeeTarget: (input: {
-    scope: 'year' | 'student';
-    feeType: FeeType | HostelComponent;
-    year?: number;
-    studentId?: string;
-    totalFee: number | null;
-  }): Promise<{ ok: boolean; totalFee: number | null }> =>
-    USE_MOCK
-      ? runMock(() => mock.apiUpdateFeeTarget(input))
-      : http<{ ok: boolean; totalFee: number | null }>('/api/v1/admin/fees/targets', {
-          method: 'PUT',
-          body: JSON.stringify(input),
-        }),
 
-  deleteAdminFeeReceipt: (id: string): Promise<void> =>
-    USE_MOCK
-      ? runMock(() => mock.apiDeleteAdminFeeReceipt(id))
-      : http<void>(`/api/v1/admin/fees/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-
-  downloadFeeReceiptsZip: async (filters: AdminFeeFilterParams): Promise<void> => {
-    if (USE_MOCK) return runMock(() => mock.apiDownloadFeeReceiptsZip(filters));
-    const headers = new Headers();
-    const stored = getStoredSession();
-    if (stored?.token) headers.set('Authorization', `Bearer ${stored.token}`);
-    const res = await fetch(
-      `${API_BASE}/api/v1/admin/fees/download-zip?${buildFeeQueryString(filters)}`,
-      { headers, credentials: 'include' }
-    );
-    if (!res.ok) {
-      let msg = `Download failed (${res.status})`;
-      try {
-        const err = (await res.json()) as { error?: string };
-        if (err.error) msg = err.error;
-      } catch {
-        // ignore
-      }
-      throw new mock.ApiError(res.status, msg);
-    }
-    const blob = await res.blob();
-    const disp = res.headers.get('Content-Disposition') || '';
-    const match = disp.match(/filename="([^"]+)"/);
-    const filename = match?.[1] || `${filters.feeType}-Receipts.zip`;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  },
 };
-
-function buildFeeQueryString(filters: AdminFeeFilterParams): string {
-  const qs = new URLSearchParams({ feeType: filters.feeType });
-  if (filters.year && filters.year !== 'ALL') qs.set('year', String(filters.year));
-  if (filters.semester && filters.semester !== 'ALL') qs.set('semester', String(filters.semester));
-  if (filters.status && filters.status !== 'ALL') qs.set('status', filters.status);
-  if (filters.hostelMonth && filters.hostelMonth !== 'ALL') qs.set('hostelMonth', filters.hostelMonth);
-  if (filters.startDate) qs.set('startDate', filters.startDate);
-  if (filters.endDate) qs.set('endDate', filters.endDate);
-  if (filters.q?.trim()) qs.set('q', filters.q.trim());
-  if (filters.sort) qs.set('sort', filters.sort);
-  return qs.toString();
-}
 

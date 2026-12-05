@@ -1,4 +1,5 @@
 import type { HostelAllocation, HostelComponent } from '../../shared/hostelFees';
+import type { FeeAccount, PassbookEntry } from '../../shared/feePassbook';
 
 export type UserType = 'ADMIN' | 'TEACHER' | 'STUDENT';
 export type RosterUserType = 'TEACHER' | 'STUDENT';
@@ -633,6 +634,8 @@ export interface StudentFeeReceipt {
   studentId: string;
   userId: string;
   feeType: FeeType;
+  account?: FeeAccount | null;
+  historical?: boolean;
   collegeYear?: number | null;
   semesterAtSubmission?: number | null;
   hostelMonth: string | null;
@@ -666,91 +669,6 @@ export interface StudentFeesResponse {
     year: number;
     semester: number;
   };
-  collegeSummary: {
-    totalFee: number | null;
-    paidTotal: number;
-    balanceAmount: number | null;
-  };
-  hostelSummary: {
-    monthlyFee: number | null;
-    paidTotal: number;
-    rates?: Record<HostelComponent, number | null>;
-  };
   items: StudentFeeReceipt[];
+  entries: PassbookEntry[];
 }
-
-export interface AdminFeeFilterParams {
-  feeType: FeeType;
-  year?: 'ALL' | number;
-  semester?: 'ALL' | number;
-  status?: 'ALL' | FeeReceiptStatus;
-  hostelMonth?: string;
-  startDate?: string;
-  endDate?: string;
-  q?: string;
-  sort?: 'newest' | 'oldest' | 'balance_desc' | 'balance_asc' | 'received_desc';
-}
-
-export interface AdminFeeReceiptRow extends StudentFeeReceipt {
-  studentName: string;
-  rollNumber: string;
-  studentYear: number;
-  studentSemester: number;
-  studentTotalFee: number | null;
-  studentPaidTotal: number;
-  studentCurrentBalance: number | null;
-}
-
-export interface AdminStudentFeeBalanceRow {
-  studentId: string;
-  name: string;
-  rollNumber: string;
-  year: number;
-  semester: number;
-  totalFee: number | null;
-  paidTotal: number;
-  balanceAmount: number | null;
-  latestReceivedDate: string | null;
-  pendingReceiptCount: number;
-  receivedReceiptCount: number;
-  hostelRates?: Record<HostelComponent, number | null>;
-  hostelComponentBalances?: Record<HostelComponent, {
-    expected: number | null;
-    received: number;
-    pending: number | null;
-  }>;
-}
-
-export interface FeeTargetSettings {
-  college: Record<number, number | null>;
-  hostel: Record<number, number | null>;
-  accommodation: Record<number, number | null>;
-  food: Record<number, number | null>;
-  receiptStart: number;
-  nextReceiptNumber: number;
-}
-
-export interface AdminFeesResponse {
-  feeType: FeeType;
-  availableHostelMonths?: string[];
-  yearDefaults: {
-    college: Record<number, number | null>;
-    hostel: Record<number, number | null>;
-  };
-  summary: {
-    totalReceipts: number;
-    pendingCount: number;
-    receivedCount: number;
-    rejectedCount: number;
-    totalReceivedAmount: number;
-    totalPendingBalance: number;
-  };
-  items: AdminFeeReceiptRow[];
-  studentBalances: AdminStudentFeeBalanceRow[];
-  nextReceiptNumber?: number;
-}
-
-
-
-
-

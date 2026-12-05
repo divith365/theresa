@@ -1,6 +1,7 @@
 import { HOSTEL_LABELS } from '../../shared/hostelFees';
+import { FEE_ACCOUNT_LABELS } from '../../shared/feePassbook';
 import { api } from '../api/client';
-import { formatMonthYYYYMM, getISTDateKey } from './date';
+import { formatDateDMY, formatMonthYYYYMM, getISTDateKey } from './date';
 
 export async function downloadOfficialFeeReceipt(id: string) {
   const { receipt, student } = await api.getOfficialFeeReceipt(id);
@@ -35,8 +36,8 @@ export async function downloadOfficialFeeReceipt(id: string) {
   doc.text(`Student: ${student.name}`, margin, 68, { maxWidth: 114 });
   doc.text(`Roll No. ${student.rollNumber}`, margin, 80);
   if (student.semesterAtSubmission != null) doc.text(`Semester ${student.semesterAtSubmission}`, margin, 87);
-  doc.text(`Payment received: ${receipt.receivedDate}`, margin + width, 68, { align: 'right' });
-  if (receipt.issuedAt) doc.text(`Issued: ${getISTDateKey(receipt.issuedAt)}`, margin + width, 80, { align: 'right' });
+  doc.text(`Payment received: ${formatDateDMY(receipt.receivedDate)}`, margin + width, 68, { align: 'right' });
+  if (receipt.issuedAt) doc.text(`Issued: ${formatDateDMY(getISTDateKey(receipt.issuedAt))}`, margin + width, 80, { align: 'right' });
 
   const rows = receipt.hostelAllocations?.length
     ? receipt.hostelAllocations.map((item) => ({
@@ -45,7 +46,7 @@ export async function downloadOfficialFeeReceipt(id: string) {
       amount: item.amount,
     }))
     : [{
-      name: receipt.feeType === 'COLLEGE' ? 'College fee' : 'Hostel fee',
+      name: receipt.account ? FEE_ACCOUNT_LABELS[receipt.account] : receipt.feeType === 'COLLEGE' ? 'College fee' : 'Hostel fee',
       months: receipt.hostelMonth ? formatMonthYYYYMM(receipt.hostelMonth) : '',
       amount: receipt.receivedAmount ?? 0,
     }];
@@ -53,7 +54,7 @@ export async function downloadOfficialFeeReceipt(id: string) {
   doc.rect(margin, 95, width, 10, 'F');
   doc.setFont('helvetica', 'bold');
   doc.text('Fee', margin + 4, 101);
-  doc.text('Period covered', margin + 64, 101);
+  if (rows.some((row) => row.months)) doc.text('Period covered', margin + 64, 101);
   doc.text('Amount received', margin + width - 4, 101, { align: 'right' });
   doc.setFont('helvetica', 'normal');
   let y = 113;

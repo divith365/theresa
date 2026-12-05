@@ -38,9 +38,6 @@ export const queryKeys = {
   adminAttendanceLocations: ['attendance', 'admin', 'locations'] as const,
   adminWfhPermissions: ['attendance', 'admin', 'wfh-permissions'] as const,
   myFees: ['fees', 'me'] as const,
-  adminFees: (filters?: Record<string, unknown>) => ['fees', 'admin', filters ?? {}] as const,
-  adminFeeSummary: (feeType: 'COLLEGE' | 'HOSTEL', hostelMonth?: string) => ['fees', 'summary', feeType, hostelMonth] as const,
-  feeTargets: ['fees', 'targets'] as const,
 };
 
 export function useExamsAndSubjects(year = 1, enabled = true) {
