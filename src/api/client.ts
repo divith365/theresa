@@ -1041,7 +1041,7 @@ export const api = {
   getOfficialFeeReceipt: (id: string) =>
     USE_MOCK
       ? runMock(() => mock.apiGetOfficialFeeReceipt(id))
-      : http<{ receipt: StudentFeeReceipt; student: { name: string; rollNumber: string } }>(
+      : http<{ receipt: StudentFeeReceipt; student: { name: string; rollNumber: string; semesterAtSubmission: number | null } }>(
         `/api/v1/fees/receipts/${encodeURIComponent(id)}/official`
       ),
 

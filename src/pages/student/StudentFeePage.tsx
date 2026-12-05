@@ -481,7 +481,7 @@ export function StudentFeePage() {
                         <span>Official receipt <strong>#{r.officialReceiptNumber}</strong>{r.receivedDate && ` · ${r.receivedDate}`}</span>
                         <Button size="sm" variant="outline" onClick={() => void downloadOfficialFeeReceipt(r.id)
                           .catch((error) => showToast(error instanceof Error ? error.message : 'Could not download the official receipt.', 'error'))}>
-                          Download Official PDF
+                          {r.feeType === 'COLLEGE' ? 'College Fee Receipt' : 'Hostel Fee Receipt'}
                         </Button>
                       </div>
                     )}

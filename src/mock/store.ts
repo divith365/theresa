@@ -1348,7 +1348,7 @@ export async function apiUpdateStudent(
   if (!user) throw new ApiError(404, 'User record not found.');
 
   const semester = input.semester ?? student.semester ?? 1;
-  const previousYear = student.year;
+  const previousSemester = student.semester ?? 1;
   validateCurriculumSemester(semester);
   if (semester !== (student.semester ?? 1) && !loadMockModuleSettings().activeSemesters.includes(semester)) {
     throw new ApiError(400, `Semester ${semester} is disabled.`);
@@ -1399,7 +1399,7 @@ export async function apiUpdateStudent(
     student.registrationNumber = input.registrationNumber?.trim() || null;
   }
 
-  if (student.year !== previousYear) loadMockFeeReceipts();
+  if (semester !== previousSemester) loadMockFeeReceipts();
   saveDb(db);
   return student;
 }
@@ -3824,11 +3824,17 @@ function loadMockFeeReceipts(): StudentFeeReceipt[] {
     const raw = localStorage.getItem(MOCK_FEE_RECEIPTS_KEY);
     if (raw) {
       const receipts = JSON.parse(raw) as StudentFeeReceipt[];
-      const legacyCollegeReceipts = receipts.filter((receipt) => receipt.feeType === 'COLLEGE' && receipt.collegeYear == null);
-      if (legacyCollegeReceipts.length) {
-        const yearByStudent = new Map(loadDb().students.map(({ id, year }) => [id, year]));
-        for (const receipt of legacyCollegeReceipts) {
-          receipt.collegeYear = yearByStudent.get(receipt.studentId) ?? null;
+      const legacyReceipts = receipts.filter((receipt) => receipt.semesterAtSubmission === undefined ||
+        (receipt.feeType === 'COLLEGE' && receipt.collegeYear === undefined));
+      if (legacyReceipts.length) {
+        const studentsById = new Map(loadDb().students.map((student) => [student.id, student]));
+        for (const receipt of legacyReceipts) {
+          const student = studentsById.get(receipt.studentId);
+          if (receipt.feeType === 'COLLEGE' && receipt.collegeYear === undefined) receipt.collegeYear = student?.year ?? null;
+          if (receipt.semesterAtSubmission === undefined) {
+            receipt.semesterAtSubmission = student && (receipt.collegeYear == null || receipt.collegeYear === student.year)
+              ? (student.semester ?? 1) : null;
+          }
         }
         localStorage.setItem(MOCK_FEE_RECEIPTS_KEY, JSON.stringify(receipts));
       }
@@ -3987,7 +3993,9 @@ export async function apiGetOfficialFeeReceipt(id: string) {
     item.officialReceiptNumber && (session.userType === 'ADMIN' || item.userId === session.userId));
   const student = receipt && db.students.find((item) => item.id === receipt.studentId);
   if (!receipt || !student) throw new ApiError(404, 'Official receipt not found.');
-  return { receipt, student: { name: student.name, rollNumber: student.rollNumber } };
+  return { receipt, student: {
+    name: student.name, rollNumber: student.rollNumber, semesterAtSubmission: receipt.semesterAtSubmission ?? null,
+  } };
 }
 
 export async function apiUploadFeeReceipt(input: {
@@ -4016,6 +4024,7 @@ export async function apiUploadFeeReceipt(input: {
     userId: session.userId,
     feeType: input.feeType,
     collegeYear: input.feeType === 'COLLEGE' ? stu.year : null,
+    semesterAtSubmission: stu.semester ?? 1,
     hostelMonth: allocations.map((allocation) => allocation.from).sort()[0] ?? null,
     hostelAllocations: allocations,
     paymentDate: input.paymentDate?.trim() || null,

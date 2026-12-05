@@ -465,13 +465,19 @@ export async function handleFeeRoutes(
     const user = await requireFeeAccess(request, env, ['ADMIN', 'STUDENT']);
     const id = decodeURIComponent(officialReceiptMatch[1]);
     const row = await env.DB.prepare(
-      `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number
+      `SELECT ${FEE_RECEIPT_R_COLS}, r.semester_at_submission, s.name AS student_name, s.roll_number
        FROM student_fee_receipts r JOIN students s ON s.id = r.student_id
        WHERE r.id = ? AND r.status = 'RECEIVED' AND r.official_number IS NOT NULL
          AND (? = 'ADMIN' OR r.user_id = ?)`
-    ).bind(id, user.userType, user.id).first<FeeReceiptDbRow & { student_name: string; roll_number: string }>();
+    ).bind(id, user.userType, user.id).first<FeeReceiptDbRow & {
+      student_name: string;
+      roll_number: string;
+      semester_at_submission: number | null;
+    }>();
     if (!row) throw new HttpError(404, 'Official receipt not found.');
-    return json({ receipt: mapFeeReceipt(row), student: { name: row.student_name, rollNumber: row.roll_number } },
+    return json({ receipt: mapFeeReceipt(row), student: {
+      name: row.student_name, rollNumber: row.roll_number, semesterAtSubmission: row.semester_at_submission,
+    } },
       200, { 'Cache-Control': 'no-store' });
   }
   // Student: view own fee summary & uploaded receipts

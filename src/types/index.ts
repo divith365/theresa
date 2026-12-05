@@ -634,6 +634,7 @@ export interface StudentFeeReceipt {
   userId: string;
   feeType: FeeType;
   collegeYear?: number | null;
+  semesterAtSubmission?: number | null;
   hostelMonth: string | null;
   paymentDate: string | null;
   receiptUrl: string;

@@ -705,7 +705,7 @@ export function AdminFeesPage() {
                         <Button size="sm" variant="outline"
                           onClick={() => void downloadOfficialFeeReceipt(r.id)
                             .catch((error) => showToast(error instanceof Error ? error.message : 'Could not download the official receipt.', 'error'))}>
-                          Official PDF
+                          {r.feeType === 'COLLEGE' ? 'College Fee Receipt' : 'Hostel Fee Receipt'}
                         </Button>
                       )}
 

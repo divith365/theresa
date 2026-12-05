@@ -34,6 +34,7 @@ export async function downloadOfficialFeeReceipt(id: string) {
   doc.setFont('helvetica', 'normal');
   doc.text(`Student: ${student.name}`, margin, 68, { maxWidth: 114 });
   doc.text(`Roll No. ${student.rollNumber}`, margin, 80);
+  if (student.semesterAtSubmission != null) doc.text(`Semester ${student.semesterAtSubmission}`, margin, 87);
   doc.text(`Payment received: ${receipt.receivedDate}`, margin + width, 68, { align: 'right' });
   if (receipt.issuedAt) doc.text(`Issued: ${getISTDateKey(receipt.issuedAt)}`, margin + width, 80, { align: 'right' });
 
@@ -49,13 +50,13 @@ export async function downloadOfficialFeeReceipt(id: string) {
       amount: receipt.receivedAmount ?? 0,
     }];
   doc.setFillColor(236, 253, 245);
-  doc.rect(margin, 91, width, 10, 'F');
+  doc.rect(margin, 95, width, 10, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.text('Fee', margin + 4, 97);
-  doc.text('Period covered', margin + 64, 97);
-  doc.text('Amount received', margin + width - 4, 97, { align: 'right' });
+  doc.text('Fee', margin + 4, 101);
+  doc.text('Period covered', margin + 64, 101);
+  doc.text('Amount received', margin + width - 4, 101, { align: 'right' });
   doc.setFont('helvetica', 'normal');
-  let y = 109;
+  let y = 113;
   for (const row of rows) {
     doc.text(row.name, margin + 4, y);
     doc.text(row.months, margin + 64, y);
