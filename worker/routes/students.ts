@@ -535,6 +535,7 @@ export async function handleStudentRoutes(
   const stuMatch = path.match(/^\/api\/v1\/students\/([^/]+)$/);
   if (stuMatch && method === 'GET') {
     const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const marksEnabled = (await getAppModuleSettings(env.DB)).marksEnabled;
     const stuId = decodeURIComponent(stuMatch[1]);
     const row = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
@@ -563,17 +564,17 @@ export async function handleStudentRoutes(
         max_marks: number;
         display_order: number;
       }>(),
-      env.DB.prepare(
+      marksEnabled ? env.DB.prepare(
         'SELECT subject_id, exam_id, marks_obtained, is_absent FROM marks WHERE student_id = ?'
       )
-        .bind(row.id)
-        .all<{ subject_id: string; exam_id: string; marks_obtained: number | null; is_absent: number }>(),
+        .bind(row.id).all<{ subject_id: string; exam_id: string; marks_obtained: number | null; is_absent: number }>()
+        : Promise.resolve({ results: [] as Array<{ subject_id: string; exam_id: string; marks_obtained: number | null; is_absent: number }> }),
       withAdminFeeSummaries(env.DB, actor.userType, [mapStudent(row)]),
     ]);
 
     return json({
       student: enrichedStudents[0],
-      subjects: subjectsRes.results.map((s) => ({
+      subjects: marksEnabled ? subjectsRes.results.map((s) => ({
         id: s.id,
         name: s.name,
         program: s.program,
@@ -581,13 +582,13 @@ export async function handleStudentRoutes(
         semester: s.semester,
         maxMarks: s.max_marks,
         displayOrder: s.display_order,
-      })),
-      exams: examsRes.results.map((e) => ({
+      })) : [],
+      exams: marksEnabled ? examsRes.results.map((e) => ({
         id: e.id,
         name: e.name,
         maxMarks: e.max_marks,
         displayOrder: e.display_order,
-      })),
+      })) : [],
       marks: marksRes.results.map((m) => ({
         subjectId: m.subject_id,
         examId: m.exam_id,

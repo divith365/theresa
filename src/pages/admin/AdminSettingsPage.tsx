@@ -311,8 +311,7 @@ export function AdminSettingsPage() {
   };
 
   const handleGroupToggle = async (items: ModuleCardConfig[], nextVal: boolean, heading: string) => {
-    const eligible = items.filter((item) => settings.featureEntitlements[item.key] &&
-      (item.key !== 'studentFeeEnabled' || settings.feeManagementEnabled));
+    const eligible = items.filter((item) => settings.featureEntitlements[item.key]);
     if (!session?.isSuperAdmin && eligible.length === 0) return;
     setUpdatingKey(items[0]?.key ?? null);
     try {
@@ -322,6 +321,9 @@ export function AdminSettingsPage() {
         showToast(`${heading} features ${nextVal ? 'made available to' : 'disabled for'} the College Admin.`);
       } else {
         const patch = Object.fromEntries(eligible.map((item) => [item.key, nextVal])) as Partial<ModuleSettings>;
+        if (heading === 'Student Portal Modules' && !nextVal && settings.featureEntitlements.studentFeeEnabled) {
+          patch.studentFeeEnabled = false;
+        }
         updated = await api.updateModuleSettings(patch);
         showToast(`${heading} ${nextVal ? 'enabled' : 'disabled'}.`);
       }

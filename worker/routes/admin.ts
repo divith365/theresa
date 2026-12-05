@@ -706,6 +706,7 @@ export async function handleAdminRoutes(
 
   if (path === '/api/v1/admin/logs/marks-changes' && method === 'GET') {
     await requireAuth(request, env, ['ADMIN']);
+    if (!(await getAppModuleSettings(env.DB)).marksEnabled) throw new HttpError(403, 'Marks & Results are currently disabled by admin.');
     const url = new URL(request.url);
     const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
     const source = url.searchParams.get('source') ?? 'ALL';
@@ -964,29 +965,25 @@ export async function handleAdminRoutes(
     const TABLE_BY_SCOPE: Record<string, string[]> = {
       uploads: ['upload_logs'],
       marks: ['marks_change_log'],
-      logins: ['login_logs'],
-      actions: ['admin_action_logs'],
       studentActivity: ['student_activity_logs'],
-      all: ['upload_logs', 'marks_change_log', 'login_logs', 'admin_action_logs', 'student_activity_logs'],
+      all: ['upload_logs', 'marks_change_log', 'student_activity_logs'],
     };
 
     const tables = scope ? TABLE_BY_SCOPE[scope] : undefined;
     if (!tables) {
       throw new HttpError(
         400,
-        "Scope must be 'uploads', 'marks', 'logins', 'actions', 'studentActivity', or 'all'."
+        "College Admins can clear only 'uploads', 'marks', 'studentActivity', or 'all'. Login and action audit logs are retained."
       );
     }
 
     const results = await env.DB.batch(tables.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
     const deletedCount = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
 
-    if (scope !== 'actions' && scope !== 'all' && deletedCount > 0) {
-      await recordAdminAction(env.DB, admin.id, 'LOGS_CLEARED', null, `${scope} logs`, {
+    await recordAdminAction(env.DB, admin.id, 'LOGS_CLEARED', null, `${scope} logs`, {
         scope,
         deletedCount,
       });
-    }
 
     return json({ ok: true, deletedCount });
   }

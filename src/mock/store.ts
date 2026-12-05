@@ -243,7 +243,7 @@ function validatePinFormat(pin: string) {
 // AUTH ENDPOINTS
 // =======================
 
-export async function apiCheckPhone(rawPhone: string): Promise<{ status: AccountStatus | 'NOT_FOUND' }> {
+export async function apiCheckPhone(rawPhone: string): Promise<{ status: AccountStatus | 'NOT_FOUND'; userType: UserType | null }> {
   const phone = normalizeIndianPhone(rawPhone);
   if (!isValidIndianPhone(phone)) {
     throw new ApiError(400, 'Enter a valid 10-digit Indian mobile number.');
@@ -251,9 +251,9 @@ export async function apiCheckPhone(rawPhone: string): Promise<{ status: Account
   const db = loadDb();
   const user = db.users.find((u) => u.phone === phone && u.isActive);
   if (!user) {
-    return { status: 'NOT_FOUND' };
+    return { status: 'NOT_FOUND', userType: null };
   }
-  return { status: user.status };
+  return { status: user.status, userType: user.userType };
 }
 
 export async function apiSetPin(rawPhone: string, pin: string): Promise<AuthSession> {

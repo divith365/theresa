@@ -33,12 +33,12 @@ export async function handleAuthRoutes(
       throw new HttpError(400, 'Enter a valid 10-digit Indian mobile number.');
     }
     const row = await env.DB.prepare(
-      'SELECT status FROM users WHERE phone = ? AND is_active = 1'
+      'SELECT status, user_type FROM users WHERE phone = ? AND is_active = 1'
     )
       .bind(phone)
-      .first<{ status: AccountStatus }>();
+      .first<{ status: AccountStatus; user_type: UserType }>();
 
-    return json({ status: row ? row.status : 'NOT_FOUND' });
+    return json({ status: row ? row.status : 'NOT_FOUND', userType: row?.user_type ?? null });
   }
 
   if (path === '/api/v1/auth/set-pin' && method === 'POST') {
@@ -189,19 +189,24 @@ export async function handleAuthRoutes(
       });
 
       if (user.user_type !== 'ADMIN' || user.is_super_admin !== 1) {
-        const nextFailed = user.failed_attempts + 1;
+        const now = new Date().toISOString();
+        const update = await env.DB.prepare(
+          `UPDATE users
+           SET failed_attempts = failed_attempts + 1,
+               status = CASE WHEN failed_attempts + 1 >= 3 THEN 'LOCKED' ELSE status END,
+               locked_at = CASE WHEN failed_attempts + 1 >= 3 THEN COALESCE(locked_at, ?) ELSE locked_at END
+           WHERE id = ? AND is_active = 1 AND status = 'ACTIVE'`
+        ).bind(now, user.id).run();
+        const current = await env.DB.prepare(
+          'SELECT status, failed_attempts, is_active FROM users WHERE id = ?'
+        ).bind(user.id).first<{ status: AccountStatus; failed_attempts: number; is_active: number }>();
+        if (update.meta.changes === 0 || !current || current.is_active !== 1) {
+          const code = current?.is_active !== 1 ? 'DEACTIVATED' : 'LOCKED';
+          throw new HttpError(403, code === 'LOCKED' ? 'Account locked. Contact your account administrator.' : 'Account has been deactivated.', code);
+        }
+        const nextFailed = current.failed_attempts;
         const remaining = Math.max(0, 3 - nextFailed);
-        const nowLocked = nextFailed >= 3;
-        await env.DB.prepare(
-          'UPDATE users SET failed_attempts = ?, status = ?, locked_at = ? WHERE id = ?'
-        )
-          .bind(
-            nextFailed,
-            nowLocked ? 'LOCKED' : user.status,
-            nowLocked ? new Date().toISOString() : null,
-            user.id
-          )
-          .run();
+        const nowLocked = current.status === 'LOCKED';
 
         if (user.user_type === 'STUDENT') {
           const stuName = await getUserDisplayName(env.DB, user.id, 'STUDENT');
@@ -238,9 +243,15 @@ export async function handleAuthRoutes(
     }
 
     // Success
-    await env.DB.prepare('UPDATE users SET failed_attempts = 0, last_login_at = ? WHERE id = ?')
+    const loginUpdate = await env.DB.prepare(
+      `UPDATE users SET failed_attempts = 0, last_login_at = ?
+       WHERE id = ? AND is_active = 1 AND status = 'ACTIVE'`
+    )
       .bind(new Date().toISOString(), user.id)
       .run();
+    if (loginUpdate.meta.changes === 0) {
+      throw new HttpError(403, 'Account is locked or inactive. Contact your account administrator.', 'LOCKED');
+    }
 
     await recordLoginLog(env.DB, {
       phoneAttempted: phone,

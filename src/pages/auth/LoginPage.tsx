@@ -25,6 +25,7 @@ export function LoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
+  const [lockedUserType, setLockedUserType] = useState<'ADMIN' | 'TEACHER' | 'STUDENT' | null>(null);
 
   const routeAfterLogin = (userType: 'ADMIN' | 'TEACHER' | 'STUDENT') => {
     if (userType === 'ADMIN') navigate('/admin', { replace: true });
@@ -45,6 +46,7 @@ export function LoginPage() {
     setLoading(true);
     try {
       const res = await api.checkPhone(norm);
+      setLockedUserType(res.userType ?? null);
       setNormalizedPhone(norm);
       setPin('');
       setConfirmPin('');
@@ -284,12 +286,14 @@ export function LoginPage() {
               <div>
                 <h2 className="text-base font-bold text-slate-900">Account Locked</h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  Account locked after 3 failed PIN attempts. Contact your college admin to unlock your account.
+                  Your account is locked. {lockedUserType === 'ADMIN'
+                    ? 'Contact the Super Admin to unlock your account.'
+                    : 'Contact your College Admin to unlock your account.'}
                 </p>
               </div>
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-                <p className="font-semibold text-slate-800">College Admin Office</p>
-                <p className="mt-0.5 tabular-nums">Phone: +91 90000 00001 · Mon–Sat, 9 AM – 5 PM</p>
+                <p className="font-semibold text-slate-800">Account support</p>
+                <p className="mt-0.5">{lockedUserType === 'ADMIN' ? 'Super Admin' : 'College Admin'}</p>
               </div>
               <Button variant="outline" fullWidth onClick={handleBackToPhone}>
                 Try Another Phone Number

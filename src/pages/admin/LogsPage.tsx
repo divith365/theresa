@@ -205,7 +205,7 @@ export function LogsPage() {
           leftIcon={<Trash2 className="h-4 w-4" />}
           onClick={() => setClearScope('all')}
         >
-          Clear All
+          Clear Available Logs
         </Button>
       }
     >
@@ -232,7 +232,7 @@ export function LogsPage() {
             })}
           </div>
 
-          <Button
+        {tab !== 'logins' && tab !== 'actions' && <Button
             size="sm"
             variant="outline"
             disabled={activeListLength === 0}
@@ -240,7 +240,7 @@ export function LogsPage() {
             onClick={() => setClearScope(tab)}
           >
             Clear {tabs.find((t) => t.id === tab)?.label}
-          </Button>
+        </Button>}
         </div>
 
         {/* UPLOAD LOGS */}
@@ -671,10 +671,10 @@ export function LogsPage() {
         open={clearScope !== null}
         onClose={() => setClearScope(null)}
         onConfirm={() => void handleConfirmClear()}
-        title={clearScope === 'all' ? 'Clear All Audit & System Logs?' : `Clear ${clearScope ? TAB_LABELS[clearScope] : 'Logs'}?`}
+        title={clearScope === 'all' ? 'Clear Available Logs?' : `Clear ${clearScope ? TAB_LABELS[clearScope] : 'Logs'}?`}
         description={
           clearScope === 'all'
-            ? 'Permanently delete ALL Upload Logs, Marks Edit Logs, Login Logs, Admin Action Logs, and Student Activity Logs? This cannot be undone.'
+            ? 'Permanently delete upload logs, marks edit logs, and student activity logs? Login and admin action audit logs are retained.'
             : clearScope
               ? `Permanently delete all ${TAB_LABELS[clearScope].toLowerCase()}? This cannot be undone.`
               : ''

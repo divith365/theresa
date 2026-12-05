@@ -210,6 +210,10 @@ export async function handleAttendanceRoutes(
   request: Request,
   env: Env
 ): Promise<Response | null> {
+  if (path.startsWith('/api/v1/admin/attendance')) {
+    await requireAuth(request, env, ['ADMIN']);
+    assertAttendanceEnabled(await getAppModuleSettings(env.DB));
+  }
   // Module feature settings (any authenticated user)
   if (path === '/api/v1/settings/modules' && method === 'GET') {
     await requireAuth(request, env);
@@ -263,15 +267,16 @@ export async function handleAttendanceRoutes(
       ['marksEnabled', SETTING_KEYS.MARKS_ENABLED],
     ];
 
-    for (const [prop, settingKey] of patches) {
-      if (typeof body[prop] === 'boolean') {
-        const current = await getAppModuleSettings(env.DB);
-        if (!current.featureEntitlements[prop as keyof typeof current.featureEntitlements] && body[prop] === true) {
-          throw new HttpError(403, 'This feature is not available. Contact Super Admin.');
-        }
-        await upsertAppSetting(env.DB, settingKey, String(body[prop]), admin.id);
-      }
+    const requested = patches.filter(([prop]) => typeof body[prop] === 'boolean');
+    const current = await getAppModuleSettings(env.DB);
+    if (requested.some(([prop]) => body[prop] === true && !current.featureEntitlements[prop as keyof typeof current.featureEntitlements])) {
+      throw new HttpError(403, 'This feature is not available. Contact Super Admin.');
     }
+    const now = new Date().toISOString();
+    await env.DB.batch(requested.map(([prop, settingKey]) => env.DB.prepare(
+      `INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+    ).bind(settingKey, String(body[prop]), now, admin.id)));
 
     const updated = await getAppModuleSettings(env.DB);
     await recordAdminAction(env.DB, admin.id, 'MODULE_SETTINGS_UPDATED', null, 'Portal Modules', {

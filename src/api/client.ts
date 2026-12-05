@@ -146,7 +146,7 @@ export const api = {
   checkPhone: (phone: string) =>
     USE_MOCK
       ? runMock(() => mock.apiCheckPhone(phone))
-      : http<{ status: 'PENDING_PIN' | 'ACTIVE' | 'LOCKED' | 'NOT_FOUND' }>('/api/v1/auth/check-phone', {
+      : http<{ status: 'PENDING_PIN' | 'ACTIVE' | 'LOCKED' | 'NOT_FOUND'; userType: 'ADMIN' | 'TEACHER' | 'STUDENT' | null }>('/api/v1/auth/check-phone', {
           method: 'POST',
           body: JSON.stringify({ phone }),
         }),

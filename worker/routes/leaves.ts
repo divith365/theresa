@@ -137,6 +137,10 @@ export async function handleLeaveRoutes(
   request: Request,
   env: Env
 ): Promise<Response | null> {
+  if (path.startsWith('/api/v1/admin/leaves')) {
+    await requireAuth(request, env, ['ADMIN']);
+    assertLeaveEnabled(await getAppModuleSettings(env.DB));
+  }
   // Teachers on approved leave today (Teacher & Admin only; students receive 403)
   if (path === '/api/v1/leaves/today' && method === 'GET') {
     const user = await requireAuth(request, env, ['TEACHER', 'ADMIN']);
