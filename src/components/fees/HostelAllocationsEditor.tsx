@@ -3,6 +3,7 @@ import { parseFeeAmount } from '../../../shared/feeAmounts';
 import { formatINR, formatMonthYYYYMM } from '../../utils/date';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { HostelMonthSelect } from './HostelMonthSelect';
 
 type Draft = Omit<HostelAllocation, 'amount'> & { amount: string };
 export type HostelDraft = Draft[];
@@ -38,15 +39,21 @@ export function HostelAllocationsEditor({ value, onChange, month, rates, disable
               {HOSTEL_LABELS[component]}{rate != null ? ` · ${formatINR(rate)}/month` : ''}
             </label>
             {entry && (
-              <div className="grid gap-2 sm:grid-cols-3">
-                <Input label={`${HOSTEL_LABELS[component]} from`} type="month" placeholder="YYYY-MM" value={entry.from} required
-                  onChange={(event) => update(component, { from: event.target.value, to: entry.to < event.target.value ? event.target.value : entry.to })} />
-                <Input label={`${HOSTEL_LABELS[component]} through`} type="month" placeholder="YYYY-MM" value={entry.to} min={entry.from} required
-                  onChange={(event) => update(component, { to: event.target.value })} />
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <p className="mb-1 text-sm font-medium text-slate-700">From · {formatMonthYYYYMM(entry.from)}</p>
+                  <HostelMonthSelect label={`${HOSTEL_LABELS[component]} from`} value={entry.from} currentYear={month.slice(0, 4)}
+                    onChange={(from) => update(component, { from, to: entry.to < from ? from : entry.to })} />
+                </div>
+                <div>
+                  <p className="mb-1 text-sm font-medium text-slate-700">Through · {formatMonthYYYYMM(entry.to)}</p>
+                  <HostelMonthSelect label={`${HOSTEL_LABELS[component]} through`} value={entry.to} currentYear={month.slice(0, 4)}
+                    onChange={(to) => update(component, { to })} />
+                </div>
                 <Input label={`${HOSTEL_LABELS[component]} amount (₹)`} type="number" min="0.01" step="0.01" required value={entry.amount}
                   onChange={(event) => update(component, { amount: event.target.value })} />
                 {rate != null && rate > 0 && count > 0 && (
-                  <Button type="button" size="sm" variant="outline" className="sm:col-span-3 justify-self-start"
+                  <Button type="button" size="sm" variant="outline" className="self-end justify-self-start"
                     onClick={() => update(component, { amount: String(Math.round(rate * count * 100) / 100) })}>
                     Use monthly rate × {count}
                   </Button>
