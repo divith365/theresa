@@ -24,6 +24,7 @@ import {
   type PreviewableReceipt,
 } from '../../components/fees/ReceiptPreviewModal';
 import { HostelMonthSelect } from '../../components/fees/HostelMonthSelect';
+import { HostelAllocationLines, HostelAllocationsEditor, toHostelDraft, type HostelDraft } from '../../components/fees/HostelAllocationsEditor';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -41,6 +42,8 @@ import type {
 import { formatINR, formatISTShort, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
 import { downloadFeeBalancesCsv } from '../../utils/feeExports';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
+import { HOSTEL_COMPONENTS, HOSTEL_LABELS, parseHostelAllocations, type HostelComponent } from '../../../shared/hostelFees';
+import { downloadOfficialFeeReceipt } from '../../utils/officialFeeReceipt';
 
 type ViewMode = 'receipts' | 'balances';
 type SortOption = NonNullable<AdminFeeFilterParams['sort']>;
@@ -135,8 +138,8 @@ export function AdminFeesPage() {
     initialStatus === 'RECEIVED' || initialStatus === 'REJECTED' || initialStatus === 'ALL' ? initialStatus : 'PENDING'
   );
   const [hostelMonth, setHostelMonth] = useState(/^\d{4}-(0[1-9]|1[0-2])$/.test(initialHostelMonth) ? initialHostelMonth : '');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
+  const [startDate, setStartDate] = useState(searchParams.get('startDate') ?? '');
+  const [endDate, setEndDate] = useState(searchParams.get('endDate') ?? '');
   const [searchQ, setSearchQ] = useState(initialQ);
   const [sort, setSort] = useState<SortOption>('newest');
 
@@ -150,6 +153,8 @@ export function AdminFeesPage() {
     mode: 'RECEIVED' | 'REJECTED';
   } | null>(null);
   const [recAmount, setRecAmount] = useState('');
+  const [receiptNumber, setReceiptNumber] = useState('');
+  const [reviewAllocations, setReviewAllocations] = useState<HostelDraft>([]);
   const [balanceOverride, setBalanceOverride] = useState<string | null>(null);
   const [recDate, setRecDate] = useState(todayIST);
   const [commentOverride, setCommentOverride] = useState<string | null>(null);
@@ -160,7 +165,7 @@ export function AdminFeesPage() {
     : null;
   const balAmount = balanceOverride ?? (suggestedBalance === null ? '' : String(suggestedBalance));
   const verifiedBalance = parseFeeAmount(balAmount);
-  const adminComment = commentOverride ?? (reviewTarget?.mode === 'RECEIVED' && Number.isFinite(verifiedBalance)
+  const adminComment = commentOverride ?? (reviewTarget?.mode === 'RECEIVED' && reviewTarget.receipt.feeType === 'COLLEGE' && Number.isFinite(verifiedBalance)
     ? balanceNote(verifiedBalance) : '');
 
   // Delete confirm
@@ -170,6 +175,7 @@ export function AdminFeesPage() {
   // Set Student-Specific Total Fee Modal
   const [targetModal, setTargetModal] = useState<AdminStudentFeeBalanceRow | null>(null);
   const [targetFeeInput, setTargetFeeInput] = useState('');
+  const [targetComponent, setTargetComponent] = useState<HostelComponent>('ACCOMMODATION');
   const [savingTarget, setSavingTarget] = useState(false);
 
   const activeFilters: AdminFeeFilterParams = {
@@ -219,6 +225,8 @@ export function AdminFeesPage() {
     setRecDate(receipt.receivedDate || receipt.paymentDate || todayIST);
     const amount = receipt.receivedAmount ?? receipt.paidAmount;
     setRecAmount(amount == null ? '' : String(amount));
+    setReceiptNumber(receipt.officialReceiptNumber == null ? '' : String(receipt.officialReceiptNumber));
+    setReviewAllocations(toHostelDraft(receipt.hostelAllocations));
     setBalanceOverride(null);
     const priorAutoNote = receipt.balanceAmount == null ? null : balanceNote(receipt.balanceAmount);
     setCommentOverride(receipt.adminComment === priorAutoNote ? null : receipt.adminComment);
@@ -228,19 +236,23 @@ export function AdminFeesPage() {
     e.preventDefault();
     if (!reviewTarget) return;
     const confirming = reviewTarget.mode === 'RECEIVED';
-    if (confirming && (!Number.isFinite(verifiedAmount) || !Number.isFinite(verifiedBalance))) {
+    const isHostel = reviewTarget.receipt.feeType === 'HOSTEL';
+    if (confirming && (!Number.isFinite(verifiedAmount) || (!isHostel && !Number.isFinite(verifiedBalance)))) {
       showToast('Enter a valid received amount and pending balance.', 'error');
       return;
     }
 
     setSavingReview(true);
     try {
-      await api.reviewFeeReceipt(reviewTarget.receipt.id, {
+      const updated = await api.reviewFeeReceipt(reviewTarget.receipt.id, {
         status: reviewTarget.mode,
         receivedAmount: confirming ? verifiedAmount : null,
-        balanceAmount: confirming ? verifiedBalance : null,
+        balanceAmount: confirming && !isHostel ? verifiedBalance : null,
         receivedDate: reviewTarget.mode === 'RECEIVED' ? recDate : null,
         adminComment: adminComment.trim() || null,
+        officialReceiptNumber: confirming ? receiptNumber.trim() : undefined,
+        hostelAllocations: confirming && isHostel ? parseHostelAllocations(reviewAllocations, verifiedAmount) : undefined,
+        expectedUpdatedAt: reviewTarget.receipt.updatedAt,
       });
       void queryClient.invalidateQueries({ queryKey: ['fees'] });
       void queryClient.invalidateQueries({ queryKey: ['student'] });
@@ -249,13 +261,13 @@ export function AdminFeesPage() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
       showToast(
         reviewTarget.mode === 'RECEIVED'
-          ? `Marked receipt received for ${reviewTarget.receipt.studentName}.`
+          ? `Issued official receipt #${updated.officialReceiptNumber} for ${reviewTarget.receipt.studentName}.`
           : `Declined receipt for ${reviewTarget.receipt.studentName}.`,
         reviewTarget.mode === 'RECEIVED' ? 'success' : 'info'
       );
       setReviewTarget(null);
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'Failed to save verification.', 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to save verification.', 'error');
     } finally {
       setSavingReview(false);
     }
@@ -282,7 +294,9 @@ export function AdminFeesPage() {
 
   const openStudentTargetModal = (stu: AdminStudentFeeBalanceRow) => {
     setTargetModal(stu);
-    setTargetFeeInput(stu.totalFee !== null ? String(stu.totalFee) : '');
+    setTargetComponent('ACCOMMODATION');
+    const amount = feeType === 'COLLEGE' ? stu.totalFee : stu.hostelRates?.ACCOMMODATION;
+    setTargetFeeInput(amount == null ? '' : String(amount));
   };
 
   const handleSaveTarget = async (e: React.FormEvent) => {
@@ -298,7 +312,7 @@ export function AdminFeesPage() {
     try {
       await api.updateFeeTarget({
         scope: 'student',
-        feeType,
+        feeType: feeType === 'HOSTEL' ? targetComponent : 'COLLEGE',
         year: targetModal.year,
         studentId: targetModal.studentId,
         totalFee: parsed,
@@ -615,10 +629,11 @@ export function AdminFeesPage() {
                           {r.rollNumber} · {r.studentName}
                         </span>
                         <SemesterBadge semester={r.studentSemester} />
-                        {r.feeType === 'HOSTEL' && r.hostelMonth && (
+                        {r.feeType === 'HOSTEL' && r.hostelMonth && !r.hostelAllocations?.length && (
                           <Badge tone="sky">{formatMonthYYYYMM(r.hostelMonth)}</Badge>
                         )}
                         <FeeStatusBadge status={r.status} />
+                        {r.status === 'RECEIVED' && r.officialReceiptNumber && <Badge tone="teal">Receipt #{r.officialReceiptNumber}</Badge>}
                       </div>
                       <p className="text-xs text-slate-500">
                         Uploaded {formatISTShort(r.createdAt)}
@@ -627,6 +642,7 @@ export function AdminFeesPage() {
                           ? ` · Current Balance: ${formatINR(r.studentCurrentBalance)}`
                           : ''}
                       </p>
+                      <HostelAllocationLines allocations={r.hostelAllocations} />
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -660,6 +676,13 @@ export function AdminFeesPage() {
                         <Download className="h-3.5 w-3.5" />
                         <span>Download</span>
                       </a>
+                      {r.status === 'RECEIVED' && r.officialReceiptNumber && (
+                        <Button size="sm" variant="outline"
+                          onClick={() => void downloadOfficialFeeReceipt(r.id)
+                            .catch((error) => showToast(error instanceof Error ? error.message : 'Could not download the official receipt.', 'error'))}>
+                          Official PDF
+                        </Button>
+                      )}
 
                       <Button
                         size="sm"
@@ -760,8 +783,8 @@ export function AdminFeesPage() {
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
                     <span className="text-slate-600">
-                      {feeType === 'COLLEGE' ? 'Total Fee' : 'Monthly Target'}:{' '}
-                      <span className="font-semibold">{formatINR(stu.totalFee)}</span>
+                      {feeType === 'COLLEGE' ? <>Total Fee: <span className="font-semibold">{formatINR(stu.totalFee)}</span></>
+                        : <>Accommodation: {formatINR(stu.hostelRates?.ACCOMMODATION)} · Food: {formatINR(stu.hostelRates?.FOOD)} / month</>}
                     </span>
                     <span className="text-emerald-700 font-semibold">
                       Paid: {formatINR(stu.paidTotal)}
@@ -816,12 +839,12 @@ export function AdminFeesPage() {
                 <p className="font-semibold text-slate-800">
                   {reviewTarget.receipt.feeType === 'COLLEGE'
                     ? 'College Fee Receipt'
-                    : `Hostel Fee (${formatMonthYYYYMM(reviewTarget.receipt.hostelMonth)})`}
+                    : 'Hostel Payment'}
                 </p>
                 {reviewTarget.receipt.paidAmount != null && (
                   <p className="text-slate-600">Student reported: {formatINR(reviewTarget.receipt.paidAmount)}</p>
                 )}
-                {reviewTarget.receipt.studentTotalFee !== null && (
+                {reviewTarget.receipt.feeType === 'COLLEGE' && reviewTarget.receipt.studentTotalFee !== null && (
                   <p className="text-slate-600 tabular-nums">
                     Target: {formatINR(reviewTarget.receipt.studentTotalFee)} · Paid so far:{' '}
                     {formatINR(reviewTarget.receipt.studentPaidTotal)}
@@ -847,6 +870,10 @@ export function AdminFeesPage() {
 
             {reviewTarget.mode === 'RECEIVED' && (
               <>
+                {reviewTarget.receipt.feeType === 'HOSTEL' && (
+                  <HostelAllocationsEditor value={reviewAllocations} onChange={setReviewAllocations}
+                    month={reviewTarget.receipt.hostelMonth ?? todayIST.slice(0, 7)} disabled={savingReview} />
+                )}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Input
                     label="Received Amount (₹)"
@@ -859,7 +886,7 @@ export function AdminFeesPage() {
                     placeholder="e.g., 5000"
                   />
 
-                  <Input
+                  {reviewTarget.receipt.feeType === 'COLLEGE' && <Input
                     label="Pending Balance (₹)"
                     type="number"
                     min={0}
@@ -873,8 +900,12 @@ export function AdminFeesPage() {
                         ? 'Auto-calculated (editable)'
                         : undefined
                     }
-                  />
+                  />}
                 </div>
+                <Input label="Official Receipt Number" type="text" inputMode="numeric" pattern="[0-9]+" maxLength={9}
+                  value={receiptNumber} onChange={(event) => setReceiptNumber(event.target.value)}
+                  placeholder={data?.nextReceiptNumber ? `Automatic · next #${data.nextReceiptNumber}` : 'Automatic'}
+                  hint="Leave blank to assign the next number when you approve." />
 
                 <div>
                   <label htmlFor="rev-date" className="mb-1 block text-sm font-medium text-slate-700">
@@ -948,8 +979,21 @@ export function AdminFeesPage() {
       >
         {targetModal && (
           <form onSubmit={(e) => void handleSaveTarget(e)} className="space-y-4">
+            {feeType === 'HOSTEL' && (
+              <label className="block text-sm font-medium text-slate-700">Hostel fee
+                <select value={targetComponent} className="mt-1 block min-h-10 w-full rounded-xl border border-slate-300 px-3"
+                  onChange={(event) => {
+                    const component = event.target.value as HostelComponent;
+                    setTargetComponent(component);
+                    const rate = targetModal.hostelRates?.[component];
+                    setTargetFeeInput(rate == null ? '' : String(rate));
+                  }}>
+                  {HOSTEL_COMPONENTS.map((component) => <option key={component} value={component}>{HOSTEL_LABELS[component]}</option>)}
+                </select>
+              </label>
+            )}
             <Input
-              label={feeType === 'COLLEGE' ? 'Total Annual College Fee (₹)' : 'Monthly Hostel Fee (₹)'}
+              label={feeType === 'COLLEGE' ? 'Total Annual College Fee (₹)' : `Monthly ${HOSTEL_LABELS[targetComponent]} Fee (₹)`}
               type="number"
               min={0}
               step="0.01"

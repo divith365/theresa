@@ -267,12 +267,17 @@ export function StudentDetailPage() {
                 <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-slate-800">Hostel Fee</p>
-                    {student.feeSummary.hostelMonthlyFee !== null && (
+                    {student.feeSummary.hostelMonthlyFee !== null && !student.feeSummary.hostelRates && (
                       <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
                         Monthly: {formatINR(student.feeSummary.hostelMonthlyFee)}
                       </span>
                     )}
                   </div>
+                  {student.feeSummary.hostelRates && (
+                    <p className="text-xs text-slate-600">
+                      Accommodation {formatINR(student.feeSummary.hostelRates.ACCOMMODATION)} · Food {formatINR(student.feeSummary.hostelRates.FOOD)} / month
+                    </p>
+                  )}
                   <div className="pt-0.5 tabular-nums">
                     <p className="text-[11px] text-slate-500">Total Received</p>
                     <p className="text-base font-bold text-emerald-700">

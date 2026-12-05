@@ -1,3 +1,5 @@
+import type { HostelAllocation, HostelComponent } from '../../shared/hostelFees';
+
 export type UserType = 'ADMIN' | 'TEACHER' | 'STUDENT';
 export type RosterUserType = 'TEACHER' | 'STUDENT';
 export type RosterAccountAction = 'DEACTIVATE' | 'REACTIVATE' | 'PURGE';
@@ -63,6 +65,7 @@ export interface StudentFeeSummaryBrief {
   collegeReceived: number;
   collegePending: number | null;
   hostelMonthlyFee: number | null;
+  hostelRates?: Record<HostelComponent, number | null>;
   hostelReceived: number;
   pendingReceiptCount: number;
 }
@@ -645,6 +648,10 @@ export interface StudentFeeReceipt {
   reviewedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  hostelAllocations?: HostelAllocation[];
+  officialReceiptNumber?: number | null;
+  issuedAt?: string | null;
+  canRemoveSubmission?: boolean;
 }
 
 export interface StudentFeesResponse {
@@ -664,6 +671,7 @@ export interface StudentFeesResponse {
   hostelSummary: {
     monthlyFee: number | null;
     paidTotal: number;
+    rates?: Record<HostelComponent, number | null>;
   };
   items: StudentFeeReceipt[];
 }
@@ -702,6 +710,16 @@ export interface AdminStudentFeeBalanceRow {
   latestReceivedDate: string | null;
   pendingReceiptCount: number;
   receivedReceiptCount: number;
+  hostelRates?: Record<HostelComponent, number | null>;
+}
+
+export interface FeeTargetSettings {
+  college: Record<number, number | null>;
+  hostel: Record<number, number | null>;
+  accommodation: Record<number, number | null>;
+  food: Record<number, number | null>;
+  receiptStart: number;
+  nextReceiptNumber: number;
 }
 
 export interface AdminFeesResponse {
@@ -720,6 +738,7 @@ export interface AdminFeesResponse {
   };
   items: AdminFeeReceiptRow[];
   studentBalances: AdminStudentFeeBalanceRow[];
+  nextReceiptNumber?: number;
 }
 
 

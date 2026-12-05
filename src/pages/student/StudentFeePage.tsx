@@ -25,7 +25,8 @@ import {
   ReceiptPreviewModal,
   type PreviewableReceipt,
 } from '../../components/fees/ReceiptPreviewModal';
-import { HostelMonthSelect } from '../../components/fees/HostelMonthSelect';
+import { HostelAllocationLines, HostelAllocationsEditor, type HostelDraft } from '../../components/fees/HostelAllocationsEditor';
+import { HostelPaymentCoverage } from '../../components/fees/HostelPaymentCoverage';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -37,6 +38,10 @@ import type { FeeReceiptStatus, FeeType, StudentFeeReceipt } from '../../types';
 import { formatINR, formatISTShort, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
 import { compressReceiptImageToWebp } from '../../utils/image';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
+import { parseHostelAllocations } from '../../../shared/hostelFees';
+import { downloadOfficialFeeReceipt } from '../../utils/officialFeeReceipt';
+
+type ReceiptUpload = Parameters<typeof api.uploadFeeReceipt>[0];
 
 const ALLOWED_MIME = new Set([
   'image/jpeg',
@@ -92,7 +97,8 @@ export function StudentFeePage() {
   const [filterTab, setFilterTab] = useState<'ALL' | FeeType>('ALL');
   const [uploadOpen, setUploadOpen] = useState(false);
   const [feeType, setFeeType] = useState<FeeType>('COLLEGE');
-  const [hostelMonth, setHostelMonth] = useState(currentMonth);
+  const [hostelDraft, setHostelDraft] = useState<HostelDraft>([]);
+  const [queuedReceipts, setQueuedReceipts] = useState<ReceiptUpload[]>([]);
   const [paymentDate, setPaymentDate] = useState(todayIST);
   const [paidAmount, setPaidAmount] = useState('');
   const [studentComment, setStudentComment] = useState('');
@@ -113,7 +119,8 @@ export function StudentFeePage() {
 
   const openUploadModal = (initialType: FeeType = 'COLLEGE') => {
     setFeeType(initialType);
-    setHostelMonth(currentMonth);
+    setHostelDraft([]);
+    setQueuedReceipts([]);
     setPaymentDate(todayIST);
     setPaidAmount('');
     setStudentComment('');
@@ -177,36 +184,61 @@ export function StudentFeePage() {
     }
   };
 
+  function prepareReceipt(): ReceiptUpload {
+    const amount = parseFeeAmount(paidAmount);
+    if (!(amount > 0)) {
+      throw new Error('Enter a paid amount greater than zero, with up to two decimal places.');
+    }
+    if (!file) {
+      throw new Error('Please attach your fee receipt image or PDF.');
+    }
+    return {
+      feeType,
+      hostelAllocations: feeType === 'HOSTEL' ? parseHostelAllocations(hostelDraft, amount) : undefined,
+      paymentDate: paymentDate || undefined,
+      paidAmount: amount,
+      studentComment: studentComment.trim() || undefined,
+      file,
+      submissionId: crypto.randomUUID(),
+    };
+  }
+
+  function clearReceiptDraft() {
+    setFile(null);
+    setPaidAmount('');
+    setStudentComment('');
+    setHostelDraft([]);
+  }
+
+  function queueReceipt() {
+    try {
+      if (queuedReceipts.length >= 9) throw new Error('Upload these receipts before adding more.');
+      const next = prepareReceipt();
+      setQueuedReceipts((previous) => [...previous, next]);
+      clearReceiptDraft();
+      setUploadError('');
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Could not add receipt.');
+    }
+  }
+
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setUploadError('');
-    const amount = parseFeeAmount(paidAmount);
-    if (!(amount > 0)) {
-      setUploadError('Enter a paid amount greater than zero, with up to two decimal places.');
-      return;
-    }
-    if (!file) {
-      setUploadError('Please attach your fee receipt image or PDF.');
-      return;
-    }
-    if (feeType === 'HOSTEL' && !/^\d{4}-\d{2}$/.test(hostelMonth)) {
-      setUploadError('Please choose the Hostel fee month.');
-      return;
-    }
-
-    setUploading(true);
+    let remaining = [...queuedReceipts];
+    let completed = 0;
     try {
-      await api.uploadFeeReceipt({
-        feeType,
-        hostelMonth: feeType === 'HOSTEL' ? hostelMonth : undefined,
-        paymentDate: paymentDate || undefined,
-        paidAmount: amount,
-        studentComment: studentComment.trim() || undefined,
-        file,
-      });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.myFees });
-      void queryClient.invalidateQueries({ queryKey: ['fees'] });
-      showToast('Fee receipt uploaded. Pending admin verification.');
+      if (!remaining.length || file || paidAmount || hostelDraft.length || studentComment) remaining.push(prepareReceipt());
+      clearReceiptDraft();
+      setQueuedReceipts(remaining);
+      setUploading(true);
+      while (remaining.length > 0) {
+        await api.uploadFeeReceipt(remaining[0]);
+        completed++;
+        remaining = remaining.slice(1);
+        setQueuedReceipts(remaining);
+      }
+      showToast(`${completed} ${completed === 1 ? 'receipt' : 'receipts'} uploaded for verification.`);
       setUploadOpen(false);
     } catch (err) {
       setUploadError(
@@ -214,6 +246,10 @@ export function StudentFeePage() {
       );
     } finally {
       setUploading(false);
+      if (completed) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.myFees });
+        void queryClient.invalidateQueries({ queryKey: ['fees'] });
+      }
     }
   };
 
@@ -304,7 +340,7 @@ export function StudentFeePage() {
               <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    Hostel Fee (Monthly)
+                  Hostel Payments
                   </p>
                   {data.hostelSummary.monthlyFee !== null && (
                     <Badge tone="slate">
@@ -316,10 +352,13 @@ export function StudentFeePage() {
                   Verified Paid: {formatINR(data.hostelSummary.paidTotal)}
                 </p>
                 <p className="text-xs text-slate-500">
-                  Select each month when uploading hostel payment receipts.
+                  Upload a receipt for accommodation, food, or both.
                 </p>
               </div>
             </div>
+            {data.hostelSummary.rates && (
+              <HostelPaymentCoverage receipts={data.items} rates={data.hostelSummary.rates} currentMonth={currentMonth} />
+            )}
 
             <Button
               variant="primary"
@@ -387,7 +426,7 @@ export function StudentFeePage() {
                           <Badge tone={r.feeType === 'COLLEGE' ? 'teal' : 'sky'}>
                             {r.feeType === 'COLLEGE' ? 'College Fee' : 'Hostel Fee'}
                           </Badge>
-                          {r.feeType === 'HOSTEL' && r.hostelMonth && (
+                          {r.feeType === 'HOSTEL' && r.hostelMonth && !r.hostelAllocations?.length && (
                             <Badge tone="slate">{formatMonthYYYYMM(r.hostelMonth)}</Badge>
                           )}
                           <FeeStatusBadge status={r.status} />
@@ -424,7 +463,7 @@ export function StudentFeePage() {
                           <Download className="h-3.5 w-3.5" />
                           <span className="hidden sm:inline">Download</span>
                         </a>
-                        {r.status !== 'RECEIVED' && (
+                        {(r.canRemoveSubmission ?? r.status !== 'RECEIVED') && (
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(r)}
@@ -436,6 +475,16 @@ export function StudentFeePage() {
                         )}
                       </div>
                     </div>
+                    <HostelAllocationLines allocations={r.hostelAllocations} />
+                    {r.officialReceiptNumber && r.status === 'RECEIVED' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-50 px-3 py-2 text-sm">
+                        <span>Official receipt <strong>#{r.officialReceiptNumber}</strong>{r.receivedDate && ` · ${r.receivedDate}`}</span>
+                        <Button size="sm" variant="outline" onClick={() => void downloadOfficialFeeReceipt(r.id)
+                          .catch((error) => showToast(error instanceof Error ? error.message : 'Could not download the official receipt.', 'error'))}>
+                          Download Official PDF
+                        </Button>
+                      </div>
+                    )}
 
                     {r.paidAmount != null && (
                       <p className="text-xs font-medium text-slate-700">Amount you entered: {formatINR(r.paidAmount)}</p>
@@ -492,6 +541,20 @@ export function StudentFeePage() {
               {uploadError}
             </div>
           )}
+          {queuedReceipts.length > 0 && (
+            <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 px-3">
+              {queuedReceipts.map((receipt) => (
+                <li key={receipt.submissionId} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <div>
+                    <p>{receipt.file.name} · {formatINR(receipt.paidAmount)}</p>
+                    <HostelAllocationLines allocations={receipt.hostelAllocations} />
+                  </div>
+                  <Button type="button" size="sm" variant="outline" disabled={uploading}
+                    onClick={() => setQueuedReceipts((previous) => previous.filter((item) => item !== receipt))}>Remove</Button>
+                </li>
+              ))}
+            </ul>
+          )}
 
           <div>
             <label className="mb-1.5 block text-sm font-medium text-slate-700">
@@ -521,15 +584,11 @@ export function StudentFeePage() {
           </div>
 
           {feeType === 'HOSTEL' && (
-            <fieldset>
-              <legend className="mb-1 text-sm font-medium text-slate-700">Hostel fee period</legend>
-              <HostelMonthSelect value={hostelMonth} onChange={setHostelMonth}
-                currentYear={currentMonth.slice(0, 4)} disabled={uploading} />
-              <p className="mt-1 text-xs text-slate-500">Choose the month the payment covers.</p>
-            </fieldset>
+            <HostelAllocationsEditor value={hostelDraft} onChange={setHostelDraft} month={currentMonth}
+              rates={data?.hostelSummary.rates} disabled={uploading} />
           )}
 
-          <Input label="Amount Paid (₹)" type="number" min="0.01" step="0.01" required
+          <Input label="Amount Paid (₹)" type="number" min="0.01" step="0.01" required={!queuedReceipts.length || Boolean(file)}
             value={paidAmount} onChange={(event) => setPaidAmount(event.target.value)} />
 
           <div>
@@ -605,8 +664,11 @@ export function StudentFeePage() {
             <Button type="button" variant="outline" onClick={() => setUploadOpen(false)} disabled={uploading}>
               Cancel
             </Button>
+            <Button type="button" variant="outline" onClick={queueReceipt} disabled={uploading || compressing || !file}>
+              Add Another Receipt
+            </Button>
             <Button type="submit" loading={uploading} disabled={compressing}>
-              Upload Receipt
+              {queuedReceipts.length ? 'Upload Receipts' : 'Upload Receipt'}
             </Button>
           </div>
         </form>

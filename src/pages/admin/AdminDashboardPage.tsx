@@ -34,6 +34,9 @@ export function AdminDashboardPage() {
   const notificationsEnabled = isNotificationsEnabledForRole(modulesQuery.data, 'ADMIN');
   const feeManagementEnabled = modulesQuery.data?.feeManagementEnabled === true;
   const hostelMonth = getISTDateKey(new Date().toISOString()).slice(0, 7);
+  const [hostelYear, hostelMonthNumber] = hostelMonth.split('-').map(Number);
+  const hostelStart = `${hostelMonth}-01`;
+  const hostelEnd = `${hostelMonth}-${new Date(Date.UTC(hostelYear, hostelMonthNumber, 0)).getUTCDate()}`;
 
   const statsQuery = useQuery({
     queryKey: queryKeys.adminStats,
@@ -53,7 +56,7 @@ export function AdminDashboardPage() {
   });
   const hostelFees = useQuery({
     queryKey: queryKeys.adminFeeSummary('HOSTEL', hostelMonth),
-    queryFn: () => api.getAdminFeeSummary({ feeType: 'HOSTEL', hostelMonth }),
+    queryFn: () => api.getAdminFeeSummary({ feeType: 'HOSTEL', startDate: hostelStart, endDate: hostelEnd }),
     enabled: feeManagementEnabled,
   });
 
@@ -106,7 +109,7 @@ export function AdminDashboardPage() {
               <StatCard label={`Hostel Fee Collected · ${formatMonthYYYYMM(hostelMonth)}`}
                 value={hostelFees.data ? formatINR(hostelFees.data.totalReceivedAmount) : '–'}
                 icon={<IndianRupee className="h-5 w-5 text-emerald-700" />}
-                onClick={() => navigate(`/admin/fees?feeType=HOSTEL&status=RECEIVED&hostelMonth=${hostelMonth}`)} />
+                onClick={() => navigate(`/admin/fees?feeType=HOSTEL&status=RECEIVED&startDate=${hostelStart}&endDate=${hostelEnd}`)} />
             </div>
             {(collegeFees.isError || hostelFees.isError) && <ErrorBanner message="Could not load fee totals."
               onRetry={() => { void collegeFees.refetch(); void hostelFees.refetch(); }} />}

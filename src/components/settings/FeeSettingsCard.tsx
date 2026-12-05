@@ -6,7 +6,9 @@ import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import type { FeeType } from '../../types';
+import { DEFAULT_RECEIPT_START, parseReceiptNumber, type HostelComponent } from '../../../shared/hostelFees';
 import { Button } from '../ui/Button';
+import { Input } from '../ui/Input';
 import { ErrorBanner, LoadingSkeleton } from '../ui/States';
 
 const YEARS = [1, 2, 3, 4] as const;
@@ -34,21 +36,25 @@ export function FeeSettingsCard() {
 
   const [collegeDraft, setCollegeDraft] = useState<FeeDraftMap>({ 1: '', 2: '', 3: '', 4: '' });
   const [hostelDraft, setHostelDraft] = useState<FeeDraftMap>({ 1: '', 2: '', 3: '', 4: '' });
+  const [foodDraft, setFoodDraft] = useState<FeeDraftMap>(toDraftMap());
+  const [receiptStart, setReceiptStart] = useState(String(DEFAULT_RECEIPT_START));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!targetsQuery.data) return;
     setCollegeDraft(toDraftMap(targetsQuery.data.college));
-    setHostelDraft(toDraftMap(targetsQuery.data.hostel));
+    setHostelDraft(toDraftMap(targetsQuery.data.accommodation));
+    setFoodDraft(toDraftMap(targetsQuery.data.food));
+    setReceiptStart(String(targetsQuery.data.receiptStart));
   }, [targetsQuery.data]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetsQuery.data) return;
 
-    const updates: Array<{ feeType: FeeType; year: number; totalFee: number | null }> = [];
+    const updates: Array<{ feeType: FeeType | HostelComponent; year: number; totalFee: number | null }> = [];
     const checkDraft = (
-      feeType: FeeType,
+      feeType: FeeType | HostelComponent,
       draft: FeeDraftMap,
       initial: Record<number, number | null>
     ): boolean => {
@@ -57,7 +63,7 @@ export function FeeSettingsCard() {
         const parsed = raw === '' ? null : Number(raw);
         if (parsed !== null && (!Number.isFinite(parsed) || parsed < 0)) {
           showToast(
-            `Enter a valid non-negative amount for ${feeType === 'COLLEGE' ? 'College' : 'Hostel'} Year ${yr}.`,
+            `Enter a valid non-negative amount for ${feeType.toLowerCase()} in Year ${yr}.`,
             'error'
           );
           return false;
@@ -72,9 +78,16 @@ export function FeeSettingsCard() {
     };
 
     if (!checkDraft('COLLEGE', collegeDraft, targetsQuery.data.college)) return;
-    if (!checkDraft('HOSTEL', hostelDraft, targetsQuery.data.hostel)) return;
+    if (!checkDraft('ACCOMMODATION', hostelDraft, targetsQuery.data.accommodation)) return;
+    if (!checkDraft('FOOD', foodDraft, targetsQuery.data.food)) return;
+    const start = parseReceiptNumber(receiptStart);
+    if (!Number.isFinite(start)) {
+      showToast('Enter a starting receipt number from 1 to 999999999.', 'error');
+      return;
+    }
+    const startChanged = start !== targetsQuery.data.receiptStart;
 
-    if (updates.length === 0) {
+    if (updates.length === 0 && !startChanged) {
       showToast('No fee target changes to save.', 'info');
       return;
     }
@@ -89,6 +102,7 @@ export function FeeSettingsCard() {
           totalFee: u.totalFee,
         });
       }
+      if (startChanged) await api.updateReceiptNumberStart(start);
       void queryClient.invalidateQueries({ queryKey: queryKeys.feeTargets });
       void queryClient.invalidateQueries({ queryKey: ['fees'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
@@ -127,8 +141,7 @@ export function FeeSettingsCard() {
           <div>
             <p className="text-sm font-bold text-slate-900">College &amp; Hostel Fee Targets</p>
             <p className="mt-0.5 text-xs text-slate-500">
-              Default annual College fee and monthly Hostel fee by BSc Nursing year. Used to
-              auto-calculate remaining balance when verifying student receipts.
+              Set the annual college fee and separate monthly accommodation and food rates by BSc Nursing year.
             </p>
           </div>
         </div>
@@ -142,7 +155,7 @@ export function FeeSettingsCard() {
         </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {/* College Fee Setting */}
         <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
           <p className="text-xs font-bold uppercase tracking-wider text-teal-800">
@@ -177,7 +190,7 @@ export function FeeSettingsCard() {
         {/* Hostel Fee Setting */}
         <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
           <p className="text-xs font-bold uppercase tracking-wider text-sky-800">
-            Hostel Fee Setting (Monthly ₹)
+            Accommodation (Monthly ₹)
           </p>
           <div className="grid grid-cols-2 gap-2.5">
             {YEARS.map((yr) => (
@@ -204,6 +217,19 @@ export function FeeSettingsCard() {
             ))}
           </div>
         </div>
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+          <p className="text-xs font-bold uppercase tracking-wider text-sky-800">Food (Monthly ₹)</p>
+          <div className="grid grid-cols-2 gap-2.5">
+            {YEARS.map((yr) => <Input key={yr} label={`BSc Year ${yr}`} type="number" min={0} step="0.01"
+              value={foodDraft[yr]} onChange={(event) => setFoodDraft((previous) => ({ ...previous, [yr]: event.target.value }))} />)}
+          </div>
+        </div>
+      </div>
+
+      <div className="max-w-sm">
+        <Input label="Starting Official Receipt Number" type="text" inputMode="numeric" pattern="[0-9]+" maxLength={9}
+          required value={receiptStart} onChange={(event) => setReceiptStart(event.target.value)}
+          hint={`Next automatic number: ${targetsQuery.data?.nextReceiptNumber ?? DEFAULT_RECEIPT_START}. Issued numbers are never reused.`} />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">

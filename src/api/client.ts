@@ -1,4 +1,5 @@
 import * as mock from '../mock/store';
+import type { HostelAllocation, HostelComponent } from '../../shared/hostelFees';
 import type {
   AdminActionLog,
   AdminAttendanceExportResponse,
@@ -16,6 +17,7 @@ import type {
   Exam,
   FeeReceiptStatus,
   FeeType,
+  FeeTargetSettings,
   HolidayCategory,
   HolidayListResponse,
   LeaveBalance,
@@ -1025,6 +1027,13 @@ export const api = {
         }),
 
   // Student Fee Receipts & Admin Fee Management
+  getOfficialFeeReceipt: (id: string) =>
+    USE_MOCK
+      ? runMock(() => mock.apiGetOfficialFeeReceipt(id))
+      : http<{ receipt: StudentFeeReceipt; student: { name: string; rollNumber: string } }>(
+        `/api/v1/fees/receipts/${encodeURIComponent(id)}/official`
+      ),
+
   getMyFees: (): Promise<StudentFeesResponse> =>
     USE_MOCK
       ? runMock(() => mock.apiGetMyFees())
@@ -1033,6 +1042,8 @@ export const api = {
   uploadFeeReceipt: async (input: {
     feeType: FeeType;
     hostelMonth?: string;
+    hostelAllocations?: HostelAllocation[];
+    submissionId?: string;
     paymentDate?: string;
     paidAmount: number;
     studentComment?: string;
@@ -1049,6 +1060,8 @@ export const api = {
     const form = new FormData();
     form.set('feeType', input.feeType);
     if (input.hostelMonth) form.set('hostelMonth', input.hostelMonth);
+    if (input.hostelAllocations) form.set('hostelAllocations', JSON.stringify(input.hostelAllocations));
+    if (input.submissionId) form.set('submissionId', input.submissionId);
     if (input.paymentDate) form.set('paymentDate', input.paymentDate);
     form.set('paidAmount', String(input.paidAmount));
     if (input.studentComment?.trim()) form.set('studentComment', input.studentComment.trim());
@@ -1071,6 +1084,8 @@ export const api = {
         body: JSON.stringify({
           feeType: input.feeType,
           hostelMonth: input.hostelMonth,
+          hostelAllocations: input.hostelAllocations,
+          submissionId: input.submissionId,
           paymentDate: input.paymentDate,
           paidAmount: input.paidAmount,
           studentComment: input.studentComment?.trim() || undefined,
@@ -1104,6 +1119,9 @@ export const api = {
       balanceAmount?: number | null;
       receivedDate?: string | null;
       adminComment?: string | null;
+      officialReceiptNumber?: string;
+      hostelAllocations?: HostelAllocation[];
+      expectedUpdatedAt?: string;
     }
   ): Promise<StudentFeeReceipt> =>
     USE_MOCK
@@ -1113,19 +1131,19 @@ export const api = {
           body: JSON.stringify(input),
         }),
 
-  getFeeTargets: (): Promise<{
-    college: Record<number, number | null>;
-    hostel: Record<number, number | null>;
-  }> =>
+  getFeeTargets: (): Promise<FeeTargetSettings> =>
     USE_MOCK
       ? runMock(() => mock.apiGetFeeTargets())
-      : http<{ college: Record<number, number | null>; hostel: Record<number, number | null> }>(
-          '/api/v1/admin/fees/targets'
-        ),
+      : http<FeeTargetSettings>('/api/v1/admin/fees/targets'),
+
+  updateReceiptNumberStart: (start: number): Promise<{ ok: boolean }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateReceiptNumberStart(start))
+      : http('/api/v1/admin/fees/receipt-number', { method: 'PUT', body: JSON.stringify({ start }) }),
 
   updateFeeTarget: (input: {
     scope: 'year' | 'student';
-    feeType: FeeType;
+    feeType: FeeType | HostelComponent;
     year?: number;
     studentId?: string;
     totalFee: number | null;
