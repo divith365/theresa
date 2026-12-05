@@ -13,15 +13,72 @@ import { ErrorBanner, LoadingSkeleton } from '../ui/States';
 
 const YEARS = [1, 2, 3, 4] as const;
 
-type FeeDraftMap = Record<number, string>;
+type FeeYear = typeof YEARS[number];
+type FeeDraft = {
+  values: Record<FeeYear, string>;
+  followingYearOne: FeeYear[];
+};
 
-function toDraftMap(src?: Record<number, number | null>): FeeDraftMap {
-  const out: FeeDraftMap = { 1: '', 2: '', 3: '', 4: '' };
-  for (const yr of YEARS) {
-    const val = src?.[yr];
-    out[yr] = val !== null && val !== undefined ? String(val) : '';
+function toDraft(src?: Record<number, number | null>): FeeDraft {
+  const values = { 1: '', 2: '', 3: '', 4: '' };
+  for (const year of YEARS) {
+    const amount = src?.[year];
+    if (amount != null) values[year] = String(amount);
   }
-  return out;
+  return { values, followingYearOne: YEARS.filter((year) => year !== 1 && !values[year]) };
+}
+
+function updateDraft(draft: FeeDraft, year: FeeYear, value: string): FeeDraft {
+  const values = { ...draft.values, [year]: value };
+  if (year !== 1) {
+    return { values, followingYearOne: draft.followingYearOne.filter((entry) => entry !== year) };
+  }
+  for (const entry of draft.followingYearOne) values[entry] = value;
+  return { ...draft, values };
+}
+
+function copyYearOne(draft: FeeDraft): FeeDraft {
+  const followingYearOne = YEARS.filter((year) => year !== 1);
+  return updateDraft({ ...draft, followingYearOne }, 1, draft.values[1]);
+}
+
+function FeeRateFields({ id, title, draft, saving, onChange }: {
+  id: string;
+  title: string;
+  draft: FeeDraft;
+  saving: boolean;
+  onChange: React.Dispatch<React.SetStateAction<FeeDraft>>;
+}) {
+  const canCopy = draft.values[1] !== '' && YEARS.some((year) => draft.values[year] !== draft.values[1]);
+  return (
+    <fieldset disabled={saving} aria-labelledby={`${id}-heading`}
+      className="min-w-0 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+      <div className="flex min-h-8 flex-wrap items-center justify-between gap-1.5">
+        <h3 id={`${id}-heading`} className={`text-xs font-bold uppercase tracking-wider ${id === 'college' ? 'text-teal-800' : 'text-sky-800'}`}>
+          {title}
+        </h3>
+        <button type="button" onClick={() => onChange(copyYearOne)} disabled={!canCopy}
+          className="rounded-lg px-2 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50 disabled:opacity-50 disabled:hover:bg-transparent">
+          Copy Year 1 to all
+        </button>
+      </div>
+      <div className="grid grid-cols-2 gap-2.5">
+        {YEARS.map((year) => (
+          <div key={year}>
+            <label htmlFor={`fee-${id}-y${year}`} className="mb-1 block text-xs font-semibold text-slate-700">
+              BSc Year {year}
+            </label>
+            <input id={`fee-${id}-y${year}`} type="number" min={0} step="0.01" value={draft.values[year]}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                onChange((previous) => updateDraft(previous, year, value));
+              }}
+              className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 tabular-nums focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100" />
+          </div>
+        ))}
+      </div>
+    </fieldset>
+  );
 }
 
 export function FeeSettingsCard() {
@@ -34,17 +91,17 @@ export function FeeSettingsCard() {
     queryFn: () => api.getFeeTargets(),
   });
 
-  const [collegeDraft, setCollegeDraft] = useState<FeeDraftMap>({ 1: '', 2: '', 3: '', 4: '' });
-  const [hostelDraft, setHostelDraft] = useState<FeeDraftMap>({ 1: '', 2: '', 3: '', 4: '' });
-  const [foodDraft, setFoodDraft] = useState<FeeDraftMap>(toDraftMap());
+  const [collegeDraft, setCollegeDraft] = useState(() => toDraft());
+  const [accommodationDraft, setAccommodationDraft] = useState(() => toDraft());
+  const [foodDraft, setFoodDraft] = useState(() => toDraft());
   const [receiptStart, setReceiptStart] = useState(String(DEFAULT_RECEIPT_START));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!targetsQuery.data) return;
-    setCollegeDraft(toDraftMap(targetsQuery.data.college));
-    setHostelDraft(toDraftMap(targetsQuery.data.accommodation));
-    setFoodDraft(toDraftMap(targetsQuery.data.food));
+    setCollegeDraft(toDraft(targetsQuery.data.college));
+    setAccommodationDraft(toDraft(targetsQuery.data.accommodation));
+    setFoodDraft(toDraft(targetsQuery.data.food));
     setReceiptStart(String(targetsQuery.data.receiptStart));
   }, [targetsQuery.data]);
 
@@ -55,11 +112,11 @@ export function FeeSettingsCard() {
     const updates: Array<{ feeType: FeeType | HostelComponent; year: number; totalFee: number | null }> = [];
     const checkDraft = (
       feeType: FeeType | HostelComponent,
-      draft: FeeDraftMap,
+      draft: FeeDraft,
       initial: Record<number, number | null>
     ): boolean => {
       for (const yr of YEARS) {
-        const raw = draft[yr].trim();
+        const raw = draft.values[yr].trim();
         const parsed = raw === '' ? null : Number(raw);
         if (parsed !== null && (!Number.isFinite(parsed) || parsed < 0)) {
           showToast(
@@ -78,7 +135,7 @@ export function FeeSettingsCard() {
     };
 
     if (!checkDraft('COLLEGE', collegeDraft, targetsQuery.data.college)) return;
-    if (!checkDraft('ACCOMMODATION', hostelDraft, targetsQuery.data.accommodation)) return;
+    if (!checkDraft('ACCOMMODATION', accommodationDraft, targetsQuery.data.accommodation)) return;
     if (!checkDraft('FOOD', foodDraft, targetsQuery.data.food)) return;
     const start = parseReceiptNumber(receiptStart);
     if (!Number.isFinite(start)) {
@@ -141,7 +198,7 @@ export function FeeSettingsCard() {
           <div>
             <p className="text-sm font-bold text-slate-900">College &amp; Hostel Fee Targets</p>
             <p className="mt-0.5 text-xs text-slate-500">
-              Set the annual college fee and separate monthly accommodation and food rates by BSc Nursing year.
+              Enter Year 1 to fill blank years for each fee. You can edit any amount before saving.
             </p>
           </div>
         </div>
@@ -156,74 +213,12 @@ export function FeeSettingsCard() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        {/* College Fee Setting */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
-          <p className="text-xs font-bold uppercase tracking-wider text-teal-800">
-            College Fee Setting (Annual ₹)
-          </p>
-          <div className="grid grid-cols-2 gap-2.5">
-            {YEARS.map((yr) => (
-              <div key={`college-${yr}`}>
-                <label
-                  htmlFor={`fee-college-y${yr}`}
-                  className="mb-1 block text-xs font-semibold text-slate-700"
-                >
-                  BSc Year {yr}
-                </label>
-                <input
-                  id={`fee-college-y${yr}`}
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={collegeDraft[yr]}
-                  onChange={(e) =>
-                    setCollegeDraft((prev) => ({ ...prev, [yr]: e.target.value }))
-                  }
-                  placeholder="e.g., 85000"
-                  className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 tabular-nums placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Hostel Fee Setting */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
-          <p className="text-xs font-bold uppercase tracking-wider text-sky-800">
-            Accommodation (Monthly ₹)
-          </p>
-          <div className="grid grid-cols-2 gap-2.5">
-            {YEARS.map((yr) => (
-              <div key={`hostel-${yr}`}>
-                <label
-                  htmlFor={`fee-hostel-y${yr}`}
-                  className="mb-1 block text-xs font-semibold text-slate-700"
-                >
-                  BSc Year {yr}
-                </label>
-                <input
-                  id={`fee-hostel-y${yr}`}
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={hostelDraft[yr]}
-                  onChange={(e) =>
-                    setHostelDraft((prev) => ({ ...prev, [yr]: e.target.value }))
-                  }
-                  placeholder="e.g., 6500"
-                  className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 tabular-nums placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
-          <p className="text-xs font-bold uppercase tracking-wider text-sky-800">Food (Monthly ₹)</p>
-          <div className="grid grid-cols-2 gap-2.5">
-            {YEARS.map((yr) => <Input key={yr} label={`BSc Year ${yr}`} type="number" min={0} step="0.01"
-              value={foodDraft[yr]} onChange={(event) => setFoodDraft((previous) => ({ ...previous, [yr]: event.target.value }))} />)}
-          </div>
-        </div>
+        <FeeRateFields id="college" title="College Fee Setting (Annual ₹)" draft={collegeDraft}
+          saving={saving} onChange={setCollegeDraft} />
+        <FeeRateFields id="hostel" title="Accommodation (Monthly ₹)" draft={accommodationDraft}
+          saving={saving} onChange={setAccommodationDraft} />
+        <FeeRateFields id="food" title="Food (Monthly ₹)" draft={foodDraft}
+          saving={saving} onChange={setFoodDraft} />
       </div>
 
       <div className="max-w-sm">
