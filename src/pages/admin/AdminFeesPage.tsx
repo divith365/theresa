@@ -22,6 +22,8 @@ export function AdminFeesPage() {
   const [tab, setTab] = useState<Tab>(params.has('studentId') || params.has('q') || params.get('view') === 'passbook' ? 'passbook' : 'payments');
   const [studentId, setStudentId] = useState(params.get('studentId') ?? '');
   const [search, setSearch] = useState(params.get('q') ?? '');
+  const [postingSearch, setPostingSearch] = useState('');
+  const [postingSemester, setPostingSemester] = useState<number | 'ALL'>('ALL');
   const [selected, setSelected] = useState<string[]>([]);
   const [account, setAccount] = useState<FeeAccount>('COLLEGE');
   const [kind, setKind] = useState<PassbookPostingKind>('BILL');
@@ -49,8 +51,12 @@ export function AdminFeesPage() {
   const students = roster.data ?? [];
   const q = search.trim().toLowerCase();
   const matches = students.filter((student) => !q || (student.name + ' ' + student.rollNumber + ' semester ' + student.semester).toLowerCase().includes(q));
-  const activeIds = new Set(students.map((student) => student.id));
-  const activeSelection = selected.filter((id) => activeIds.has(id));
+  const cohort = students.filter((student) => postingSemester === 'ALL' || student.semester === postingSemester);
+  const postingQuery = postingSearch.trim().toLowerCase();
+  const visibleCohort = cohort.filter((student) => !postingQuery ||
+    [student.name, student.rollNumber, student.registrationNumber].some((value) => value?.toLowerCase().includes(postingQuery)));
+  const selectedIds = new Set(selected);
+  const activeSelection = cohort.filter((student) => selectedIds.has(student.id)).map((student) => student.id);
   const postingIds = new Set(posting?.studentIds);
   const selectionNames = students.filter((student) => postingIds.has(student.id));
   const reviewNeedsAccount = payment && !payment.account && !payment.hostelAllocations?.length;
@@ -63,8 +69,13 @@ export function AdminFeesPage() {
 
   function preparePosting(event: FormEvent) {
     event.preventDefault();
+    if (!activeSelection.length) return;
     setError('');
-    setPosting({ operationId: crypto.randomUUID(), account, kind, amount, reason: reason.trim(), period, studentIds: activeSelection });
+    setPosting({
+      operationId: crypto.randomUUID(), account, kind, amount, reason: reason.trim(), period,
+      semester: postingSemester === 'ALL' ? undefined : postingSemester,
+      studentIds: activeSelection,
+    });
   }
 
   async function post() {
@@ -76,6 +87,7 @@ export function AdminFeesPage() {
       const skipped = result.selected - result.posted;
       showToast(`Posted ${result.posted} of ${result.selected} entries.${skipped ? ' Already posted entries were skipped.' : ''}`);
       setPosting(null);
+      setSelected([]);
       await client.invalidateQueries({ queryKey: ['fees'] });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not post the entries.');
@@ -149,7 +161,7 @@ export function AdminFeesPage() {
         )}
         {showRoster && roster.isError && <ErrorBanner message="Could not load the student list." onRetry={() => void roster.refetch()} />}
         {showRoster && roster.isPending && <LoadingSkeleton />}
-        {showRoster && roster.isSuccess && <Input label="Find students" value={search} onChange={(event) => setSearch(event.target.value)} />}
+        {tab === 'passbook' && roster.isSuccess && <Input label="Find students" value={search} onChange={(event) => setSearch(event.target.value)} />}
         {tab === 'reports' && <PassbookReports onOpenStudent={(id) => { setSearch(''); setStudentId(id); setTab('passbook'); }} />}
         {tab === 'passbook' && (
           <section className="space-y-3">
@@ -172,7 +184,7 @@ export function AdminFeesPage() {
               </Select>
               <Select label="Entry type" value={kind} onChange={(event) => setKind(event.target.value as PassbookPostingKind)}>
                 <option value="BILL">Scheduled fee charge</option><option value="CHARGE">Other charge</option>
-                <option value="CREDIT">Credit or waive a charge</option><option value="REFUND">Record refund paid</option>
+                <option value="CREDIT">Credit adjustment or waiver</option><option value="REFUND">Record refund paid</option>
               </Select>
               {kind === 'BILL' && <Input label={account === 'FOOD' ? 'Billing month' : 'Billing cycle'} required
                 type={account === 'FOOD' ? 'month' : 'text'} maxLength={30} placeholder={account === 'FOOD' ? undefined : '2026-27'}
@@ -181,22 +193,37 @@ export function AdminFeesPage() {
                 onChange={(event) => setAmount(event.target.value)} />
               <Input label="Reason" value={reason} required maxLength={200} onChange={(event) => setReason(event.target.value)} />
             </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Select label="Semester" value={postingSemester} onChange={(event) => {
+                setPostingSemester(event.target.value === 'ALL' ? 'ALL' : Number(event.target.value));
+                setSelected([]);
+                setPostingSearch('');
+              }}>
+                <option value="ALL">All semesters</option>
+                {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) =>
+                  <option key={semester} value={semester}>Semester {semester}</option>)}
+              </Select>
+              <Input label="Find students" value={postingSearch} onChange={(event) => setPostingSearch(event.target.value)} />
+            </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" size="sm" variant="outline" disabled={!matches.length}
-                onClick={() => setSelected([...new Set([...selected, ...matches.map((student) => student.id)])])}>
-                {q ? 'Select matching students' : 'Select all active students'}
+              <Button type="button" size="sm" variant="outline" disabled={!visibleCohort.length}
+                onClick={() => setSelected((current) => [...new Set([...current, ...visibleCohort.map((student) => student.id)])])}>
+                {postingQuery ? 'Select matching students' : postingSemester === 'ALL'
+                  ? 'Select all active students' : `Select all in Semester ${postingSemester}`}
               </Button>
               <Button type="button" size="sm" variant="outline" disabled={!selected.length}
                 onClick={() => setSelected([])}>Clear selection</Button>
               <span className="text-sm">{activeSelection.length} selected</span>
             </div>
             <div className="max-h-60 divide-y divide-slate-100 overflow-auto rounded-lg border border-slate-200">
-              {matches.map((student) => <label key={student.id} className="flex items-center gap-2 p-2 text-sm">
-                <input type="checkbox" checked={selected.includes(student.id)} onChange={(event) =>
+              {visibleCohort.map((student) => <label key={student.id} className="flex items-center gap-2 p-2 text-sm">
+                <input type="checkbox" checked={selectedIds.has(student.id)} onChange={(event) =>
                   setSelected(event.target.checked ? [...selected, student.id] : selected.filter((id) => id !== student.id))} />
                 {student.rollNumber} · {student.name} · Sem {student.semester}
               </label>)}
-              {!matches.length && <p className="p-2 text-sm text-slate-600">No students match your search.</p>}
+              {!visibleCohort.length && <p className="p-2 text-sm text-slate-600">
+                {postingQuery ? 'No students match your search.' : 'No active students in this selection.'}
+              </p>}
             </div>
             {account !== 'COLLEGE' && <p className="text-sm text-slate-600">Select the students who should receive this hostel entry.</p>}
             <Button type="submit" disabled={!activeSelection.length}>Review Posting</Button>
@@ -208,9 +235,9 @@ export function AdminFeesPage() {
           <p className="text-sm">{FEE_ACCOUNT_LABELS[posting.account]} · {formatINR(parseFeeAmount(posting.amount))} per student
             {posting.period && posting.kind === 'BILL' && ` · ${posting.period}`}</p>
           <p className="text-sm font-semibold">{posting.kind === 'CREDIT' ? 'Credit' : posting.kind === 'REFUND' ? 'Refund paid' : 'Charge'} · {posting.reason}</p>
-          <p className="text-sm">{posting.studentIds.length} selected · {formatINR(parseFeeAmount(posting.amount) * posting.studentIds.length)} before skips</p>
+          <p className="text-sm">{posting.semester && `Semester ${posting.semester} · `}{posting.studentIds.length} selected · {formatINR(parseFeeAmount(posting.amount) * posting.studentIds.length)} before skips</p>
           <ul className="max-h-40 list-inside list-disc overflow-auto text-sm">
-            {selectionNames.map((student) => <li key={student.id}>{student.rollNumber} · {student.name}</li>)}
+            {selectionNames.map((student) => <li key={student.id}>{student.rollNumber} · {student.name} · Sem {student.semester}</li>)}
           </ul>
           {posting.kind === 'BILL' && <p className="text-sm text-slate-600">Charges already posted for this account and period will be skipped.</p>}
           {posting.kind === 'REFUND' && <p className="text-sm text-slate-600">Record this only after sending the refund. Every selected account needs sufficient advance credit.</p>}

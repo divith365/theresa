@@ -4009,12 +4009,19 @@ export async function apiPostPassbookEntries(input: PassbookPosting) {
   const selected = [...new Set(input.studentIds)];
   const postings = loadMockPostings();
   const period = input.kind === 'BILL' ? input.period?.trim().toUpperCase() ?? null : null;
+  const semester = input.semester;
+  if (semester !== undefined && (!Number.isInteger(semester) || semester < 1 || semester > 8)) {
+    throw new ApiError(400, 'Choose a valid semester.');
+  }
   if (!(amount > 0) || amount > 100_000_000 || !input.reason.trim() || input.reason.trim().length > 200) throw new ApiError(400, 'Enter a valid amount and reason.');
   if (input.kind === 'BILL' && (!period || !(input.account === 'FOOD' ? /^\d{4}-(0[1-9]|1[0-2])$/.test(period) : /^[A-Z0-9][A-Z0-9-]{0,29}$/.test(period)))) {
     throw new ApiError(400, 'Enter a valid billing period.');
   }
-  if (!selected.length || selected.some((id) => !db.students.some((student) => student.id === id && student.isActive))) {
-    throw new ApiError(409, 'Select active students.');
+  const eligible = new Set(db.students.filter((student) => student.isActive &&
+    (semester === undefined || student.semester === semester)).map((student) => student.id));
+  if (!selected.length || selected.some((id) => !eligible.has(id))) {
+    throw new ApiError(409, semester === undefined ? 'Select active students.'
+      : 'A selected student became inactive or changed semester. Refresh the list and try again.');
   }
   const targets = selected.filter((studentId) => !postings.some((entry) => entry.studentId === studentId &&
     (entry.operationId === input.operationId || (input.kind === 'BILL' && entry.kind === 'BILL' && entry.account === input.account && entry.period === period))));

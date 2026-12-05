@@ -53,6 +53,7 @@ export interface PassbookPosting {
   amount: string;
   reason: string;
   period?: string;
+  semester?: number;
   studentIds: string[];
 }
 

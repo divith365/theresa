@@ -80,11 +80,15 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
 
   const body = await readJson<Record<string, unknown>>(request);
   const { account, kind, operationId } = body;
+  const semester = body.semester ?? null;
   const amount = parseFeeAmount(body.amount);
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
   const period = kind === 'BILL' && typeof body.period === 'string' ? body.period.trim() : null;
   if (!isFeeAccount(account) || (kind !== 'BILL' && kind !== 'CHARGE' && kind !== 'CREDIT' && kind !== 'REFUND')) {
     throw new HttpError(400, 'Choose a fee account and entry type.');
+  }
+  if (semester !== null && (typeof semester !== 'number' || !Number.isInteger(semester) || semester < 1 || semester > 8)) {
+    throw new HttpError(400, 'Choose a valid semester.');
   }
   if (!(amount > 0) || amount > 100_000_000 || !reason || reason.length > 200) {
     throw new HttpError(400, 'Enter a positive amount up to ₹10 crore and a reason of 1 to 200 characters.');
@@ -106,6 +110,7 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
     `WITH selected AS (SELECT value AS id FROM json_each(?)),
      eligible AS (
        SELECT s.id ${ACTIVE_STUDENTS} JOIN selected sel ON sel.id = s.id
+       WHERE (? IS NULL OR s.semester = ?)
      ), new_students AS (
        SELECT id FROM eligible e WHERE NOT EXISTS (
          SELECT 1 FROM fee_passbook_postings p WHERE p.student_id = e.id AND p.operation_id = ?
@@ -120,16 +125,21 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
          ), 0) > -?
        ))
      ON CONFLICT DO NOTHING`
-  ).bind(JSON.stringify(studentIds), operationId, operationId, account, kind, amountPaise,
+  ).bind(JSON.stringify(studentIds), semester, semester, operationId, operationId, account, kind, amountPaise,
     period?.toUpperCase() ?? null, reason, new Date().toISOString(), adminId, kind, account, amountPaise).run();
 
   if (!result.meta.changes) {
     const prior = await db.prepare('SELECT COUNT(*) AS total FROM fee_passbook_postings WHERE operation_id = ?')
       .bind(operationId).first<{ total: number }>();
     if (!prior?.total) {
-      const eligible = await db.prepare(`SELECT COUNT(*) AS total ${ACTIVE_STUDENTS} JOIN json_each(?) j ON j.value = s.id`)
-        .bind(JSON.stringify(studentIds)).first<{ total: number }>();
-      if (eligible?.total !== studentIds.length) throw new HttpError(409, 'The selection includes a student who is inactive. Refresh the list and try again.');
+      const eligible = await db.prepare(`SELECT COUNT(*) AS total ${ACTIVE_STUDENTS} JOIN json_each(?) j ON j.value = s.id
+        WHERE (? IS NULL OR s.semester = ?)`)
+        .bind(JSON.stringify(studentIds), semester, semester).first<{ total: number }>();
+      if (eligible?.total !== studentIds.length) {
+        throw new HttpError(409, semester === null
+          ? 'The selection includes a student who is inactive. Refresh the list and try again.'
+          : 'A selected student became inactive or changed semester. Refresh the list and try again.');
+      }
       if (kind === 'REFUND') throw new HttpError(409, 'Every selected student needs enough advance credit in this account for the refund.');
     }
   }
