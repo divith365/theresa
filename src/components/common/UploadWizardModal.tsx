@@ -9,7 +9,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys, useExamsAndSubjects } from '../../api/hooks';
+import { queryKeys, useExamsAndSubjects, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import type {
   BulkConfirmResult,
@@ -47,6 +47,8 @@ export function UploadWizardModal({
 }: UploadWizardModalProps) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const modules = useModuleSettings();
+  const activeSemesters = modules.data?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const { data: meta } = useExamsAndSubjects(1);
@@ -62,7 +64,7 @@ export function UploadWizardModal({
 
   useEffect(() => {
     if (open) {
-      setYear(defaultSemester);
+      setYear(activeSemesters.includes(defaultSemester) ? defaultSemester : activeSemesters[0] ?? 1);
       setExamId(defaultExamId ?? meta?.exams[0]?.id ?? 'exam-ia1');
       setFileError('');
       setTeacherPreview(null);
@@ -71,7 +73,7 @@ export function UploadWizardModal({
       setResult(null);
       if (fileRef.current) fileRef.current.value = '';
     }
-  }, [open, defaultExamId, defaultSemester, meta?.exams]);
+  }, [open, defaultExamId, defaultSemester, meta?.exams, modules.data?.activeSemesters]);
 
   const title =
     type === 'TEACHERS'
@@ -242,7 +244,7 @@ export function UploadWizardModal({
                 value={year}
                 onChange={(e) => setYear(Number(e.target.value))}
               >
-                {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) => (
+                {activeSemesters.map((semester) => (
                 <option key={semester} value={semester}>BSc Nursing – Semester {semester}</option>
               ))}
               </Select>

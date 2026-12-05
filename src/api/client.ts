@@ -384,6 +384,11 @@ export const api = {
       ? runMock(() => mock.apiDeleteStudent(id))
       : http<void>(`/api/v1/students/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
+  deletePastSemesterResults: (id: string, semester: number): Promise<{ deletedCount: number; semester: number }> =>
+    USE_MOCK
+      ? runMock(() => mock.apiDeletePastSemesterResults(id, semester))
+      : http<{ deletedCount: number; semester: number }>(`/api/v1/students/${encodeURIComponent(id)}/marks/semester/${semester}`, { method: 'DELETE' }),
+
   previewStudentsBulk: (file: File, year: number): Promise<StudentBulkPreview> => {
     if (USE_MOCK) return runMock(() => mock.apiPreviewStudentsBulk(file, year));
     const form = new FormData();
@@ -472,15 +477,17 @@ export const api = {
           body: JSON.stringify(input),
         }),
 
-  getMyStudentMarks: () =>
+  getMyStudentMarks: (semester?: number) =>
     USE_MOCK
-      ? runMock(() => mock.apiGetMyStudentMarks())
+      ? runMock(() => mock.apiGetMyStudentMarks(semester))
       : http<{
           student: StudentRecord;
           subjects: Subject[];
           exams: Exam[];
           marks: Array<{ subjectId: string; examId: string; marksObtained: number | null; isAbsent: boolean }>;
-        }>('/api/v1/me/marks'),
+          availableSemesters: number[];
+          resultSemester: number;
+        }>(`/api/v1/me/marks${semester ? `?semester=${semester}` : ''}`),
 
   logMarksPdfDownload: (): Promise<void> =>
     USE_MOCK

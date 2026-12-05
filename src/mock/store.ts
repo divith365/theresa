@@ -1135,6 +1135,7 @@ export async function apiCreateStudent(input: {
   const { db, user: actor } = requireSession(['ADMIN', 'TEACHER']);
   const semester = input.semester ?? input.year ?? 1;
   validateCurriculumSemester(semester);
+  if (!loadMockModuleSettings().activeSemesters.includes(semester)) throw new ApiError(400, `Semester ${semester} is disabled for new students.`);
   const year = Math.ceil(semester / 2);
 
   const rollNumber = input.rollNumber.trim();
@@ -1211,7 +1212,7 @@ export async function apiUpdateStudent(
     semester?: number;
   }
 ): Promise<StudentRecord> {
-  const { db } = requireSession(['ADMIN', 'TEACHER']);
+  const { db, session } = requireSession(['ADMIN', 'TEACHER']);
   const student = db.students.find((s) => s.id === studentId && s.isActive);
   if (!student) throw new ApiError(404, 'Student not found.');
   const user = db.users.find((u) => u.id === student.userId);
@@ -1219,6 +1220,12 @@ export async function apiUpdateStudent(
 
   const semester = input.semester ?? student.semester ?? 1;
   validateCurriculumSemester(semester);
+  if (semester !== (student.semester ?? 1) && !loadMockModuleSettings().activeSemesters.includes(semester)) {
+    throw new ApiError(400, `Semester ${semester} is disabled.`);
+  }
+  if (semester !== (student.semester ?? 1) && session.userType !== 'ADMIN') {
+    throw new ApiError(403, 'Only an administrator can move a student to another semester.');
+  }
   if (input.rollNumber !== undefined || semester !== (student.semester ?? 1)) {
     const roll = input.rollNumber?.trim() ?? student.rollNumber;
     if (!roll) throw new ApiError(400, 'Roll number is required.');
@@ -1281,10 +1288,28 @@ export async function apiDeleteStudent(studentId: string): Promise<void> {
   saveDb(db);
 }
 
+export async function apiDeletePastSemesterResults(studentId: string, semester: number): Promise<{ deletedCount: number; semester: number }> {
+  const { db, user: admin } = requireSession(['ADMIN']);
+  const student = db.students.find((item) => item.id === studentId && item.isActive);
+  if (!student) throw new ApiError(404, 'Student not found.');
+  if (!Number.isInteger(semester) || semester < 1 || semester >= (student.semester ?? 1)) {
+    throw new ApiError(400, 'Only results from a past semester can be deleted.');
+  }
+  const subjectIds = new Set(db.subjects.filter((subject) => (subject.semester ?? 1) === semester).map((subject) => subject.id));
+  const before = db.marks.length;
+  db.marks = db.marks.filter((mark) => mark.studentId !== studentId || !subjectIds.has(mark.subjectId));
+  const deletedCount = before - db.marks.length;
+  recordAdminAction(db, admin, 'PAST_SEMESTER_RESULTS_DELETED', db.users.find((user) => user.id === student.userId) ?? null, student.name,
+    { studentId, semester, deletedCount, auditHistoryRetained: true });
+  saveDb(db);
+  return { deletedCount, semester };
+}
+
 export async function apiPreviewStudentsBulk(file: File, year = 1): Promise<StudentBulkPreview> {
   const { db, user: actor } = requireSession(['ADMIN', 'TEACHER']);
   cleanupExpiredPreviews();
   validateCurriculumSemester(year);
+  if (!loadMockModuleSettings().activeSemesters.includes(year)) throw new ApiError(400, `Semester ${year} is disabled for student uploads.`);
 
   const parsed = await parseSpreadsheetFile(file);
   if (parsed.templateSemester !== undefined && parsed.templateSemester !== year) {
@@ -1411,6 +1436,7 @@ export async function apiConfirmStudentsBulk(previewId: string): Promise<BulkCon
   }
 
   const preview = entry.payload as StudentBulkPreview;
+  if (!loadMockModuleSettings().activeSemesters.includes(preview.year)) throw new ApiError(409, `Semester ${preview.year} was disabled after this preview.`);
   const now = new Date().toISOString();
   let added = 0;
 
@@ -1669,6 +1695,7 @@ export async function apiPreviewMarksBulk(
 
   const subjects = db.subjects.filter((s) => (s.semester ?? 1) === year);
   const parsed = await parseSpreadsheetFile(file);
+  if (!loadMockModuleSettings().activeSemesters.includes(year)) throw new ApiError(400, `Semester ${year} is disabled for marks uploads.`);
   if (parsed.templateSemester !== undefined && parsed.templateSemester !== year) {
     throw new ApiError(400, `This template is for Semester ${parsed.templateSemester}. Select that semester before uploading.`);
   }
@@ -1789,6 +1816,7 @@ export async function apiConfirmMarksBulk(previewId: string): Promise<BulkConfir
   }
 
   const preview = entry.payload as MarksBulkPreview;
+  if (!loadMockModuleSettings().activeSemesters.includes(preview.year)) throw new ApiError(409, `Semester ${preview.year} was disabled after this preview.`);
   const now = new Date().toISOString();
   const allChanges = [...preview.newEntries, ...preview.updates];
 
@@ -1974,22 +2002,30 @@ export async function apiUpdateMyStudentProfile(input: {
   return student;
 }
 
-export async function apiGetMyStudentMarks(): Promise<{
+export async function apiGetMyStudentMarks(semester?: number): Promise<{
   student: StudentRecord;
   subjects: Subject[];
   exams: Exam[];
   marks: Array<{ subjectId: string; examId: string; marksObtained: number | null; isAbsent: boolean }>;
+  availableSemesters: number[];
+  resultSemester: number;
 }> {
   const { db, user } = requireSession(['STUDENT']);
   const student = db.students.find((s) => s.userId === user.id && s.isActive);
   if (!student) throw new ApiError(404, 'Student profile not found.');
 
+  const availableSemesters = [...new Set([
+    student.semester ?? 1,
+    ...db.marks.filter((mark) => mark.studentId === student.id)
+      .map((mark) => db.subjects.find((subject) => subject.id === mark.subjectId)?.semester ?? 1),
+  ])].sort((a, b) => a - b);
+  const resultSemester = semester ?? student.semester ?? 1;
   const subjects = [...db.subjects]
-    .filter((s) => (s.semester ?? 1) === (student.semester ?? 1))
+    .filter((s) => (s.semester ?? 1) === resultSemester)
     .sort((a, b) => a.displayOrder - b.displayOrder);
   const exams = [...db.exams].sort((a, b) => a.displayOrder - b.displayOrder);
   const marks = db.marks
-    .filter((m) => m.studentId === student.id)
+    .filter((m) => m.studentId === student.id && subjects.some((subject) => subject.id === m.subjectId))
     .map((m) => ({
       subjectId: m.subjectId,
       examId: m.examId,
@@ -1997,7 +2033,7 @@ export async function apiGetMyStudentMarks(): Promise<{
       isAbsent: m.isAbsent,
     }));
 
-  return { student, subjects, exams, marks };
+  return { student, subjects, exams, marks, availableSemesters, resultSemester };
 }
 
 // =======================
@@ -2877,6 +2913,7 @@ function loadMockModuleSettings(): ModuleSettings {
         studentNotificationsEnabled: parsed.studentNotificationsEnabled ?? legacyNotif,
         accountLockControlsEnabled: parsed.accountLockControlsEnabled ?? false,
         marksEnabled: parsed.marksEnabled ?? true,
+        activeSemesters: parsed.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8],
         featureEntitlements: parsed.featureEntitlements ?? {
           attendanceEnabled: true, leaveEnabled: true, allowWfh: true,
           teacherNotificationsEnabled: true, studentAttendanceEnabled: true,
@@ -2899,6 +2936,7 @@ function loadMockModuleSettings(): ModuleSettings {
     studentNotificationsEnabled: true,
     accountLockControlsEnabled: false,
     marksEnabled: true,
+    activeSemesters: [1, 2, 3, 4, 5, 6, 7, 8],
     featureEntitlements: {
       attendanceEnabled: true, leaveEnabled: true, allowWfh: true,
       teacherNotificationsEnabled: true, studentAttendanceEnabled: true,
@@ -2986,6 +3024,7 @@ export async function apiUpdateModuleSettings(
       patch.studentNotificationsEnabled ?? cur.studentNotificationsEnabled,
     accountLockControlsEnabled: patch.accountLockControlsEnabled ?? cur.accountLockControlsEnabled,
     marksEnabled: patch.marksEnabled ?? cur.marksEnabled,
+    activeSemesters: patch.activeSemesters ?? cur.activeSemesters,
     featureEntitlements: cur.featureEntitlements,
   };
   localStorage.setItem(MOCK_MODULE_SETTINGS_KEY, JSON.stringify(next));
@@ -4117,9 +4156,11 @@ function validateCurriculumSemester(semester: number) {
 
 export async function apiSaveCurriculum(rows: CurriculumRow[]): Promise<{ saved: number; subjects: Subject[] }> {
   const { db } = requireSession(['ADMIN']);
+  const activeSemesters = loadMockModuleSettings().activeSemesters;
   const seen = new Set<string>();
   const subjects = rows.map((row) => {
     validateCurriculumSemester(row.semester);
+    if (!activeSemesters.includes(row.semester)) throw new ApiError(400, `Semester ${row.semester} is disabled for curriculum changes.`);
     const name = row.subject.trim();
     if (!name || !Number.isFinite(row.maxMarks) || row.maxMarks <= 0) {
       throw new ApiError(400, 'Each subject needs a name and a positive maximum.');

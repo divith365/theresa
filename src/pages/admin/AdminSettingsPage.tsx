@@ -279,6 +279,7 @@ export function AdminSettingsPage() {
     studentNotificationsEnabled: true,
     accountLockControlsEnabled: false,
     marksEnabled: true,
+    activeSemesters: [1, 2, 3, 4, 5, 6, 7, 8],
     featureEntitlements: {
       attendanceEnabled: true, leaveEnabled: true, allowWfh: true,
       teacherNotificationsEnabled: true, studentAttendanceEnabled: true,

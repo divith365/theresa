@@ -39,7 +39,7 @@ export function StudentMarksMatrix({ subjects, exams, marks }: StudentMarksMatri
             {subjects.map((sub) => (
               <tr key={sub.id} className="hover:bg-slate-50/70">
                 <td className="sticky left-0 z-10 bg-white px-4 py-3 font-semibold text-slate-900">
-                  {sub.name}
+                  <span className="mr-1.5 text-[10px] font-medium text-slate-500">Sem {sub.semester ?? 1}</span>{sub.name}
                 </td>
                 {exams.map((ex) => {
                   const entry = byKey.get(`${sub.id}:${ex.id}`);

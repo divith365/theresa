@@ -28,7 +28,9 @@ export function StudentDetailPage() {
   const isAdmin = session?.userType === 'ADMIN';
   const { data: moduleSettings } = useModuleSettings();
   const [editOpen, setEditOpen] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'LOCK' | 'DELETE' | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'LOCK' | 'DELETE' | 'MOVE_SEMESTER' | 'DELETE_PAST_RESULTS' | null>(null);
+  const [moveSemesterDestination, setMoveSemesterDestination] = useState<number | null>(null);
+  const [deleteSemester, setDeleteSemester] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
 
@@ -61,8 +63,18 @@ export function StudentDetailPage() {
         void queryClient.invalidateQueries({ queryKey: queryKeys.adminStats });
         navigate('/students', { replace: true });
         return;
+      } else if (confirmAction === 'MOVE_SEMESTER' && moveSemesterDestination && isAdmin) {
+        await api.updateStudent(student.id, { semester: moveSemesterDestination });
+        showToast(`Student moved to Semester ${moveSemesterDestination}. Previous results were kept.`);
+        setMoveSemesterDestination(null);
+      } else if (confirmAction === 'DELETE_PAST_RESULTS' && deleteSemester && isAdmin) {
+        const result = await api.deletePastSemesterResults(student.id, deleteSemester);
+        showToast(`Deleted ${result.deletedCount} marks entries from Semester ${deleteSemester}. Audit history was retained.`);
+        setDeleteSemester(null);
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.student(id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.myStudentMarks });
+      void queryClient.invalidateQueries({ queryKey: ['me', 'marks'] });
       void queryClient.invalidateQueries({ queryKey: ['students'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.lockedUsers });
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminStats });
@@ -160,6 +172,24 @@ export function StudentDetailPage() {
               </div>
             </dl>
           </div>
+
+          {isAdmin && (
+            <section className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-[1fr_auto] sm:items-end">
+              <label className="text-sm font-medium text-slate-700">
+                Move student to semester
+                <select className="mt-1 block min-h-10 w-full rounded-xl border border-slate-300 bg-white px-3"
+                  value={moveSemesterDestination ?? ''}
+                  onChange={(event) => setMoveSemesterDestination(Number(event.target.value))}>
+                  <option value="" disabled>Choose enabled semester</option>
+                  {(moduleSettings?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8]).filter((sem) => sem !== student.semester).map((sem) => (
+                    <option key={sem} value={sem}>Semester {sem}</option>
+                  ))}
+                </select>
+              </label>
+              <Button disabled={!moveSemesterDestination || moveSemesterDestination === student.semester}
+                onClick={() => setConfirmAction('MOVE_SEMESTER')}>Change Semester</Button>
+            </section>
+          )}
 
           {/* Fee Summary (Admin) */}
           {isAdmin && moduleSettings?.feeManagementEnabled && student.feeSummary && (
@@ -304,6 +334,26 @@ export function StudentDetailPage() {
           </section>
           )}
 
+          {isAdmin && moduleSettings?.marksEnabled !== false && (() => {
+            const pastSemesters = [...new Set(data.subjects
+              .filter((subject) => (subject.semester ?? 1) < (student.semester ?? 1) && data.marks.some((mark) => mark.subjectId === subject.id))
+              .map((subject) => subject.semester ?? 1))].sort((a, b) => a - b);
+            if (!pastSemesters.length) return null;
+            return <section className="grid gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:grid-cols-[1fr_auto] sm:items-end">
+              <label className="text-sm font-medium text-slate-800">
+                Delete past semester results
+                <select className="mt-1 block min-h-10 w-full rounded-xl border border-amber-300 bg-white px-3"
+                  value={deleteSemester ?? ''} onChange={(event) => setDeleteSemester(Number(event.target.value))}>
+                  <option value="" disabled>Choose a past semester</option>
+                  {pastSemesters.map((sem) => <option key={sem} value={sem}>Semester {sem}</option>)}
+                </select>
+              </label>
+              <Button variant="danger" disabled={!deleteSemester} onClick={() => setConfirmAction('DELETE_PAST_RESULTS')}>
+                Delete Results
+              </Button>
+            </section>;
+          })()}
+
           {/* Admin-Only Account Controls */}
           {isAdmin && (
             <section className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -367,7 +417,7 @@ export function StudentDetailPage() {
         onClose={() => setConfirmAction(null)}
         onConfirm={() => void handleConfirm()}
         loading={busy}
-        variant={confirmAction === 'DELETE' ? 'danger' : 'primary'}
+        variant={confirmAction === 'DELETE' || confirmAction === 'DELETE_PAST_RESULTS' ? 'danger' : 'primary'}
         title={
           confirmAction === 'RESET_PIN'
             ? 'Reset Student PIN?'
@@ -375,6 +425,10 @@ export function StudentDetailPage() {
               ? 'Unlock Student Account?'
               : confirmAction === 'LOCK'
                 ? 'Lock Student & Parent Access?'
+                : confirmAction === 'MOVE_SEMESTER'
+                  ? 'Change Student Semester?'
+                  : confirmAction === 'DELETE_PAST_RESULTS'
+                    ? 'Delete Past Semester Results?'
               : 'Delete Student?'
         }
         description={
@@ -384,6 +438,10 @@ export function StudentDetailPage() {
               ? `Unlock ${student?.name}'s account and reset failed attempts? Their existing PIN remains unchanged.`
               : confirmAction === 'LOCK'
                 ? `Lock ${student?.name}'s account? Student and parent access will be blocked until an admin unlocks it.`
+                : confirmAction === 'MOVE_SEMESTER'
+                  ? `Move ${student?.name} to Semester ${moveSemesterDestination}? Existing marks stay recorded under their original semesters and remain available in the student Marks tab.`
+                  : confirmAction === 'DELETE_PAST_RESULTS'
+                    ? `Permanently delete Semester ${deleteSemester} marks for ${student?.name}? This cannot be undone. The audit history will be retained.`
               : `Remove ${student?.name} (${student?.rollNumber})? This soft-deletes the student and disables login.`
         }
         confirmLabel={
@@ -393,6 +451,10 @@ export function StudentDetailPage() {
               ? 'Unlock'
               : confirmAction === 'LOCK'
                 ? 'Lock Account'
+                : confirmAction === 'MOVE_SEMESTER'
+                  ? 'Move Student'
+                  : confirmAction === 'DELETE_PAST_RESULTS'
+                    ? 'Delete Results'
               : 'Delete Student'
         }
       />

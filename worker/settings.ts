@@ -16,6 +16,7 @@ export interface AppModuleSettings {
   studentNotificationsEnabled: boolean;
   accountLockControlsEnabled: boolean;
   marksEnabled: boolean;
+  activeSemesters: number[];
   featureEntitlements: Record<ModuleFeatureKey, boolean>;
 }
 
@@ -84,6 +85,14 @@ export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSet
   ) as Record<ModuleFeatureKey, boolean>;
   const enabled = (feature: ModuleFeatureKey, key: string, fallback: boolean) =>
     readBool(key, fallback) && featureEntitlements[feature];
+  let activeSemesters = Array.from({ length: 8 }, (_, index) => index + 1);
+  try {
+    const configured = JSON.parse(map.get('active_semesters') ?? 'null');
+    if (Array.isArray(configured)) {
+      const valid = [...new Set(configured.filter((value): value is number => Number.isInteger(value) && value >= 1 && value <= 8))].sort((a, b) => a - b);
+      if (valid.length) activeSemesters = valid;
+    }
+  } catch { /* Use all semesters if the saved setting is malformed. */ }
 
   return {
     attendanceEnabled: enabled('attendanceEnabled', SETTING_KEYS.ATTENDANCE_ENABLED, true),
@@ -96,6 +105,7 @@ export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSet
     studentNotificationsEnabled: enabled('studentNotificationsEnabled', SETTING_KEYS.STUDENT_NOTIFICATIONS_ENABLED, legacyNotifications),
     accountLockControlsEnabled: enabled('accountLockControlsEnabled', SETTING_KEYS.ACCOUNT_LOCK_CONTROLS_ENABLED, false),
     marksEnabled: enabled('marksEnabled', SETTING_KEYS.MARKS_ENABLED, true),
+    activeSemesters,
     featureEntitlements,
   };
 }

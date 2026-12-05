@@ -478,6 +478,7 @@ export interface ModuleSettings {
   studentNotificationsEnabled: boolean;
   accountLockControlsEnabled: boolean;
   marksEnabled: boolean;
+  activeSemesters: number[];
   featureEntitlements: Record<ModuleFeatureKey, boolean>;
 }
 

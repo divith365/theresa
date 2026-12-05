@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -126,6 +126,11 @@ export function AdminFeesPage() {
 
   // Filters
   const [semesterFilter, setSemesterFilter] = useState<'ALL' | number>('ALL');
+  useEffect(() => {
+    if (typeof semesterFilter === 'number' && modulesQuery.data?.activeSemesters && !modulesQuery.data.activeSemesters.includes(semesterFilter)) {
+      setSemesterFilter('ALL');
+    }
+  }, [modulesQuery.data?.activeSemesters, semesterFilter]);
   const [statusFilter, setStatusFilter] = useState<'ALL' | FeeReceiptStatus>(
     initialStatus === 'RECEIVED' || initialStatus === 'REJECTED' || initialStatus === 'ALL' ? initialStatus : 'PENDING'
   );
@@ -419,7 +424,7 @@ export function AdminFeesPage() {
           {/* Semester filter */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-1.5">
-              {(['ALL', 1, 2, 3, 4, 5, 6, 7, 8] as const).map((number) => (
+              {(['ALL', ...(modulesQuery.data?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8])] as const).map((number) => (
                 <button
                   key={number}
                   type="button"

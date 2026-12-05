@@ -15,6 +15,7 @@ import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { downloadStudentMarksPdf } from '../../utils/marksPdf';
 
 export function StudentMarksPage() {
+  const [selectedSemester, setSelectedSemester] = useState<number | undefined>(undefined);
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const { session } = useAuth();
@@ -24,8 +25,8 @@ export function StudentMarksPage() {
   const notificationsEnabled = modulesQuery.data?.studentNotificationsEnabled ?? true;
 
   const query = useQuery({
-    queryKey: queryKeys.myStudentMarks,
-    queryFn: () => api.getMyStudentMarks(),
+    queryKey: [...queryKeys.myStudentMarks, selectedSemester],
+    queryFn: () => api.getMyStudentMarks(selectedSemester),
   });
 
   const data = query.data;
@@ -35,7 +36,7 @@ export function StudentMarksPage() {
     setPdfBusy(true);
     try {
       await downloadStudentMarksPdf({
-        student: data.student,
+        student: { ...data.student, semester: data.resultSemester },
         subjects: data.subjects,
         exams: data.exams,
         marks: data.marks,
@@ -57,7 +58,7 @@ export function StudentMarksPage() {
   return (
     <AppShell
       title="My Marks"
-      subtitle={data ? `${data.student.rollNumber} · ${data.student.program} (Semester ${data.student.semester ?? 1})` : 'BSc Nursing'}
+      subtitle={data ? `${data.student.rollNumber} · ${data.student.program} (Semester ${data.resultSemester} results · Current semester ${data.student.semester ?? 1})` : 'BSc Nursing'}
       headerRight={
         notificationsEnabled ? (
           <NoticeBellButton open={noticesOpen} onToggle={() => setNoticesOpen((v) => !v)} />
@@ -87,6 +88,15 @@ export function StudentMarksPage() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {data.availableSemesters.length > 1 && (
+                <label className="text-xs font-medium text-slate-600">
+                  Results for
+                  <select className="ml-2 min-h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900"
+                    value={data.resultSemester} onChange={(event) => setSelectedSemester(Number(event.target.value))}>
+                    {data.availableSemesters.map((semester) => <option key={semester} value={semester}>Semester {semester}</option>)}
+                  </select>
+                </label>
+              )}
               <Badge tone="teal">Read-Only · Max 75 / Subject</Badge>
               <Button
                 size="sm"

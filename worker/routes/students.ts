@@ -209,6 +209,9 @@ export async function handleStudentRoutes(
 
     const semester = body.semester ?? body.year ?? 1;
     validateSemester(semester);
+    if (!(await getAppModuleSettings(env.DB)).activeSemesters.includes(semester)) {
+      throw new HttpError(400, `Semester ${semester} is disabled for new students.`);
+    }
     const year = Math.ceil(semester / 2);
 
     const rollNumber = (body.rollNumber ?? '').trim();
@@ -296,6 +299,9 @@ export async function handleStudentRoutes(
     const file = form.get('file');
     const year = Number(form.get('year') ?? 1) || 1;
     validateSemester(year);
+    if (!(await getAppModuleSettings(env.DB)).activeSemesters.includes(year)) {
+      throw new HttpError(400, `Semester ${year} is disabled for student uploads.`);
+    }
     if (!(file instanceof File)) throw new HttpError(400, 'Excel or CSV file is required.');
 
     const parsed = await parseUploadedSpreadsheet(file);
@@ -449,6 +455,9 @@ export async function handleStudentRoutes(
       }>;
       errors: Array<{ rowNumber: number; field: string; identifier?: string; reason: string }>;
     };
+    if (!(await getAppModuleSettings(env.DB)).activeSemesters.includes(preview.year)) {
+      throw new HttpError(409, `Semester ${preview.year} was disabled after this preview. Enable it and retry.`);
+    }
 
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [];
@@ -532,6 +541,32 @@ export async function handleStudentRoutes(
   }
 
   // Student Detail, Update, Delete
+  const purgeMarksMatch = path.match(/^\/api\/v1\/students\/([^/]+)\/marks\/semester\/(\d+)$/);
+  if (purgeMarksMatch && method === 'DELETE') {
+    const admin = await requireAuth(request, env, ['ADMIN']);
+    if (!(await getAppModuleSettings(env.DB)).marksEnabled) throw new HttpError(403, 'Marks & Results are currently disabled by admin.');
+    const studentId = decodeURIComponent(purgeMarksMatch[1]);
+    const semester = Number(purgeMarksMatch[2]);
+    validateSemester(semester);
+    const student = await env.DB.prepare('SELECT id, user_id, name, year, semester FROM students WHERE id = ?')
+      .bind(studentId).first<{ id: string; user_id: string; name: string; year: number; semester: number }>();
+    if (!student) throw new HttpError(404, 'Student not found.');
+    if (semester >= student.semester) throw new HttpError(400, 'Only results from a past semester can be deleted.');
+    const removed = await env.DB.prepare(
+      `DELETE FROM marks WHERE student_id = ? AND subject_id IN (SELECT id FROM subjects WHERE semester = ?) RETURNING id`
+    ).bind(studentId, semester).all<{ id: string }>();
+    const deletedCount = removed.results.length;
+    await recordAdminAction(env.DB, admin.id, 'PAST_SEMESTER_RESULTS_DELETED', student.user_id,
+      `${student.name} · Semester ${semester}`, { studentId, semester, deletedCount, auditHistoryRetained: true });
+    await recordStudentActivity(env.DB, {
+      studentId, studentUserId: student.user_id, studentName: student.name, studentYear: student.year,
+      actorUserId: admin.id, actorName: admin.name, actorRole: admin.userType, category: 'MARKS',
+      action: 'PAST_SEMESTER_RESULTS_DELETED', summary: `Deleted ${deletedCount} marks entries from Semester ${semester}`,
+      details: { semester, deletedCount },
+    }).catch(() => {});
+    return json({ deletedCount, semester });
+  }
+
   const stuMatch = path.match(/^\/api\/v1\/students\/([^/]+)$/);
   if (stuMatch && method === 'GET') {
     const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
@@ -554,9 +589,11 @@ export async function handleStudentRoutes(
 
     const [subjectsRes, examsRes, marksRes, enrichedStudents] = await Promise.all([
       env.DB.prepare(
-        'SELECT id, name, program, year, semester, max_marks, display_order FROM subjects WHERE semester = ? ORDER BY display_order, name'
+        `SELECT id, name, program, year, semester, max_marks, display_order FROM subjects
+         WHERE semester = ? OR EXISTS (SELECT 1 FROM marks m WHERE m.student_id = ? AND m.subject_id = subjects.id)
+         ORDER BY semester, display_order, name`
       )
-        .bind(row.semester)
+        .bind(row.semester, row.id)
         .all<{ id: string; name: string; program: string; year: number; semester: number; max_marks: number | null; display_order: number }>(),
       env.DB.prepare('SELECT id, name, max_marks, display_order FROM exams ORDER BY display_order ASC').all<{
         id: string;
@@ -626,6 +663,12 @@ export async function handleStudentRoutes(
 
     const nextSemester = body.semester ?? existing.semester;
     validateSemester(nextSemester);
+    if (nextSemester !== existing.semester && actor.userType !== 'ADMIN') {
+      throw new HttpError(403, 'Only an administrator can move a student to another semester.');
+    }
+    if (nextSemester !== existing.semester && !(await getAppModuleSettings(env.DB)).activeSemesters.includes(nextSemester)) {
+      throw new HttpError(400, `Semester ${nextSemester} is disabled. Enable it before moving students into it.`);
+    }
     let nextRoll = existing.roll_number;
     if (body.rollNumber !== undefined || nextSemester !== existing.semester) {
       const r = body.rollNumber?.trim() ?? existing.roll_number;
@@ -700,6 +743,11 @@ export async function handleStudentRoutes(
         summary: `Updated student ${changedFields.join(', ')}`,
         details: { changedFields },
       }).catch(() => {});
+    }
+    if (nextSemester !== existing.semester) {
+      await recordAdminAction(env.DB, actor.id, 'STUDENT_SEMESTER_CHANGED', existing.user_id, nextName, {
+        studentId: stuId, fromSemester: existing.semester, toSemester: nextSemester,
+      });
     }
 
     const updated = await env.DB.prepare(

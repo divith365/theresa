@@ -44,6 +44,7 @@ export async function handleMarksRoutes(
     if (!Array.isArray(rows) || rows.length === 0 || rows.length > 1000) {
       throw new HttpError(400, 'Upload between 1 and 1,000 subjects.');
     }
+    const activeSemesters = (await getAppModuleSettings(env.DB)).activeSemesters;
     const seen = new Set<string>();
     const statements = rows.map((row, index) => {
       const name = typeof row?.subject === 'string' ? row.subject.trim() : '';
@@ -51,6 +52,7 @@ export async function handleMarksRoutes(
           !Number.isFinite(row.maxMarks) || row.maxMarks <= 0) {
         throw new HttpError(400, `Invalid curriculum row ${index + 2}.`);
       }
+      if (!activeSemesters.includes(row.semester)) throw new HttpError(400, `Semester ${row.semester} is disabled for curriculum changes.`);
       const key = `${row.semester}:${name.toLowerCase()}`;
       if (seen.has(key)) throw new HttpError(400, `Duplicate subject "${name}" in Semester ${row.semester}.`);
       seen.add(key);
@@ -267,6 +269,7 @@ export async function handleMarksRoutes(
     const fmtMark = (val: number | null, abs: boolean) =>
       abs ? 'AB' : val === null ? '—' : String(val);
 
+    const activeSemesters = (await getAppModuleSettings(env.DB)).activeSemesters;
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [];
     let updatedCount = 0;
@@ -275,6 +278,9 @@ export async function handleMarksRoutes(
       const subject = subjectMap.get(edit.subjectId);
       if (!subject || subject.semester !== studentMap.get(edit.studentId)?.semester) {
         throw new HttpError(400, 'The subject must belong to the student’s semester.');
+      }
+      if (!activeSemesters.includes(subject.semester)) {
+        throw new HttpError(403, `Semester ${subject.semester} is disabled for marks entry.`);
       }
       validateMarkInput(edit.marksObtained, edit.isAbsent, subject.max_marks ?? exam.max_marks);
 
@@ -374,6 +380,7 @@ export async function handleMarksRoutes(
     const form = await request.formData();
     const file = form.get('file');
     const year = Number(form.get('year') ?? 1) || 1;
+    if (!(await getAppModuleSettings(env.DB)).activeSemesters.includes(year)) throw new HttpError(400, `Semester ${year} is disabled for marks uploads.`);
     const examId = String(form.get('examId') ?? '');
 
     if (!(file instanceof File)) throw new HttpError(400, 'Excel or CSV file is required.');
@@ -548,6 +555,9 @@ export async function handleMarksRoutes(
       }>;
       errors: Array<{ rowNumber: number; field: string; identifier?: string; reason: string }>;
     };
+    if (!(await getAppModuleSettings(env.DB)).activeSemesters.includes(preview.year)) {
+      throw new HttpError(409, `Semester ${preview.year} was disabled after this preview. Enable it and retry.`);
+    }
 
     const [existingMarksRes, studentsRes, subjectsRes, currentExam] = await Promise.all([
       env.DB.prepare('SELECT id, student_id, subject_id FROM marks WHERE exam_id = ?')

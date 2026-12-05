@@ -252,6 +252,7 @@ export async function handleAttendanceRoutes(
       studentNotificationsEnabled?: boolean;
       accountLockControlsEnabled?: boolean;
       marksEnabled?: boolean;
+      activeSemesters?: number[];
     }>(request);
 
     const patches: Array<[keyof typeof body, string]> = [
@@ -268,15 +269,25 @@ export async function handleAttendanceRoutes(
     ];
 
     const requested = patches.filter(([prop]) => typeof body[prop] === 'boolean');
+    if (body.activeSemesters !== undefined && (!Array.isArray(body.activeSemesters) || body.activeSemesters.length === 0 ||
+        body.activeSemesters.some((semester) => !Number.isInteger(semester) || semester < 1 || semester > 8) ||
+        new Set(body.activeSemesters).size !== body.activeSemesters.length)) {
+      throw new HttpError(400, 'Select at least one valid semester (1–8).');
+    }
     const current = await getAppModuleSettings(env.DB);
     if (requested.some(([prop]) => body[prop] === true && !current.featureEntitlements[prop as keyof typeof current.featureEntitlements])) {
       throw new HttpError(403, 'This feature is not available. Contact Super Admin.');
     }
     const now = new Date().toISOString();
-    await env.DB.batch(requested.map(([prop, settingKey]) => env.DB.prepare(
+    const statements = requested.map(([prop, settingKey]) => env.DB.prepare(
       `INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
-    ).bind(settingKey, String(body[prop]), now, admin.id)));
+    ).bind(settingKey, String(body[prop]), now, admin.id));
+    if (body.activeSemesters) statements.push(env.DB.prepare(
+      `INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES ('active_semesters', ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+    ).bind(JSON.stringify(body.activeSemesters.slice().sort((a, b) => a - b)), now, admin.id));
+    if (statements.length) await env.DB.batch(statements);
 
     const updated = await getAppModuleSettings(env.DB);
     await recordAdminAction(env.DB, admin.id, 'MODULE_SETTINGS_UPDATED', null, 'Portal Modules', {

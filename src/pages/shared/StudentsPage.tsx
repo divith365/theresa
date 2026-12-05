@@ -23,6 +23,7 @@ export function StudentsPage() {
   const navigate = useNavigate();
   const { session } = useAuth();
   const { data: moduleSettings } = useModuleSettings();
+  const activeSemesters = moduleSettings?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
   const showFeeSummaries = session?.userType === 'ADMIN' && moduleSettings?.feeManagementEnabled === true;
   const { showToast } = useToast();
   const [year, setYear] = useState(1);
@@ -34,6 +35,13 @@ export function StudentsPage() {
 
   const [addOpen, setAddOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+
+  useEffect(() => {
+    if (activeSemesters.length && !activeSemesters.includes(year)) {
+      setYear(activeSemesters[0]);
+      setPage(1);
+    }
+  }, [moduleSettings?.activeSemesters, year]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -112,7 +120,7 @@ export function StudentsPage() {
             aria-label="Select semester"
             className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900"
           >
-            {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) => (
+            {activeSemesters.map((semester) => (
                 <option key={semester} value={semester}>BSc Nursing – Semester {semester}</option>
               ))}
           </select>

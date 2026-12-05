@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useQueryClient } from '@tanstack/react-query';
-import { queryKeys, useExamsAndSubjects } from '../../api/hooks';
+import { queryKeys, useExamsAndSubjects, useModuleSettings } from '../../api/hooks';
 import type { CurriculumRow, Exam, Subject } from '../../types';
 import { downloadCurriculumTemplate, parseSpreadsheetFile } from '../../utils/excel';
 import { Button } from '../ui/Button';
@@ -20,6 +20,27 @@ export function CurriculumSettingsCard() {
   const [editing, setEditing] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Subject | null>(null);
   const curriculum = useExamsAndSubjects(semester);
+  const modules = useModuleSettings();
+  const activeSemesters = modules.data?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
+
+  async function toggleSemester(value: number) {
+    const next = activeSemesters.includes(value)
+      ? activeSemesters.filter((semesterNumber) => semesterNumber !== value)
+      : [...activeSemesters, value].sort((a, b) => a - b);
+    if (!next.length) return;
+    setBusy(true);
+    setError('');
+    try {
+      const updated = await api.updateModuleSettings({ activeSemesters: next });
+      queryClient.setQueryData(queryKeys.moduleSettings, updated);
+      if (!next.includes(semester)) setSemester(next[0]);
+      setMessage(`Semester ${value} ${next.includes(value) ? 'enabled' : 'disabled'}. Existing records are retained.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update semester availability.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function updateSubjects(semesterNumber: number, update: (subjects: Subject[]) => Subject[]) {
     const key = queryKeys.examsAndSubjects(semesterNumber);
@@ -62,6 +83,7 @@ export function CurriculumSettingsCard() {
         const key = `${semester}:${subject.toLowerCase()}`;
         let rowError: string | undefined;
         if (!Number.isInteger(semester) || semester < 1 || semester > 8) rowError = 'Enter a semester from 1 to 8.';
+        else if (!activeSemesters.includes(semester)) rowError = `Semester ${semester} is disabled.`;
         else if (!subject) rowError = 'Enter a subject.';
         else if (!Number.isFinite(maxMarks) || maxMarks <= 0) rowError = 'Maximum marks must be greater than zero.';
         else if (seen.has(key)) rowError = 'Duplicate subject in this semester.';
@@ -158,7 +180,7 @@ export function CurriculumSettingsCard() {
             setSubject('');
             setMaximum('');
           }} className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2">
-            {Array.from({ length: 8 }, (_, index) => index + 1).map((number) => (
+            {activeSemesters.map((number) => (
               <option key={number} value={number}>Semester {number}</option>
             ))}
           </select>
@@ -210,6 +232,20 @@ export function CurriculumSettingsCard() {
           ))}
         </ul>
       )}
+      <section className="border-t border-slate-200 pt-3" aria-labelledby="semester-availability-heading">
+        <h3 id="semester-availability-heading" className="text-sm font-semibold text-slate-900">Semester Availability</h3>
+        <p className="mt-1 text-xs text-slate-600">Enabled semesters appear in entry and upload options. Turning one off keeps its existing students, subjects, and results.</p>
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {Array.from({ length: 8 }, (_, index) => index + 1).map((number) => {
+            const enabled = activeSemesters.includes(number);
+            return <button key={number} type="button" disabled={busy || (enabled && activeSemesters.length === 1)}
+              aria-pressed={enabled} onClick={() => void toggleSemester(number)}
+              className={`min-h-10 rounded-lg border px-3 text-sm font-medium ${enabled ? 'border-teal-600 bg-teal-50 text-teal-800' : 'border-slate-300 bg-white text-slate-600'} disabled:opacity-50`}>
+              Semester {number} · {enabled ? 'On' : 'Off'}
+            </button>;
+          })}
+        </div>
+      </section>
       <h3 className="border-t border-slate-200 pt-3 text-sm font-semibold text-slate-900">Import Subjects from Excel</h3>
       <Button variant="outline" disabled={curriculum.isLoading} onClick={() => void downloadTemplate()}>
         Download Excel Template

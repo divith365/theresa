@@ -3,7 +3,7 @@ import { useBlocker } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ArrowUpDown, Download, RotateCcw, Save, Search, Upload } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys, useExamsAndSubjects } from '../../api/hooks';
+import { queryKeys, useExamsAndSubjects, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import type { StudentMarkCellEdit } from '../../types';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
@@ -48,6 +48,8 @@ function parseCellInput(raw: string, maxMarks: number): ParsedEdit {
 export function MarksPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const modules = useModuleSettings();
+  const activeSemesters = modules.data?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
 
   const { data: meta } = useExamsAndSubjects(1);
   const [year, setYear] = useState(1);
@@ -62,6 +64,10 @@ export function MarksPage() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [pendingExamSwitch, setPendingExamSwitch] = useState<string | null>(null);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+
+  useEffect(() => {
+    if (activeSemesters.length && !activeSemesters.includes(year)) setYear(activeSemesters[0]);
+  }, [modules.data?.activeSemesters, year]);
 
   const gridQuery = useQuery({
     queryKey: queryKeys.marksGrid(year, examId),
@@ -268,7 +274,7 @@ export function MarksPage() {
             aria-label="Select semester"
             className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium"
           >
-            {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) => (
+            {activeSemesters.map((semester) => (
                 <option key={semester} value={semester}>BSc Nursing – Semester {semester}</option>
               ))}
           </select>

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
 import type { StudentRecord } from '../../types';
 import { isValidIndianPhone, normalizeIndianPhone } from '../../utils/phone';
 import { Button } from '../ui/Button';
@@ -25,6 +26,12 @@ export function StudentFormModal({
   const isEdit = Boolean(student);
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const { session } = useAuth();
+  const modules = useModuleSettings();
+  const activeSemesters = modules.data?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
+  const selectableSemesters = student && !activeSemesters.includes(student.semester ?? 1)
+    ? [...activeSemesters, student.semester ?? 1].sort((a, b) => a - b)
+    : activeSemesters;
 
   const [rollNumber, setRollNumber] = useState('');
   const [registrationNumber, setRegistrationNumber] = useState('');
@@ -43,11 +50,12 @@ export function StudentFormModal({
       setName(student?.name ?? '');
       setPhone(student?.phone ?? '');
       setParentPhone(student?.parentPhone ?? '');
-      setYear(student?.semester ?? defaultYear);
+      const preferredSemester = student?.semester ?? defaultYear;
+      setYear(student || activeSemesters.includes(preferredSemester) ? preferredSemester : activeSemesters[0] ?? 1);
       setError('');
       setConfirmOpen(false);
     }
-  }, [open, student, defaultYear]);
+  }, [open, student, defaultYear, modules.data?.activeSemesters]);
 
   const validate = () => {
     if (!rollNumber.trim()) return 'Roll number is required.';
@@ -124,9 +132,10 @@ export function StudentFormModal({
             <Select
               label="Program & Semester"
               value={year}
+              disabled={isEdit && session?.userType !== 'ADMIN'}
               onChange={(e) => setYear(Number(e.target.value))}
             >
-              {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) => (
+              {selectableSemesters.map((semester) => (
                 <option key={semester} value={semester}>BSc Nursing – Semester {semester}</option>
               ))}
             </Select>

@@ -339,11 +339,17 @@ export async function handleMeRoutes(
 
     if (!stuRow) throw new HttpError(404, 'Student profile not found.');
 
-    const [subjectsRes, examsRes, marksRes] = await Promise.all([
+    const url = new URL(request.url);
+    const requestedSemester = url.searchParams.has('semester') ? Number(url.searchParams.get('semester')) : stuRow.semester;
+    if (!Number.isInteger(requestedSemester) || requestedSemester < 1 || requestedSemester > 8) {
+      throw new HttpError(400, 'Choose a semester from 1 to 8.');
+    }
+
+    const [subjectsRes, examsRes, marksRes, historyRes] = await Promise.all([
       env.DB.prepare(
         'SELECT id, name, program, year, semester, max_marks, display_order FROM subjects WHERE semester = ? ORDER BY display_order, name'
       )
-        .bind(stuRow.semester)
+        .bind(requestedSemester)
         .all<{ id: string; name: string; program: string; year: number; semester: number; max_marks: number | null; display_order: number }>(),
       env.DB.prepare('SELECT id, name, max_marks, display_order FROM exams ORDER BY display_order ASC').all<{
         id: string;
@@ -352,10 +358,15 @@ export async function handleMeRoutes(
         display_order: number;
       }>(),
       env.DB.prepare(
-        'SELECT subject_id, exam_id, marks_obtained, is_absent FROM marks WHERE student_id = ?'
+        `SELECT m.subject_id, m.exam_id, m.marks_obtained, m.is_absent FROM marks m
+         JOIN subjects s ON s.id = m.subject_id
+         WHERE m.student_id = ? AND s.semester = ?`
       )
-        .bind(stuRow.id)
+        .bind(stuRow.id, requestedSemester)
         .all<{ subject_id: string; exam_id: string; marks_obtained: number | null; is_absent: number }>(),
+      env.DB.prepare(
+        'SELECT DISTINCT s.semester FROM marks m JOIN subjects s ON s.id = m.subject_id WHERE m.student_id = ? ORDER BY s.semester'
+      ).bind(stuRow.id).all<{ semester: number }>(),
     ]);
 
     return json({
@@ -373,6 +384,7 @@ export async function handleMeRoutes(
         program: stuRow.program,
         year: stuRow.year,
         semester: stuRow.semester,
+        resultSemester: requestedSemester,
         status: stuRow.status,
         failedAttempts: stuRow.failed_attempts,
         isActive: stuRow.is_active === 1,
@@ -400,6 +412,7 @@ export async function handleMeRoutes(
         marksObtained: m.marks_obtained,
         isAbsent: m.is_absent === 1,
       })),
+      availableSemesters: [...new Set([stuRow.semester, ...historyRes.results.map((r) => r.semester)])].sort((a, b) => a - b),
     });
   }
 
