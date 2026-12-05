@@ -40,7 +40,7 @@ import type {
   FeeType,
 } from '../../types';
 import { formatINR, formatISTShort, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
-import { downloadFeeBalancesCsv } from '../../utils/feeExports';
+import { downloadFeeBalancesExcel } from '../../utils/feeExports';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
 import { HOSTEL_COMPONENTS, HOSTEL_LABELS, parseHostelAllocations, type HostelComponent } from '../../../shared/hostelFees';
 import { downloadOfficialFeeReceipt } from '../../utils/officialFeeReceipt';
@@ -217,6 +217,15 @@ export function AdminFeesPage() {
       showToast(err instanceof ApiError ? err.message : 'Failed to download ZIP.', 'error');
     } finally {
       setDownloadingZip(false);
+    }
+  };
+
+  const handleExportBalances = async () => {
+    try {
+      await downloadFeeBalancesExcel(balances, activeFilters);
+      showToast('Exported fee balances to Excel.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to export fee balances.', 'error');
     }
   };
 
@@ -453,38 +462,35 @@ export function AdminFeesPage() {
               ))}
             </div>
 
-            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
-              <button
-                type="button"
-                onClick={() => setViewMode('receipts')}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  viewMode === 'receipts' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
-                }`}
-              >
-                Receipts ({items.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('balances')}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  viewMode === 'balances' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
-                }`}
-              >
-                Student Balances ({balances.length})
-              </button>
-            </div>
-          </div>
-
-          {viewMode === 'balances' && (
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="outline" leftIcon={<Download className="h-4 w-4" />}
                 disabled={needsHostelMonth || balances.length === 0}
-                onClick={() => downloadFeeBalancesCsv(balances, activeFilters)}>
-                Export
+                onClick={() => void handleExportBalances()}>
+                Export Excel
               </Button>
-              {needsHostelMonth && <p className="text-xs text-slate-600">Select a hostel fee month to export monthly balances.</p>}
+              <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('receipts')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    viewMode === 'receipts' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  Receipts ({items.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('balances')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    viewMode === 'balances' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  Student Balances ({balances.length})
+                </button>
+              </div>
             </div>
-          )}
+          </div>
+          {needsHostelMonth && <p className="text-xs text-slate-600">Select a hostel fee month to export monthly balances.</p>}
 
           {/* Search (+ aligned Hostel Month when Hostel tab active) */}
           <div
