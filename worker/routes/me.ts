@@ -37,7 +37,7 @@ export async function handleMeRoutes(
     const authed = await requireAuth(request, env, ['TEACHER']);
     const row = await env.DB.prepare(
       `SELECT t.id, t.user_id, t.name, u.phone, u.status, u.failed_attempts, u.is_active,
-              t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification,
+              t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification, t.emergency_contact,
               t.email, t.updated_at, t.created_at
        FROM teachers t
        JOIN users u ON u.id = t.user_id
@@ -57,6 +57,7 @@ export async function handleMeRoutes(
         role_label_name: string | null;
         photo_url: string | null;
         qualification: string | null;
+        emergency_contact: string | null;
         email: string | null;
         updated_at: string;
         created_at: string;
@@ -76,6 +77,7 @@ export async function handleMeRoutes(
       roleLabelName: row.role_label_name,
       photoUrl: row.photo_url,
       qualification: row.qualification,
+      emergencyContact: row.emergency_contact,
       email: row.email,
       updatedAt: row.updated_at,
       createdAt: row.created_at,

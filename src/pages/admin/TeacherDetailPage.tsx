@@ -129,6 +129,12 @@ export function TeacherDetailPage() {
                     {teacher.email}
                   </p>
                 )}
+                {teacher.emergencyContact && (
+                  <p className="flex items-center gap-1.5 text-sm text-slate-600">
+                    <Phone className="h-4 w-4 text-slate-400" />
+                    Emergency: <a className="underline" href={`tel:${teacher.emergencyContact}`}>{formatPhoneDisplay(teacher.emergencyContact)}</a>
+                  </p>
+                )}
               </div>
             </div>
 

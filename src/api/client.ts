@@ -288,14 +288,20 @@ export const api = {
       ? runMock(() => mock.apiGetTeacherById(id))
       : http<TeacherProfile>(`/api/v1/teachers/${encodeURIComponent(id)}`),
 
-  createTeacher: (input: { name: string; phone: string; roleLabelId?: string | null }): Promise<TeacherProfile> =>
+  createTeacher: (input: {
+    name: string;
+    phone: string;
+    roleLabelId?: string | null;
+    qualification?: string;
+    emergencyContact?: string | null;
+  }): Promise<TeacherProfile> =>
     USE_MOCK
       ? runMock(() => mock.apiCreateTeacher(input))
       : http<TeacherProfile>('/api/v1/teachers', { method: 'POST', body: JSON.stringify(input) }),
 
   updateTeacher: (
     id: string,
-    input: { name?: string; phone?: string; roleLabelId?: string | null }
+    input: { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null }
   ): Promise<TeacherProfile> =>
     USE_MOCK
       ? runMock(() => mock.apiUpdateTeacher(id, input))

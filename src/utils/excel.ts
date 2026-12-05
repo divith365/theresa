@@ -335,22 +335,24 @@ export async function exportTeachersToExcel(
     phone: string;
     roleLabelName: string | null;
     qualification: string | null;
+    emergencyContact: string | null;
     email: string | null;
     status: string;
   }>
 ) {
   const XLSX = await getXlsx();
-  const headers = ['Name', 'Phone', 'Role Label', 'Qualification', 'Email', 'Status'];
+  const headers = ['Name', 'Phone', 'Emergency Contact', 'Role Label', 'Qualification', 'Email', 'Status'];
   const rows = teachers.map((t) => [
     t.name,
     t.phone,
+    t.emergencyContact ?? '',
     t.roleLabelName ?? '',
     t.qualification ?? '',
     t.email ?? '',
     t.status,
   ]);
   const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-  ws['!cols'] = [{ wch: 26 }, { wch: 14 }, { wch: 20 }, { wch: 30 }, { wch: 28 }, { wch: 14 }];
+  ws['!cols'] = [{ wch: 26 }, { wch: 14 }, { wch: 18 }, { wch: 20 }, { wch: 30 }, { wch: 28 }, { wch: 14 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Teachers');
   XLSX.writeFile(wb, 'st_theresa_teachers.xlsx', { bookType: 'xlsx' });

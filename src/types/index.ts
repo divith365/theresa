@@ -55,6 +55,7 @@ export interface TeacherProfile {
   roleLabelName: string | null;
   photoUrl: string | null;
   qualification: string | null;
+  emergencyContact: string | null;
   email: string | null;
   updatedAt: string;
   createdAt: string;

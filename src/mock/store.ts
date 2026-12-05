@@ -805,6 +805,8 @@ export async function apiCreateTeacher(input: {
   name: string;
   phone: string;
   roleLabelId?: string | null;
+  qualification?: string;
+  emergencyContact?: string | null;
 }): Promise<TeacherProfile> {
   const { db, user: admin } = requireSession(['ADMIN']);
   const name = input.name.trim();
@@ -812,6 +814,12 @@ export async function apiCreateTeacher(input: {
 
   if (!name) throw new ApiError(400, 'Teacher name is required.');
   if (!isValidIndianPhone(phone)) throw new ApiError(400, 'Enter a valid 10-digit Indian mobile number.');
+  const qualification = (input.qualification ?? '').trim();
+  if (qualification.length > 160) throw new ApiError(400, 'Qualification must be 160 characters or fewer.');
+  const emergencyContact = (input.emergencyContact ?? '').trim() ? normalizeIndianPhone(input.emergencyContact ?? '') : null;
+  if (emergencyContact && !isValidIndianPhone(emergencyContact)) {
+    throw new ApiError(400, 'Enter a valid 10-digit Indian emergency contact number.');
+  }
   if (isPhoneTaken(db, phone)) {
     throw new ApiError(409, `Phone number ${phone} is already registered to another account.`);
   }
@@ -846,7 +854,8 @@ export async function apiCreateTeacher(input: {
     roleLabelId: role?.id ?? null,
     roleLabelName: role?.name ?? null,
     photoUrl: null,
-    qualification: null,
+    qualification: qualification || null,
+    emergencyContact,
     email: null,
     updatedAt: now,
     createdAt: now,
@@ -861,7 +870,7 @@ export async function apiCreateTeacher(input: {
 
 export async function apiUpdateTeacher(
   teacherId: string,
-  input: { name?: string; phone?: string; roleLabelId?: string | null }
+  input: { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null }
 ): Promise<TeacherProfile> {
   const { db, user: admin } = requireSession(['ADMIN']);
   const teacher = db.teachers.find((t) => t.id === teacherId && t.isActive);
@@ -898,6 +907,20 @@ export async function apiUpdateTeacher(
     recordAdminAction(db, admin, 'ROLE_ASSIGNED', user, teacher.name, {
       roleLabel: teacher.roleLabelName,
     });
+  }
+
+  if (input.qualification !== undefined) {
+    const qualification = input.qualification.trim();
+    if (qualification.length > 160) throw new ApiError(400, 'Qualification must be 160 characters or fewer.');
+    teacher.qualification = qualification || null;
+  }
+  if (input.emergencyContact !== undefined) {
+    const raw = (input.emergencyContact ?? '').trim();
+    const emergencyContact = raw ? normalizeIndianPhone(raw) : null;
+    if (emergencyContact && !isValidIndianPhone(emergencyContact)) {
+      throw new ApiError(400, 'Enter a valid 10-digit Indian emergency contact number.');
+    }
+    teacher.emergencyContact = emergencyContact;
   }
 
   teacher.updatedAt = new Date().toISOString();
@@ -1032,6 +1055,7 @@ export async function apiConfirmTeachersBulk(previewId: string): Promise<BulkCon
       roleLabelName: null,
       photoUrl: null,
       qualification: null,
+      emergencyContact: null,
       email: null,
       updatedAt: now,
       createdAt: now,

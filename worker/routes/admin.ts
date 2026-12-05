@@ -359,7 +359,7 @@ export async function handleAdminRoutes(
     const offset = (safePage - 1) * pageSize;
 
     const listSql = `SELECT t.id, t.user_id, t.name, u.phone, u.status, u.failed_attempts, u.is_active,
-              t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification,
+              t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification, t.emergency_contact,
               t.email, t.updated_at, t.created_at
        FROM teachers t
        JOIN users u ON u.id = t.user_id
@@ -384,6 +384,7 @@ export async function handleAdminRoutes(
       role_label_name: string | null;
       photo_url: string | null;
       qualification: string | null;
+      emergency_contact: string | null;
       email: string | null;
       updated_at: string;
       created_at: string;
@@ -400,12 +401,25 @@ export async function handleAdminRoutes(
 
   if (path === '/api/v1/teachers' && method === 'POST') {
     const admin = await requireAuth(request, env, ['ADMIN']);
-    const body = await readJson<{ name?: string; phone?: string; roleLabelId?: string | null }>(request);
+    const body = await readJson<{
+      name?: string;
+      phone?: string;
+      roleLabelId?: string | null;
+      qualification?: string;
+      emergencyContact?: string | null;
+    }>(request);
     const name = (body.name ?? '').trim();
     const phone = normalizeIndianPhone(body.phone ?? '');
+    const qualification = (body.qualification ?? '').trim();
+    const rawEmergencyContact = (body.emergencyContact ?? '').trim();
+    const emergencyContact = rawEmergencyContact ? normalizeIndianPhone(rawEmergencyContact) : null;
 
     if (!name) throw new HttpError(400, 'Teacher name is required.');
     if (!isValidIndianPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit Indian mobile number.');
+    if (qualification.length > 160) throw new HttpError(400, 'Qualification must be 160 characters or fewer.');
+    if (emergencyContact && !isValidIndianPhone(emergencyContact)) {
+      throw new HttpError(400, 'Enter a valid 10-digit Indian emergency contact number.');
+    }
     if (await isPhoneTaken(env.DB, phone)) {
       throw new HttpError(409, `Phone number ${phone} is already registered to another account.`);
     }
@@ -427,8 +441,8 @@ export async function handleAdminRoutes(
         "INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by) VALUES (?, ?, 'TEACHER', NULL, 'PENDING_PIN', 0, 1, ?, ?)"
       ).bind(userId, phone, now, admin.id),
       env.DB.prepare(
-        'INSERT INTO teachers (id, user_id, name, role_label_id, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-      ).bind(teacherId, userId, name, role?.id ?? null, now, now),
+        'INSERT INTO teachers (id, user_id, name, role_label_id, qualification, emergency_contact, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).bind(teacherId, userId, name, role?.id ?? null, qualification || null, emergencyContact, now, now),
     ]);
 
     await recordAdminAction(env.DB, admin.id, 'TEACHER_CREATED', userId, name, {
@@ -448,7 +462,8 @@ export async function handleAdminRoutes(
         roleLabelId: role?.id ?? null,
         roleLabelName: role?.name ?? null,
         photoUrl: null,
-        qualification: null,
+        qualification: qualification || null,
+        emergencyContact,
         email: null,
         updatedAt: now,
         createdAt: now,
@@ -622,7 +637,13 @@ export async function handleAdminRoutes(
   if (tchMatch && method === 'PATCH') {
     const admin = await requireAuth(request, env, ['ADMIN']);
     const teacherId = decodeURIComponent(tchMatch[1]);
-    const body = await readJson<{ name?: string; phone?: string; roleLabelId?: string | null }>(request);
+    const body = await readJson<{
+      name?: string;
+      phone?: string;
+      roleLabelId?: string | null;
+      qualification?: string;
+      emergencyContact?: string | null;
+    }>(request);
     return updateTeacherInternal(env, admin.id, teacherId, body);
   }
 
@@ -1015,6 +1036,7 @@ function mapTeacherRow(r: {
   role_label_name: string | null;
   photo_url: string | null;
   qualification: string | null;
+  emergency_contact: string | null;
   email: string | null;
   updated_at: string;
   created_at: string;
@@ -1031,6 +1053,7 @@ function mapTeacherRow(r: {
     roleLabelName: r.role_label_name,
     photoUrl: r.photo_url,
     qualification: r.qualification,
+    emergencyContact: r.emergency_contact,
     email: r.email,
     updatedAt: r.updated_at,
     createdAt: r.created_at,
@@ -1041,7 +1064,7 @@ async function getTeacherById(db: D1Database, teacherId: string) {
   const row = await db
     .prepare(
       `SELECT t.id, t.user_id, t.name, u.phone, u.status, u.failed_attempts, u.is_active,
-              t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification,
+              t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification, t.emergency_contact,
               t.email, t.updated_at, t.created_at
        FROM teachers t
        JOIN users u ON u.id = t.user_id
@@ -1057,7 +1080,7 @@ async function updateTeacherInternal(
   env: Env,
   adminId: string,
   teacherId: string,
-  input: { name?: string; phone?: string; roleLabelId?: string | null }
+  input: { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null }
 ) {
   const existing = await getTeacherById(env.DB, teacherId);
   if (!existing) throw new HttpError(404, 'Teacher not found.');
@@ -1098,12 +1121,29 @@ async function updateTeacherInternal(
     });
   }
 
+  let nextQualification = existing.qualification;
+  if (input.qualification !== undefined) {
+    nextQualification = input.qualification.trim() || null;
+    if (nextQualification && nextQualification.length > 160) {
+      throw new HttpError(400, 'Qualification must be 160 characters or fewer.');
+    }
+  }
+
+  let nextEmergencyContact = existing.emergencyContact;
+  if (input.emergencyContact !== undefined) {
+    const raw = (input.emergencyContact ?? '').trim();
+    nextEmergencyContact = raw ? normalizeIndianPhone(raw) : null;
+    if (nextEmergencyContact && !isValidIndianPhone(nextEmergencyContact)) {
+      throw new HttpError(400, 'Enter a valid 10-digit Indian emergency contact number.');
+    }
+  }
+
   const now = new Date().toISOString();
   await env.DB.batch([
     env.DB.prepare('UPDATE users SET phone = ? WHERE id = ?').bind(nextPhone, existing.userId),
     env.DB.prepare(
-      'UPDATE teachers SET name = ?, role_label_id = ?, updated_at = ? WHERE id = ?'
-    ).bind(nextName, nextRoleId, now, teacherId),
+      'UPDATE teachers SET name = ?, role_label_id = ?, qualification = ?, emergency_contact = ?, updated_at = ? WHERE id = ?'
+    ).bind(nextName, nextRoleId, nextQualification, nextEmergencyContact, now, teacherId),
   ]);
 
   await recordAdminAction(env.DB, adminId, 'TEACHER_UPDATED', existing.userId, nextName);

@@ -23,6 +23,8 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [qualification, setQualification] = useState('');
+  const [emergencyContact, setEmergencyContact] = useState('');
   const [roleLabelId, setRoleLabelId] = useState<string>('');
   const [addingRole, setAddingRole] = useState(false);
   const [newRoleName, setNewRoleName] = useState('');
@@ -40,6 +42,8 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
     if (open) {
       setName(teacher?.name ?? '');
       setPhone(teacher?.phone ?? '');
+      setQualification(teacher?.qualification ?? '');
+      setEmergencyContact(teacher?.emergencyContact ?? '');
       setRoleLabelId(teacher?.roleLabelId ?? '');
       setAddingRole(false);
       setNewRoleName('');
@@ -72,6 +76,8 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
           name: name.trim(),
           phone: normalizeIndianPhone(phone),
           roleLabelId: roleLabelId || null,
+          qualification: qualification.trim(),
+          emergencyContact: emergencyContact.trim() ? normalizeIndianPhone(emergencyContact) : null,
         });
         showToast('Teacher details updated.');
         void queryClient.invalidateQueries({ queryKey: queryKeys.teacher(teacher.id) });
@@ -80,6 +86,8 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
           name: name.trim(),
           phone: normalizeIndianPhone(phone),
           roleLabelId: roleLabelId || null,
+          qualification: qualification.trim(),
+          emergencyContact: emergencyContact.trim() ? normalizeIndianPhone(emergencyContact) : null,
         });
         showToast('Teacher created in Pending PIN state.');
       }
@@ -104,6 +112,14 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
     }
     if (!isValidIndianPhone(phone)) {
       setError('Enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+    if (qualification.trim().length > 160) {
+      setError('Qualification must be 160 characters or fewer.');
+      return;
+    }
+    if (emergencyContact.trim() && !isValidIndianPhone(emergencyContact)) {
+      setError('Enter a valid 10-digit Indian emergency contact number.');
       return;
     }
     if (isEdit) {
@@ -139,6 +155,23 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
             onChange={(e) => setPhone(e.target.value)}
             placeholder="10-digit mobile"
             hint="Unique across Admin, Teacher, and Student accounts"
+          />
+
+          <Input
+            label="Emergency Contact (optional)"
+            type="tel"
+            inputMode="numeric"
+            value={emergencyContact}
+            onChange={(e) => setEmergencyContact(e.target.value)}
+            placeholder="10-digit mobile number"
+          />
+
+          <Input
+            label="Qualification (optional)"
+            value={qualification}
+            onChange={(e) => setQualification(e.target.value)}
+            placeholder="e.g. M.Sc. Nursing"
+            maxLength={160}
           />
 
           <div className="space-y-2">
