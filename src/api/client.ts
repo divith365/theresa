@@ -370,6 +370,11 @@ export const api = {
       ? runMock(() => mock.apiSaveCurriculum(rows))
       : http('/api/v1/curriculum', { method: 'PUT', body: JSON.stringify(rows) }),
 
+  updateCurriculumSubject: (subjectId: string, input: { subject: string; maxMarks?: number }): Promise<Subject> =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateCurriculumSubject(subjectId, input))
+      : http(`/api/v1/curriculum/${encodeURIComponent(subjectId)}`, { method: 'PATCH', body: JSON.stringify(input) }),
+
   deleteCurriculumSubject: (subjectId: string): Promise<{ deleted: true }> =>
     USE_MOCK
       ? runMock(() => mock.apiDeleteCurriculumSubject(subjectId))

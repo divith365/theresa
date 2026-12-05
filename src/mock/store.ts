@@ -4467,6 +4467,38 @@ function subjectHasMarks(db: MockDatabaseState, subjectId: string) {
     db.marksChangeLogs.some((change) => change.subjectId === subjectId);
 }
 
+export async function apiUpdateCurriculumSubject(
+  subjectId: string,
+  input: { subject: string; maxMarks?: number }
+): Promise<Subject> {
+  const { db } = requireSession(['ADMIN']);
+  const subject = db.subjects.find((item) => item.id === subjectId && item.program === 'BSc Nursing');
+  if (!subject) throw new ApiError(404, 'Subject not found.');
+  const semester = subject.semester ?? 1;
+  if (!loadMockModuleSettings().activeSemesters.includes(semester)) {
+    throw new ApiError(400, `Semester ${semester} is disabled for curriculum changes.`);
+  }
+
+  const name = input.subject.trim();
+  if (!name) throw new ApiError(400, 'Enter a subject name.');
+  if (db.subjects.some((item) => item.id !== subjectId && item.program === subject.program &&
+    (item.semester ?? 1) === semester && item.name.toLowerCase() === name.toLowerCase())) {
+    throw new ApiError(409, 'A subject with this name already exists in the semester.');
+  }
+  const maximum = input.maxMarks;
+  if (maximum !== undefined) {
+    if (!Number.isFinite(maximum) || maximum <= 0) throw new ApiError(400, 'Maximum marks must be greater than zero.');
+    if (db.marks.some((mark) => mark.subjectId === subjectId && (mark.marksObtained ?? 0) > maximum)) {
+      throw new ApiError(409, 'The maximum is below an existing score. Correct that score before lowering the maximum.');
+    }
+    subject.maxMarks = maximum;
+  }
+
+  subject.name = name;
+  saveDb(db);
+  return { ...subject, semester, canDelete: !subjectHasMarks(db, subjectId) };
+}
+
 export async function apiDeleteCurriculumSubject(subjectId: string): Promise<{ deleted: true }> {
   const { db } = requireSession(['ADMIN']);
   const subject = db.subjects.find((item) => item.id === subjectId && item.program === 'BSc Nursing');

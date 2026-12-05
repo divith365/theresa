@@ -76,10 +76,49 @@ export async function handleMarksRoutes(
     }
   }
 
-  const subjectDelete = path.match(/^\/api\/v1\/curriculum\/([^/]+)$/);
-  if (subjectDelete && method === 'DELETE') {
+  const subjectRoute = path.match(/^\/api\/v1\/curriculum\/([^/]+)$/);
+  if (subjectRoute && method === 'PATCH') {
     await requireAuth(request, env, ['ADMIN']);
-    const subjectId = subjectDelete[1];
+    const subjectId = decodeURIComponent(subjectRoute[1]);
+    const body = await readJson<{ subject?: string; maxMarks?: number }>(request);
+    const name = typeof body?.subject === 'string' ? body.subject.trim() : '';
+    if (!name) throw new HttpError(400, 'Enter a subject name.');
+    if (body.maxMarks !== undefined && (!Number.isFinite(body.maxMarks) || body.maxMarks <= 0)) {
+      throw new HttpError(400, 'Maximum marks must be greater than zero.');
+    }
+
+    const existing = await env.DB.prepare("SELECT semester FROM subjects WHERE id = ? AND program = 'BSc Nursing'")
+      .bind(subjectId).first<{ semester: number }>();
+    if (!existing) throw new HttpError(404, 'Subject not found.');
+    const { activeSemesters } = await getAppModuleSettings(env.DB);
+    if (!activeSemesters.includes(existing.semester)) {
+      throw new HttpError(400, `Semester ${existing.semester} is disabled for curriculum changes.`);
+    }
+
+    try {
+      const updated = await env.DB.prepare(
+        `UPDATE subjects SET name = ?, max_marks = COALESCE(?, max_marks)
+         WHERE id = ? AND program = 'BSc Nursing'
+         RETURNING id, name, program, semester, display_order, max_marks,
+                   NOT EXISTS (SELECT 1 FROM marks WHERE subject_id = subjects.id)
+                   AND NOT EXISTS (SELECT 1 FROM marks_change_log WHERE subject_id = subjects.id) AS can_delete`
+      ).bind(name, body.maxMarks ?? null, subjectId).first<CurriculumSubject & { can_delete: number }>();
+      if (!updated) throw new HttpError(404, 'Subject not found.');
+      return json(adminSubject(updated));
+    } catch (error) {
+      if (String(error).includes('Configured maximum is below existing marks')) {
+        throw new HttpError(409, 'The maximum is below an existing score. Correct that score before lowering the maximum.');
+      }
+      if (String(error).includes('UNIQUE constraint failed: subjects.')) {
+        throw new HttpError(409, 'A subject with this name already exists in the semester.');
+      }
+      throw error;
+    }
+  }
+
+  if (subjectRoute && method === 'DELETE') {
+    await requireAuth(request, env, ['ADMIN']);
+    const subjectId = decodeURIComponent(subjectRoute[1]);
     const removed = await env.DB.prepare(
       `DELETE FROM subjects
        WHERE id = ? AND program = 'BSc Nursing'

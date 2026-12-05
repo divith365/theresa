@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useQueryClient } from '@tanstack/react-query';
@@ -18,7 +18,8 @@ export function CurriculumSettingsCard() {
   const [selectedSemester, setSelectedSemester] = useState<number | null>(null);
   const [subject, setSubject] = useState('');
   const [maximum, setMaximum] = useState('');
-  const [editing, setEditing] = useState(false);
+  const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
+  const subjectInput = useRef<HTMLInputElement>(null);
   const [deleteTarget, setDeleteTarget] = useState<Subject | null>(null);
   const modules = useModuleSettings();
   const activeSemesters = modules.data?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
@@ -30,7 +31,7 @@ export function CurriculumSettingsCard() {
   useEffect(() => {
     if (!modules.data || selectedSemester === semester) return;
     setSelectedSemester(semester);
-    setEditing(false);
+    setEditingSubject(null);
     setSubject('');
     setMaximum('');
     setSubjectError('');
@@ -69,6 +70,33 @@ export function CurriculumSettingsCard() {
   function invalidateStudentMarks() {
     void queryClient.invalidateQueries({ queryKey: ['student'], refetchType: 'none' });
     void queryClient.invalidateQueries({ queryKey: queryKeys.myStudentMarks, refetchType: 'none' });
+  }
+
+  function resetSubjectForm() {
+    setEditingSubject(null);
+    setSubject('');
+    setMaximum('');
+    setSubjectError('');
+  }
+
+  async function saveSubjectEdit(target: Subject, name: string, maxMarks?: number) {
+    setBusy(true);
+    setMessage('');
+    setError('');
+    try {
+      const updated = await api.updateCurriculumSubject(target.id, { subject: name, maxMarks });
+      await updateSubjects(updated.semester ?? semester, (subjects) =>
+        subjects.map((item) => item.id === updated.id ? updated : item)
+          .sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name))
+      );
+      invalidateStudentMarks();
+      resetSubjectForm();
+      setMessage(`Updated ${updated.name}.`);
+    } catch (cause) {
+      setSubjectError(cause instanceof Error ? cause.message : 'Could not update the subject.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function preview(file: File) {
@@ -144,11 +172,7 @@ export function CurriculumSettingsCard() {
       await api.deleteCurriculumSubject(deleteTarget.id);
       await updateSubjects(semester, (subjects) => subjects.filter((item) => item.id !== deleteTarget.id));
       invalidateStudentMarks();
-      if (editing && subject === deleteTarget.name) {
-        setEditing(false);
-        setSubject('');
-        setMaximum('');
-      }
+      if (editingSubject?.id === deleteTarget.id) resetSubjectForm();
       setMessage(`Deleted ${deleteTarget.name}.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not delete the subject.');
@@ -183,34 +207,32 @@ export function CurriculumSettingsCard() {
         event.preventDefault();
         if (busy) return;
         const name = subject.trim();
-        const maxMarks = Number(maximum);
+        const maxMarks = maximum === '' ? undefined : Number(maximum);
         if (!name) {
           setSubjectError('Enter a subject name.');
           return;
         }
-        if (!Number.isFinite(maxMarks) || maxMarks <= 0) {
+        if (maxMarks === undefined ? !editingSubject : !Number.isFinite(maxMarks) || maxMarks <= 0) {
           setSubjectError('Enter maximum marks greater than zero.');
           return;
         }
-        if (!editing && curriculum.data?.subjects.some((item) => item.name.toLowerCase() === name.toLowerCase())) {
-          setSubjectError('This subject is already in the semester. Use Edit Maximum to update it.');
+        if (curriculum.data?.subjects.some((item) => item.id !== editingSubject?.id &&
+          item.name.toLowerCase() === name.toLowerCase())) {
+          setSubjectError('A subject with this name already exists in the semester.');
           return;
         }
         setSubjectError('');
-        void save([{ semester, subject: name, maxMarks }], () => {
-          setSubject('');
-          setMaximum('');
-          setEditing(false);
-        });
+        if (editingSubject) {
+          void saveSubjectEdit(editingSubject, name, maxMarks);
+        } else if (maxMarks !== undefined) {
+          void save([{ semester, subject: name, maxMarks }], resetSubjectForm);
+        }
       }}>
         <label className="text-sm font-medium text-slate-700">
           Semester
           <select value={semester} disabled={busy} onChange={(event) => {
             setSelectedSemester(Number(event.target.value));
-            setEditing(false);
-            setSubject('');
-            setMaximum('');
-            setSubjectError('');
+            resetSubjectForm();
           }} className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2">
             {activeSemesters.map((number) => (
               <option key={number} value={number}>Semester {number}</option>
@@ -219,7 +241,7 @@ export function CurriculumSettingsCard() {
         </label>
         <label className="text-sm font-medium text-slate-700">
           Subject
-          <input required value={subject} disabled={busy || editing} onChange={(event) => {
+          <input ref={subjectInput} required value={subject} disabled={busy} onChange={(event) => {
             setSubject(event.target.value);
             setSubjectError('');
           }}
@@ -227,7 +249,9 @@ export function CurriculumSettingsCard() {
         </label>
         <label className="text-sm font-medium text-slate-700">
           Maximum marks
-          <input required type="number" step="any" min="0" value={maximum} disabled={busy}
+          <input required={!editingSubject || editingSubject.maxMarks != null}
+            placeholder={editingSubject && editingSubject.maxMarks == null ? 'Exam default' : undefined}
+            type="number" step="any" min="0" value={maximum} disabled={busy}
             onChange={(event) => {
               setMaximum(event.target.value);
               setSubjectError('');
@@ -236,14 +260,9 @@ export function CurriculumSettingsCard() {
         </label>
         <div className="flex gap-2 sm:col-span-3">
           <Button type="submit" disabled={busy}>
-            {editing ? 'Save Maximum' : 'Add Subject'}
+            {editingSubject ? 'Save Changes' : 'Add Subject'}
           </Button>
-          {editing && <Button type="button" variant="outline" disabled={busy} onClick={() => {
-            setEditing(false);
-            setSubject('');
-            setMaximum('');
-            setSubjectError('');
-          }}>Cancel</Button>}
+          {editingSubject && <Button type="button" variant="outline" disabled={busy} onClick={resetSubjectForm}>Cancel</Button>}
         </div>
         {subjectError && <p role="alert" className="text-sm text-rose-700 sm:col-span-3">{subjectError}</p>}
       </form>
@@ -254,12 +273,13 @@ export function CurriculumSettingsCard() {
             <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={item.id}>
               <span>{item.name} · {item.maxMarks ?? 'Exam default'}</span>
               <div className="flex gap-2">
-                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => {
-                  setEditing(true);
+                <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Edit ${item.name}`} onClick={() => {
+                  setEditingSubject(item);
                   setSubject(item.name);
                   setMaximum(item.maxMarks == null ? '' : String(item.maxMarks));
                   setSubjectError('');
-                }}>Edit Maximum</Button>
+                  subjectInput.current?.focus();
+                }}>Edit</Button>
                 <span title={item.canDelete ? `Delete ${item.name}` : 'Subjects with recorded marks or mark history are protected.'}>
                   <button type="button" disabled={busy || !item.canDelete}
                     aria-label={item.canDelete ? `Delete ${item.name}` : `${item.name} cannot be deleted`}
