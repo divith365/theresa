@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -25,7 +25,7 @@ import {
   ReceiptPreviewModal,
   type PreviewableReceipt,
 } from '../../components/fees/ReceiptPreviewModal';
-import { HostelAllocationLines, HostelAllocationsEditor, type HostelDraft } from '../../components/fees/HostelAllocationsEditor';
+import { HostelAllocationLines, HostelAllocationsEditor, withHostelPaymentAmount, type HostelDraft } from '../../components/fees/HostelAllocationsEditor';
 import { HostelPaymentCoverage } from '../../components/fees/HostelPaymentCoverage';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
@@ -116,16 +116,19 @@ export function StudentFeePage() {
     queryFn: () => api.getMyFees(),
     enabled: feeEnabled,
   });
-  const previouslyPaidHostel = (['FOOD', 'ACCOMMODATION'] as const).reduce((totals, component) => {
-    totals[component] = (feesQuery.data?.items ?? [])
-      .filter((receipt) => receipt.feeType === 'HOSTEL' && receipt.status === 'RECEIVED')
-      .flatMap((receipt) => receipt.hostelAllocations ?? [])
-      .filter((allocation) => allocation.component === component)
-      .flatMap(monthlyAllocations)
-      .filter((line) => line.month === currentMonth)
-      .reduce((sum, line) => sum + line.amount, 0);
+  const verifiedHostelPaiseByMonth = useMemo(() => {
+    const totals = { FOOD: new Map<string, number>(), ACCOMMODATION: new Map<string, number>() };
+    for (const receipt of feesQuery.data?.items ?? []) {
+      if (receipt.feeType !== 'HOSTEL' || receipt.status !== 'RECEIVED') continue;
+      for (const allocation of receipt.hostelAllocations ?? []) {
+        const months = totals[allocation.component];
+        for (const { month, amount } of monthlyAllocations(allocation)) {
+          months.set(month, (months.get(month) ?? 0) + Math.round(amount * 100));
+        }
+      }
+    }
     return totals;
-  }, { FOOD: 0, ACCOMMODATION: 0 });
+  }, [feesQuery.data?.items]);
 
   const openUploadModal = (initialType: FeeType = 'COLLEGE') => {
     setFeeType(initialType);
@@ -204,7 +207,9 @@ export function StudentFeePage() {
     }
     return {
       feeType,
-      hostelAllocations: feeType === 'HOSTEL' ? parseHostelAllocations(hostelDraft, amount) : undefined,
+      hostelAllocations: feeType === 'HOSTEL'
+        ? parseHostelAllocations(withHostelPaymentAmount(hostelDraft, paidAmount), amount)
+        : undefined,
       paymentDate: paymentDate || undefined,
       paidAmount: amount,
       studentComment: studentComment.trim() || undefined,
@@ -595,20 +600,12 @@ export function StudentFeePage() {
 
           {feeType === 'HOSTEL' && (
             <HostelAllocationsEditor value={hostelDraft} onChange={setHostelDraft} month={currentMonth}
-              rates={data?.hostelSummary.rates} previouslyPaid={previouslyPaidHostel}
+              rates={data?.hostelSummary.rates} verifiedPaiseByMonth={verifiedHostelPaiseByMonth}
               paymentAmount={paidAmount} disabled={uploading} />
           )}
 
           <Input label="Amount Paid (₹)" type="number" min="0.01" step="0.01" required={!queuedReceipts.length || Boolean(file)}
-            value={paidAmount} onChange={(event) => {
-              const nextAmount = event.target.value;
-              setPaidAmount(nextAmount);
-              if (feeType === 'HOSTEL') {
-                setHostelDraft((current) => current.length === 1
-                  ? current.map((allocation) => ({ ...allocation, amount: nextAmount }))
-                  : current);
-              }
-            }} />
+            value={paidAmount} onChange={(event) => setPaidAmount(event.target.value)} />
 
           <div>
             <label htmlFor="fee-pay-date" className="mb-1 block text-sm font-medium text-slate-700">
