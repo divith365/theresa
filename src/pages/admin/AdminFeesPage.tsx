@@ -480,9 +480,9 @@ export function AdminFeesPage() {
               <Button size="sm" variant="outline" leftIcon={<Download className="h-4 w-4" />}
                 disabled={needsHostelMonth || balances.length === 0}
                 onClick={() => downloadFeeBalancesCsv(balances, activeFilters)}>
-                Download Balances CSV
+                Export
               </Button>
-              {needsHostelMonth && <p className="text-xs text-slate-600">Select a hostel fee month to download monthly balances.</p>}
+              {needsHostelMonth && <p className="text-xs text-slate-600">Select a hostel fee month to export monthly balances.</p>}
             </div>
           )}
 
