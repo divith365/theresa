@@ -79,6 +79,26 @@ function getISTTodayDate(): string {
   }).format(new Date());
 }
 
+function getHostelMonths(receipts: FeeReceiptDbRow[]): string[] {
+  const receiptMonths = receipts.flatMap((receipt) => {
+    const allocations = readHostelAllocations(receipt.hostel_allocations);
+    return allocations.length
+      ? allocations.flatMap((allocation) => monthlyAllocations(allocation).map((line) => line.month))
+      : receipt.hostel_month ? [receipt.hostel_month] : [];
+  }).filter((month) => /^\d{4}-(0[1-9]|1[0-2])$/.test(month));
+  const currentMonth = getISTTodayDate().slice(0, 7);
+  const start = receiptMonths.sort()[0] ?? currentMonth;
+  const end = [currentMonth, ...receiptMonths].sort().at(-1) ?? currentMonth;
+  const months: string[] = [];
+  const [startYear, startMonth] = start.split('-').map(Number);
+  const [endYear, endMonth] = end.split('-').map(Number);
+  for (let year = startYear, month = startMonth; year < endYear || (year === endYear && month <= endMonth);) {
+    months.push(`${year}-${String(month).padStart(2, '0')}`);
+    if (++month > 12) { month = 1; year += 1; }
+  }
+  return months;
+}
+
 function defaultKey(feeType: FeeType | HostelComponent, year: number): string {
   return `fee_default_${feeType}_y${year}`;
 }
@@ -1289,6 +1309,7 @@ export async function handleFeeRoutes(
       (s, stu) => s + (stu.balanceAmount ?? 0),
       0
     );
+    const availableHostelMonths = filters.feeType === 'HOSTEL' ? getHostelMonths(allTypeReceiptsRes.results) : undefined;
 
     const summary = {
       totalReceipts: summaryOnly ? (filters.status === null ? summaryReceipts.length :
@@ -1300,7 +1321,7 @@ export async function handleFeeRoutes(
       totalPendingBalance,
     };
     return summaryOnly ? json(summary) : json({
-      feeType: filters.feeType, yearDefaults: defaults, summary, items, studentBalances,
+      feeType: filters.feeType, yearDefaults: defaults, summary, items, studentBalances, availableHostelMonths,
       nextReceiptNumber: numbering?.number ?? DEFAULT_RECEIPT_START,
     });
   }

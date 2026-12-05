@@ -6,6 +6,12 @@ type ExportRow = { college: Balance; hostel?: Balance };
 type Cell = string | number | null;
 type Column = { label: string; value: (row: ExportRow) => Cell };
 
+function formatExcelDate(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}-${match[2]}-${match[1]}` : value;
+}
+
 const collegeAmounts: Column[] = [
   { label: 'College Expected (Annual)', value: ({ college }) => college.totalFee },
   { label: 'College Received', value: ({ college }) => college.paidTotal },
@@ -47,12 +53,14 @@ const hostelTotals: Column[] = [
 export async function downloadFeeBalancesExcel(
   collegeBalances: Balance[],
   semesters: number[],
-  hostelPeriod?: { balances: Balance[]; month: string }
+  hostelPeriods?: Array<{ balances: Balance[]; month: string }>,
+  hostelMonthlyTabs = false,
 ) {
   if (semesters.length === 0) throw new Error('No active semesters to export.');
 
   const XLSX = await import('xlsx');
   const workbook = XLSX.utils.book_new();
+  const hostelPeriod = !hostelMonthlyTabs ? hostelPeriods?.[0] : undefined;
   const hostelByStudent = new Map(hostelPeriod?.balances.map((row) => [row.studentId, row]));
   const rowsBySemester = new Map<number, ExportRow[]>(semesters.map((semester) => [semester, []]));
   for (const college of collegeBalances) {
@@ -81,7 +89,7 @@ export async function downloadFeeBalancesExcel(
     {
       label: 'Latest Received Date',
       value: ({ college, hostel }) =>
-        [college.latestReceivedDate, hostel?.latestReceivedDate].filter(Boolean).sort().at(-1) ?? null,
+        formatExcelDate([college.latestReceivedDate, hostel?.latestReceivedDate].filter(Boolean).sort().at(-1)),
     },
   ];
 
@@ -110,6 +118,60 @@ export async function downloadFeeBalancesExcel(
   }
 
   const semesterSlug = semesters.length === 1 ? `semester-${semesters[0]}` : 'active-semesters';
-  const periodSlug = hostelPeriod ? `-${hostelPeriod.month}` : '-college-only';
+  if (hostelMonthlyTabs && hostelPeriods?.length) {
+    const summaryHeader = ['Month', 'Semester', 'Students', 'Accommodation Expected', 'Accommodation Received', 'Accommodation Pending',
+      'Food Expected', 'Food Received', 'Food Pending', 'Hostel Total Received', 'Receipts Awaiting Verification'];
+    const summaryRows: Cell[][] = [];
+    const detailHeader = ['Roll Number', 'Student Name', 'Year', 'Semester',
+      'Accommodation Expected', 'Accommodation Received', 'Accommodation Pending',
+      'Food Expected', 'Food Received', 'Food Pending', 'Hostel Total Received', 'Receipts Awaiting Verification'];
+    for (const period of hostelPeriods) {
+      const hostelMap = new Map(period.balances.map((row) => [row.studentId, row]));
+      const monthRows = collegeBalances.map((college) => ({ college, hostel: hostelMap.get(college.studentId) }));
+      const detailRows = monthRows.map(({ college, hostel }) => [
+        college.rollNumber, college.name, college.year, college.semester,
+        hostel?.hostelComponentBalances?.ACCOMMODATION.expected ?? null,
+        hostel?.hostelComponentBalances?.ACCOMMODATION.received ?? null,
+        hostel?.hostelComponentBalances?.ACCOMMODATION.pending ?? null,
+        hostel?.hostelComponentBalances?.FOOD.expected ?? null,
+        hostel?.hostelComponentBalances?.FOOD.received ?? null,
+        hostel?.hostelComponentBalances?.FOOD.pending ?? null,
+        hostel?.paidTotal ?? null,
+        hostel?.pendingReceiptCount ?? null,
+      ] as Cell[]);
+      appendSheet(formatMonthYYYYMM(period.month).replace(/[^A-Za-z0-9]/g, '-').slice(0, 31), detailHeader, detailRows,
+        [['Hostel Fee Month', formatMonthYYYYMM(period.month)], []]);
+      for (const semester of semesters) {
+        const rows = monthRows.filter(({ college }) => college.semester === semester);
+        const totals = (selector: (row: ExportRow) => Cell) => rows.reduce((total, row) => total + (typeof selector(row) === 'number' ? selector(row) as number : 0), 0);
+        summaryRows.push([formatMonthYYYYMM(period.month), semester, rows.length,
+          totals(({ hostel }) => hostel?.hostelComponentBalances?.ACCOMMODATION.expected ?? null),
+          totals(({ hostel }) => hostel?.hostelComponentBalances?.ACCOMMODATION.received ?? null),
+          totals(({ hostel }) => hostel?.hostelComponentBalances?.ACCOMMODATION.pending ?? null),
+          totals(({ hostel }) => hostel?.hostelComponentBalances?.FOOD.expected ?? null),
+          totals(({ hostel }) => hostel?.hostelComponentBalances?.FOOD.received ?? null),
+          totals(({ hostel }) => hostel?.hostelComponentBalances?.FOOD.pending ?? null),
+          totals(({ hostel }) => hostel?.paidTotal ?? null),
+          totals(({ hostel }) => hostel?.pendingReceiptCount ?? null),
+        ]);
+      }
+      const total = (selector: (row: ExportRow) => Cell) => monthRows.reduce((sum, row) => sum + (typeof selector(row) === 'number' ? selector(row) as number : 0), 0);
+      summaryRows.push([formatMonthYYYYMM(period.month), 'ALL', monthRows.length,
+        total(({ hostel }) => hostel?.hostelComponentBalances?.ACCOMMODATION.expected ?? null),
+        total(({ hostel }) => hostel?.hostelComponentBalances?.ACCOMMODATION.received ?? null),
+        total(({ hostel }) => hostel?.hostelComponentBalances?.ACCOMMODATION.pending ?? null),
+        total(({ hostel }) => hostel?.hostelComponentBalances?.FOOD.expected ?? null),
+        total(({ hostel }) => hostel?.hostelComponentBalances?.FOOD.received ?? null),
+        total(({ hostel }) => hostel?.hostelComponentBalances?.FOOD.pending ?? null),
+        total(({ hostel }) => hostel?.paidTotal ?? null),
+        total(({ hostel }) => hostel?.pendingReceiptCount ?? null),
+      ]);
+    }
+    appendSheet('Hostel Summary', summaryHeader, summaryRows);
+  }
+
+  const periodSlug = hostelMonthlyTabs && hostelPeriods?.length
+    ? '-all-months'
+    : hostelPeriod ? `-${hostelPeriod.month}` : '-college-only';
   XLSX.writeFile(workbook, `fee-summary-${semesterSlug}${periodSlug}.xlsx`, { bookType: 'xlsx' });
 }

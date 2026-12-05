@@ -732,6 +732,7 @@ export interface FeeTargetSettings {
 
 export interface AdminFeesResponse {
   feeType: FeeType;
+  availableHostelMonths?: string[];
   yearDefaults: {
     college: Record<number, number | null>;
     hostel: Record<number, number | null>;

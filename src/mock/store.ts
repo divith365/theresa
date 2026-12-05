@@ -4074,6 +4074,32 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
     filters.feeType === 'HOSTEL' && filters.hostelMonth && /^\d{4}-\d{2}$/.test(filters.hostelMonth)
       ? filters.hostelMonth
       : null;
+  const availableHostelMonths = filters.feeType === 'HOSTEL' ? (() => {
+    const months = allReceipts.flatMap((receipt) => receipt.hostelAllocations?.length
+      ? receipt.hostelAllocations.flatMap((allocation) => {
+        const [startYear, startMonth] = allocation.from.split('-').map(Number);
+        const [endYear, endMonth] = allocation.to.split('-').map(Number);
+        const values: string[] = [];
+        for (let year = startYear, month = startMonth; year < endYear || (year === endYear && month <= endMonth);) {
+          values.push(`${year}-${String(month).padStart(2, '0')}`);
+          if (++month > 12) { month = 1; year += 1; }
+        }
+        return values;
+      })
+      : receipt.hostelMonth ? [receipt.hostelMonth] : []);
+    const currentMonth = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).format(new Date());
+    const sorted = months.filter((month) => /^\d{4}-(0[1-9]|1[0-2])$/.test(month)).sort();
+    const start = sorted[0] ?? currentMonth;
+    const end = [currentMonth, ...sorted].sort().at(-1) ?? currentMonth;
+    const values: string[] = [];
+    const [startYear, startMonth] = start.split('-').map(Number);
+    const [endYear, endMonth] = end.split('-').map(Number);
+    for (let year = startYear, month = startMonth; year < endYear || (year === endYear && month <= endMonth);) {
+      values.push(`${year}-${String(month).padStart(2, '0')}`);
+      if (++month > 12) { month = 1; year += 1; }
+    }
+    return values;
+  })() : undefined;
   const q = filters.q?.trim().toLowerCase() || '';
 
   const getTarget = (studentId: string, year: number): number | null => {
@@ -4241,6 +4267,7 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
     },
     items,
     studentBalances,
+    availableHostelMonths,
     nextReceiptNumber: mockReceiptNumbers().next,
   };
 }

@@ -222,10 +222,6 @@ export function AdminFeesPage() {
   };
 
   const handleExportBalances = async () => {
-    if (feeType === 'HOSTEL' && !hostelMonth) {
-      showToast('Select a hostel fee month before exporting.', 'error');
-      return;
-    }
     setExportingBalances(true);
     try {
       const exportFilters: AdminFeeFilterParams = {
@@ -238,12 +234,26 @@ export function AdminFeesPage() {
       };
       const [college, hostel] = await Promise.all([
         api.getAdminFees(exportFilters),
-        hostelMonth ? api.getAdminFees({ ...exportFilters, feeType: 'HOSTEL', hostelMonth }) : null,
+        feeType === 'HOSTEL' ? api.getAdminFees({ ...exportFilters, feeType: 'HOSTEL', hostelMonth: hostelMonth || undefined }) : null,
       ]);
       const activeSemesters = modulesQuery.data?.activeSemesters ?? [];
       const semesters = semesterFilter === 'ALL' ? activeSemesters : activeSemesters.filter((semester) => semester === semesterFilter);
-      await downloadFeeBalancesExcel(college.studentBalances, semesters, hostel ? { balances: hostel.studentBalances, month: hostelMonth } : undefined);
-      showToast('Exported the fee summary and semester sheets to Excel.');
+      let hostelPeriods: Array<{ balances: AdminStudentFeeBalanceRow[]; month: string }> | undefined;
+      if (hostel) {
+        const months = hostelMonth ? [hostelMonth] : (hostel.availableHostelMonths ?? []);
+        hostelPeriods = [];
+        for (let index = 0; index < months.length; index += 6) {
+          const results = await Promise.all(months.slice(index, index + 6).map(async (month) => ({
+            month,
+            response: await api.getAdminFees({ ...exportFilters, feeType: 'HOSTEL', hostelMonth: month }),
+          })));
+          hostelPeriods.push(...results.map(({ month, response }) => ({ month, balances: response.studentBalances })));
+        }
+      }
+      await downloadFeeBalancesExcel(college.studentBalances, semesters, hostelPeriods, Boolean(hostel && !hostelMonth));
+      showToast(hostel && !hostelMonth
+        ? `Exported the fee summary with ${hostelPeriods?.length ?? 0} monthly hostel sheets.`
+        : 'Exported the fee summary and semester sheets to Excel.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to export fee balances.', 'error');
     } finally {
@@ -365,7 +375,6 @@ export function AdminFeesPage() {
   const data = feesQuery.data;
   const items = data?.items ?? [];
   const balances = data?.studentBalances ?? [];
-  const needsHostelMonth = feeType === 'HOSTEL' && !hostelMonth;
 
   return (
     <AppShell
@@ -489,7 +498,7 @@ export function AdminFeesPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="outline" leftIcon={<Download className="h-4 w-4" />}
                 loading={exportingBalances}
-                disabled={needsHostelMonth || !modulesQuery.data}
+                disabled={!modulesQuery.data}
                 onClick={() => void handleExportBalances()}>
                 Export Excel
               </Button>
@@ -515,8 +524,6 @@ export function AdminFeesPage() {
               </div>
             </div>
           </div>
-          {needsHostelMonth && <p className="text-xs text-slate-600">Select a month to include hostel fees in the export.</p>}
-
           {/* Search and hostel month for the combined export */}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-end">
             <input
@@ -531,6 +538,7 @@ export function AdminFeesPage() {
               <legend className="text-[11px] font-semibold text-slate-600">Hostel month for export</legend>
               <HostelMonthSelect value={hostelMonth} onChange={setHostelMonth}
                 currentYear={todayIST.slice(0, 4)} allowAll />
+              <p className="text-[11px] text-slate-500">All months exports a summary and a separate sheet for each month.</p>
             </fieldset>
           </div>
 
