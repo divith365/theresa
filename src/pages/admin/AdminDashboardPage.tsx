@@ -1,12 +1,14 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  ArrowUpRight,
   CalendarOff,
   Clock,
+  Eye,
+  EyeOff,
   GraduationCap,
-  IndianRupee,
   KeyRound,
   Lock,
   MapPin,
@@ -98,21 +100,19 @@ export function AdminDashboardPage() {
           <section className="space-y-2" aria-label="Fee overview">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Fee Overview</h2>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
-              <StatCard label="College Fee Collected"
-                value={collegeFees.data ? formatINR(collegeFees.data.totalReceivedAmount) : '–'}
-                icon={<IndianRupee className="h-5 w-5 text-emerald-700" />}
+              <FeeStatCard label="College Fee Collected"
+                value={collegeFees.data ? formatINR(collegeFees.data.totalReceivedAmount) : null}
                 compactOnMobile
-                onClick={() => navigate('/admin/fees?feeType=COLLEGE&status=RECEIVED')} />
-              <StatCard label="College Fee Pending"
-                value={collegeFees.data ? formatINR(collegeFees.data.totalPendingBalance) : '–'}
-                icon={<IndianRupee className="h-5 w-5 text-amber-700" />} tone="amber"
+                detailsTo="/admin/fees?feeType=COLLEGE&status=RECEIVED" />
+              <FeeStatCard label="College Fee Pending"
+                value={collegeFees.data ? formatINR(collegeFees.data.totalPendingBalance) : null}
+                tone="amber"
                 compactOnMobile
-                onClick={() => navigate('/admin/fees?feeType=COLLEGE&view=balances')} />
-              <StatCard label={`Hostel Fee Collected · ${formatMonthYYYYMM(hostelMonth)}`}
-                value={hostelFees.data ? formatINR(hostelFees.data.totalReceivedAmount) : '–'}
-                icon={<IndianRupee className="h-5 w-5 text-emerald-700" />}
+                detailsTo="/admin/fees?feeType=COLLEGE&view=balances" />
+              <FeeStatCard label={`Hostel Fee Collected · ${formatMonthYYYYMM(hostelMonth)}`}
+                value={hostelFees.data ? formatINR(hostelFees.data.totalReceivedAmount) : null}
                 className="col-span-2 sm:col-span-1"
-                onClick={() => navigate(`/admin/fees?feeType=HOSTEL&status=RECEIVED&startDate=${hostelStart}&endDate=${hostelEnd}`)} />
+                detailsTo={`/admin/fees?feeType=HOSTEL&status=RECEIVED&startDate=${hostelStart}&endDate=${hostelEnd}`} />
             </div>
             {(collegeFees.isError || hostelFees.isError) && <ErrorBanner message="Could not load fee totals."
               onRetry={() => { void collegeFees.refetch(); void hostelFees.refetch(); }} />}
@@ -250,14 +250,69 @@ export function AdminDashboardPage() {
   );
 }
 
+function FeeStatCard({
+  label,
+  value,
+  detailsTo,
+  tone = 'default',
+  compactOnMobile = false,
+  className = '',
+}: {
+  label: string;
+  value: string | null;
+  detailsTo: string;
+  tone?: 'default' | 'amber';
+  compactOnMobile?: boolean;
+  className?: string;
+}) {
+  const [revealed, setRevealed] = useState(false);
+  const showValue = revealed && value !== null;
+
+  useEffect(() => {
+    if (!revealed) return;
+    function hideWhenAway() {
+      if (document.hidden) setRevealed(false);
+    }
+    document.addEventListener('visibilitychange', hideWhenAway);
+    return () => document.removeEventListener('visibilitychange', hideWhenAway);
+  }, [revealed]);
+
+  return (
+    <div className={`flex min-w-0 flex-col justify-between rounded-2xl border ${
+      tone === 'amber' ? 'border-amber-200 bg-amber-50/30' : 'border-slate-200 bg-white'
+    } ${compactOnMobile ? 'p-2.5 sm:p-4' : 'p-4'} ${className}`}>
+      <div className="flex items-center justify-between gap-1.5">
+        <span className={`font-medium text-slate-600 ${compactOnMobile ? 'text-[10px] sm:text-xs' : 'text-xs'}`}>{label}</span>
+        <Link to={detailsTo} aria-label={`Open fee records for ${label}`} title="Open fee records"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-teal-700 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-teal-700">
+          <ArrowUpRight aria-hidden="true" className="h-4 w-4" />
+        </Link>
+      </div>
+      <button type="button" disabled={value === null} onClick={() => setRevealed((previous) => !previous)}
+        aria-label={showValue ? `Hide ${label}: ${value}` : `Show ${label} amount`}
+        className="mt-1 inline-flex min-h-9 min-w-0 items-center gap-1.5 self-start rounded-lg text-left focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50">
+        {showValue ? (
+          <>
+            <span className={`min-w-0 font-bold text-slate-900 tabular-nums ${compactOnMobile ? 'text-sm max-sm:break-all sm:text-2xl' : 'text-2xl'}`}>{value}</span>
+            <EyeOff aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-500" />
+          </>
+        ) : (
+          <>
+            <Eye aria-hidden="true" className="h-4 w-4 shrink-0 text-teal-700" />
+            <span className="text-xs font-semibold text-teal-700">Show amount</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
+}
+
 function StatCard({
   label,
   value,
   icon,
   tone = 'default',
   compactText = false,
-  compactOnMobile = false,
-  className = '',
   onClick,
 }: {
   label: string;
@@ -265,8 +320,6 @@ function StatCard({
   icon: React.ReactNode;
   tone?: 'default' | 'amber' | 'rose';
   compactText?: boolean;
-  compactOnMobile?: boolean;
-  className?: string;
   onClick?: () => void;
 }) {
   const borderClass =
@@ -277,24 +330,20 @@ function StatCard({
         : 'border-slate-200 bg-white';
 
   const Tag = onClick ? 'button' : 'div';
-  const valueClass = compactOnMobile
-    ? 'mt-1 text-sm max-sm:break-all sm:mt-2 sm:text-2xl'
-    : compactText ? 'mt-2 text-sm leading-snug' : 'mt-2 text-2xl';
+  const valueClass = compactText ? 'text-sm leading-snug' : 'text-2xl';
   return (
     <Tag
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`flex min-w-0 flex-col justify-between rounded-2xl border text-left transition-shadow ${borderClass} ${
-        compactOnMobile ? 'p-2.5 sm:p-4' : 'p-4'
-      } ${className} ${
+      className={`flex min-w-0 flex-col justify-between rounded-2xl border p-4 text-left transition-shadow ${borderClass} ${
         onClick ? 'hover:shadow-sm active:bg-slate-50' : ''
       }`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className={`font-medium text-slate-500 ${compactOnMobile ? 'text-[10px] sm:text-xs' : 'text-xs'}`}>{label}</span>
-        {compactOnMobile ? <span className="hidden sm:inline-flex">{icon}</span> : icon}
+        <span className="text-xs font-medium text-slate-500">{label}</span>
+        {icon}
       </div>
-      <p className={`font-bold text-slate-900 tabular-nums ${valueClass}`}>
+      <p className={`mt-2 font-bold text-slate-900 tabular-nums ${valueClass}`}>
         {value}
       </p>
     </Tag>
