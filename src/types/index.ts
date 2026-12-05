@@ -711,6 +711,11 @@ export interface AdminStudentFeeBalanceRow {
   pendingReceiptCount: number;
   receivedReceiptCount: number;
   hostelRates?: Record<HostelComponent, number | null>;
+  hostelComponentBalances?: Record<HostelComponent, {
+    expected: number | null;
+    received: number;
+    pending: number | null;
+  }>;
 }
 
 export interface FeeTargetSettings {

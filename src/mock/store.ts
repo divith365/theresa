@@ -4046,10 +4046,22 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
 
   const stuBalMap = new Map<string, AdminStudentFeeBalanceRow>();
   const studentBalances: AdminStudentFeeBalanceRow[] = studentsMatching.map((stu) => {
+    const stuRecs = allReceipts.filter((r) => r.studentId === stu.id);
     const hostelRates = filters.feeType === 'HOSTEL' ? mockHostelRates(targets, stu) : undefined;
+    const hostelComponentBalances = hostelRates && monthFilter ? Object.fromEntries(
+      HOSTEL_COMPONENTS.map((component) => {
+        const expected = hostelRates[component];
+        const received = stuRecs.filter((receipt) => receipt.status === 'RECEIVED')
+          .reduce((sum, receipt) => sum + mockReceiptAmount(receipt, monthFilter, component), 0);
+        return [component, {
+          expected,
+          received,
+          pending: expected === null ? null : Math.max(0, Math.round((expected - received) * 100) / 100),
+        }];
+      })
+    ) as NonNullable<AdminStudentFeeBalanceRow['hostelComponentBalances']> : undefined;
     const totalFee = hostelRates && HOSTEL_COMPONENTS.some((component) => hostelRates[component] !== null)
       ? (hostelRates.ACCOMMODATION ?? 0) + (hostelRates.FOOD ?? 0) : getTarget(stu.id, stu.year);
-    const stuRecs = allReceipts.filter((r) => r.studentId === stu.id);
     const stats = computeMockFeeBalance(stuRecs, totalFee, monthFilter);
     if (hostelRates && monthFilter && HOSTEL_COMPONENTS.some((component) => hostelRates[component] !== null)) {
       stats.balanceAmount = HOSTEL_COMPONENTS.reduce((sum, component) => {
@@ -4077,6 +4089,7 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
         (r) => r.status === 'RECEIVED' && mockReceiptCoversMonth(r, monthFilter)
       ).length,
       hostelRates,
+      hostelComponentBalances,
     };
     stuBalMap.set(stu.id, row);
     return row;

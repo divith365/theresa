@@ -1109,6 +1109,23 @@ export async function handleFeeRoutes(
       const totalFee = hostelRates ? (hostelRates.ACCOMMODATION == null && hostelRates.FOOD == null
         ? legacyTarget : (hostelRates.ACCOMMODATION ?? 0) + (hostelRates.FOOD ?? 0)) : legacyTarget;
       const stats = computeBalanceFromReceipts(mapped, totalFee, filters.hostelMonth);
+      const hostelComponentBalances = hostelRates && filters.hostelMonth ? Object.fromEntries(
+        HOSTEL_COMPONENTS.map((component) => {
+          const expected = hostelRates[component];
+          const received = stuReceipts
+            .filter((receipt) => receipt.status === 'RECEIVED')
+            .flatMap((receipt) => readHostelAllocations(receipt.hostel_allocations))
+            .filter((allocation) => allocation.component === component)
+            .flatMap(monthlyAllocations)
+            .filter((line) => line.month === filters.hostelMonth)
+            .reduce((sum, line) => sum + line.amount, 0);
+          return [component, {
+            expected,
+            received,
+            pending: expected === null ? null : Math.max(0, Math.round((expected - received) * 100) / 100),
+          }];
+        })
+      ) as Record<HostelComponent, { expected: number | null; received: number; pending: number | null }> : undefined;
       if (hostelRates) {
         const month = filters.hostelMonth;
         const matched = stuReceipts.filter((receipt) => receipt.status === 'RECEIVED' && hostelMonthMatches(receipt, month));
@@ -1160,6 +1177,7 @@ export async function handleFeeRoutes(
         pendingReceiptCount,
         receivedReceiptCount,
         hostelRates,
+        hostelComponentBalances,
       };
     });
 

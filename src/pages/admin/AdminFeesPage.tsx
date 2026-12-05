@@ -145,6 +145,7 @@ export function AdminFeesPage() {
 
   // Downloads & preview
   const [downloadingZip, setDownloadingZip] = useState(false);
+  const [exportingBalances, setExportingBalances] = useState(false);
   const [previewTarget, setPreviewTarget] = useState<PreviewableReceipt | null>(null);
 
   // Verify / Reject Modal state
@@ -221,11 +222,30 @@ export function AdminFeesPage() {
   };
 
   const handleExportBalances = async () => {
+    if (!hostelMonth) {
+      showToast('Select a hostel fee month before exporting.', 'error');
+      return;
+    }
+    setExportingBalances(true);
     try {
-      await downloadFeeBalancesExcel(balances, activeFilters);
-      showToast('Exported fee balances to Excel.');
+      const exportFilters: AdminFeeFilterParams = {
+        feeType: 'COLLEGE',
+        semester: semesterFilter,
+        status: 'ALL',
+        year: 'ALL',
+        q: searchQ.trim() || undefined,
+        sort: 'newest',
+      };
+      const [college, hostel] = await Promise.all([
+        api.getAdminFees(exportFilters),
+        api.getAdminFees({ ...exportFilters, feeType: 'HOSTEL', hostelMonth }),
+      ]);
+      await downloadFeeBalancesExcel(college.studentBalances, hostel.studentBalances, semesterFilter, hostelMonth);
+      showToast('Exported the fee summary and semester sheets to Excel.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to export fee balances.', 'error');
+    } finally {
+      setExportingBalances(false);
     }
   };
 
@@ -343,7 +363,7 @@ export function AdminFeesPage() {
   const data = feesQuery.data;
   const items = data?.items ?? [];
   const balances = data?.studentBalances ?? [];
-  const needsHostelMonth = feeType === 'HOSTEL' && !hostelMonth;
+  const needsHostelMonth = !hostelMonth;
 
   return (
     <AppShell
@@ -464,7 +484,8 @@ export function AdminFeesPage() {
 
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="outline" leftIcon={<Download className="h-4 w-4" />}
-                disabled={needsHostelMonth || balances.length === 0}
+                loading={exportingBalances}
+                disabled={needsHostelMonth}
                 onClick={() => void handleExportBalances()}>
                 Export Excel
               </Button>
@@ -490,14 +511,10 @@ export function AdminFeesPage() {
               </div>
             </div>
           </div>
-          {needsHostelMonth && <p className="text-xs text-slate-600">Select a hostel fee month to export monthly balances.</p>}
+          {needsHostelMonth && <p className="text-xs text-slate-600">Select a hostel fee month to export the combined fee summary.</p>}
 
-          {/* Search (+ aligned Hostel Month when Hostel tab active) */}
-          <div
-            className={`grid gap-2 ${
-              feeType === 'HOSTEL' ? 'grid-cols-1 sm:grid-cols-2 sm:items-end' : 'grid-cols-1'
-            }`}
-          >
+          {/* Search and hostel month for the combined export */}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-end">
             <input
               type="search"
               value={searchQ}
@@ -506,13 +523,11 @@ export function AdminFeesPage() {
               className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
             />
 
-            {feeType === 'HOSTEL' && (
-              <fieldset className="flex flex-col gap-1">
-                <legend className="text-[11px] font-semibold text-slate-600">Hostel fee period</legend>
-                <HostelMonthSelect value={hostelMonth} onChange={setHostelMonth}
-                  currentYear={todayIST.slice(0, 4)} allowAll />
-              </fieldset>
-            )}
+            <fieldset className="flex flex-col gap-1">
+              <legend className="text-[11px] font-semibold text-slate-600">Hostel month for export</legend>
+              <HostelMonthSelect value={hostelMonth} onChange={setHostelMonth}
+                currentYear={todayIST.slice(0, 4)} allowAll />
+            </fieldset>
           </div>
 
           {/* Pending Verification + Sort in single line next-to-next */}
