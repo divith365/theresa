@@ -15,6 +15,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction; accounts: RosterAccount[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [processed, setProcessed] = useState(0);
   const [error, setError] = useState('');
   const { showToast } = useToast();
   const client = useQueryClient();
@@ -35,19 +36,36 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     if (!confirmation || busy) return;
     setBusy(true);
     setError('');
+    setProcessed(0);
+    const { action, accounts: targets } = confirmation;
+    const batches = action === 'DEACTIVATE' ? [targets] : targets.map((account) => [account]);
+    const failed: RosterAccount[] = [];
+    let firstError = '';
+    let changed = 0;
+    let pendingFiles: number | null | undefined;
     try {
-      const { action, accounts: targets } = confirmation;
-      const result = await api.updateRosterAccounts(userType, action, targets.map((account) => account.id));
+      for (const batch of batches) {
+        try {
+          const result = await api.updateRosterAccounts(userType, action, batch.map((account) => account.id));
+          changed += result.changed;
+          pendingFiles = result.pendingFiles ?? pendingFiles;
+        } catch (cause) {
+          failed.push(...batch);
+          if (!firstError) firstError = cause instanceof Error ? cause.message : 'Could not update the selected accounts.';
+        }
+        setProcessed((count) => count + batch.length);
+      }
       const verb = action === 'DEACTIVATE' ? 'Deactivated' : action === 'REACTIVATE' ? 'Reactivated' : 'Permanently deleted';
-      const resultText = `${verb} ${result.changed} of ${targets.length} selected.`;
-      showToast(result.pendingFiles ? `${resultText} File cleanup is pending.` : resultText);
-      setConfirmation(null);
-      setSelected([]);
+      const resultText = `${verb} ${changed} of ${targets.length} selected.`;
+      if (changed || !failed.length) showToast(pendingFiles ? `${resultText} File cleanup is pending.` : resultText);
       await Promise.all(['roster-accounts', 'students', 'student', 'teachers', 'teacher', 'search', 'marks', 'fees', 'admin', 'logs'].map(
         (key) => client.invalidateQueries({ queryKey: [key] })
       ));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not update the selected accounts.');
+      setConfirmation(failed.length ? { action, accounts: failed } : null);
+      setSelected(failed.map((account) => account.id));
+      if (failed.length) {
+        setError(failed.length === 1 ? `${failed[0].name}: ${firstError}` : `${failed.length} accounts could not be updated. First error: ${firstError}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -79,14 +97,17 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
           <>
             <p className="text-sm text-slate-700">
               {action === 'PURGE'
-                ? `This permanently removes the account and its records, including ${relatedRecords}. This cannot be undone.`
+                ? `This permanently removes the selected accounts and their records, including ${relatedRecords}. This cannot be undone.`
                 : action === 'REACTIVATE'
-                  ? 'Move this account back to the active list. Its PIN and lock status are kept.'
+                  ? 'Move the selected accounts back to the active list. Their PINs and lock status are kept.'
                   : 'Disable login for the selected accounts and move them to the Inactive list. Their records are kept.'}
             </p>
             <ul className="max-h-44 list-disc overflow-auto pl-5 text-sm">
               {confirmation.accounts.map((account) => <li key={account.id}>{account.name} · {account.rollNumber ?? account.phone}</li>)}
             </ul>
+            {busy && action !== 'DEACTIVATE' && confirmation.accounts.length > 1 && (
+              <p role="status" className="text-sm text-slate-600">Processed {processed} of {confirmation.accounts.length} accounts.</p>
+            )}
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="outline" disabled={busy} onClick={() => { setConfirmation(null); setError(''); }}>Back</Button>
               <Button variant={action === 'REACTIVATE' ? 'primary' : 'danger'} loading={busy} onClick={() => void applyAction()}>
@@ -112,15 +133,24 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                 <Button size="sm" variant="outline" loading={busy} onClick={() => void retryFiles()}>Retry File Cleanup</Button>
               </div>
             )}
-            {!inactive && accounts.length > 0 && (
+            {accounts.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={chosen.length === accounts.length}
+                  <input type="checkbox" checked={chosen.length === accounts.length} disabled={busy}
                     onChange={(event) => setSelected(event.target.checked ? accounts.map((account) => account.id) : [])} />
                   Select this page
                 </label>
-                <Button size="sm" variant="danger" disabled={!chosen.length || busy}
-                  onClick={() => confirm('DEACTIVATE', chosen)}>Deactivate Selected ({chosen.length})</Button>
+                {inactive ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="outline" disabled={!chosen.length || busy}
+                      onClick={() => confirm('REACTIVATE', chosen)}>Reactivate Selected ({chosen.length})</Button>
+                    <Button size="sm" variant="danger" disabled={!chosen.length || busy}
+                      onClick={() => confirm('PURGE', chosen)}>Delete Selected ({chosen.length})</Button>
+                  </div>
+                ) : (
+                  <Button size="sm" variant="danger" disabled={!chosen.length || busy}
+                    onClick={() => confirm('DEACTIVATE', chosen)}>Deactivate Selected ({chosen.length})</Button>
+                )}
               </div>
             )}
             {query.isPending && <p role="status" className="text-sm text-slate-600">Loading accounts…</p>}
@@ -130,9 +160,9 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
               {accounts.map((account) => (
                 <li key={account.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                   <label className="flex items-center gap-2 text-sm">
-                    {!inactive && <input type="checkbox" checked={selected.includes(account.id)}
+                    <input type="checkbox" checked={selected.includes(account.id)} disabled={busy}
                       onChange={(event) => setSelected((previous) => event.target.checked
-                        ? [...previous, account.id] : previous.filter((id) => id !== account.id))} />}
+                        ? [...previous, account.id] : previous.filter((id) => id !== account.id))} />
                     <span><span className="font-medium">{account.name}</span><br />
                       <span className="text-xs text-slate-600">
                         {account.rollNumber && `${account.rollNumber} · Semester ${account.semester} · `}{account.phone}
