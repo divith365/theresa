@@ -38,7 +38,7 @@ import type { FeeReceiptStatus, FeeType, StudentFeeReceipt } from '../../types';
 import { formatDateDMY, formatINR, formatISTDateTimeDMY, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
 import { compressReceiptImageToWebp } from '../../utils/image';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
-import { parseHostelAllocations } from '../../../shared/hostelFees';
+import { monthlyAllocations, parseHostelAllocations } from '../../../shared/hostelFees';
 import { downloadOfficialFeeReceipt } from '../../utils/officialFeeReceipt';
 
 type ReceiptUpload = Parameters<typeof api.uploadFeeReceipt>[0];
@@ -116,6 +116,16 @@ export function StudentFeePage() {
     queryFn: () => api.getMyFees(),
     enabled: feeEnabled,
   });
+  const previouslyPaidHostel = (['FOOD', 'ACCOMMODATION'] as const).reduce((totals, component) => {
+    totals[component] = (feesQuery.data?.items ?? [])
+      .filter((receipt) => receipt.feeType === 'HOSTEL' && receipt.status === 'RECEIVED')
+      .flatMap((receipt) => receipt.hostelAllocations ?? [])
+      .filter((allocation) => allocation.component === component)
+      .flatMap(monthlyAllocations)
+      .filter((line) => line.month === currentMonth)
+      .reduce((sum, line) => sum + line.amount, 0);
+    return totals;
+  }, { FOOD: 0, ACCOMMODATION: 0 });
 
   const openUploadModal = (initialType: FeeType = 'COLLEGE') => {
     setFeeType(initialType);
@@ -585,11 +595,20 @@ export function StudentFeePage() {
 
           {feeType === 'HOSTEL' && (
             <HostelAllocationsEditor value={hostelDraft} onChange={setHostelDraft} month={currentMonth}
-              rates={data?.hostelSummary.rates} paymentAmount={paidAmount} disabled={uploading} />
+              rates={data?.hostelSummary.rates} previouslyPaid={previouslyPaidHostel}
+              paymentAmount={paidAmount} disabled={uploading} />
           )}
 
           <Input label="Amount Paid (₹)" type="number" min="0.01" step="0.01" required={!queuedReceipts.length || Boolean(file)}
-            value={paidAmount} onChange={(event) => setPaidAmount(event.target.value)} />
+            value={paidAmount} onChange={(event) => {
+              const nextAmount = event.target.value;
+              setPaidAmount(nextAmount);
+              if (feeType === 'HOSTEL') {
+                setHostelDraft((current) => current.length === 1
+                  ? current.map((allocation) => ({ ...allocation, amount: nextAmount }))
+                  : current);
+              }
+            }} />
 
           <div>
             <label htmlFor="fee-pay-date" className="mb-1 block text-sm font-medium text-slate-700">

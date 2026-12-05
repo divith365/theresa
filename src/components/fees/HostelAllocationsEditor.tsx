@@ -12,11 +12,12 @@ export function toHostelDraft(allocations: HostelAllocation[] = []): HostelDraft
   return allocations.map((item) => ({ ...item, amount: String(item.amount) }));
 }
 
-export function HostelAllocationsEditor({ value, onChange, month, rates, paymentAmount = '', disabled }: {
+export function HostelAllocationsEditor({ value, onChange, month, rates, previouslyPaid = {}, paymentAmount = '', disabled }: {
   value: HostelDraft;
   onChange: (value: HostelDraft) => void;
   month: string;
   rates?: Record<HostelComponent, number | null>;
+  previouslyPaid?: Partial<Record<HostelComponent, number>>;
   paymentAmount?: string;
   disabled?: boolean;
 }) {
@@ -33,8 +34,10 @@ export function HostelAllocationsEditor({ value, onChange, month, rates, payment
     const currentCount = monthsInRange(entry.from, entry.to).length;
     const nextCount = monthsInRange(from, to).length;
     const currentAmountPaise = Math.round((parseFeeAmount(entry.amount) || 0) * 100);
-    const followsMonthlyRate = rate != null && currentCount > 0 &&
-      currentAmountPaise === Math.round(rate * currentCount * 100);
+    const followsMonthlyRate = rate != null && (
+      (currentCount > 0 && currentAmountPaise === Math.round(rate * currentCount * 100)) ||
+      (currentCount === 0 && currentAmountPaise === 0)
+    );
     update(component, {
       from,
       to,
@@ -72,7 +75,7 @@ export function HostelAllocationsEditor({ value, onChange, month, rates, payment
                   <p className="text-xs text-slate-600 sm:col-span-2">
                     Expected for {count} month{count === 1 ? '' : 's'} at {formatINR(rate)}/month: <strong>{formatINR(rate * count)}</strong>
                     {' · '}Allocated: <strong>{formatINR(parseFeeAmount(entry.amount) || 0)}</strong>
-                    {' · '}Due: <strong>{formatINR(Math.max(0, rate * count - (parseFeeAmount(entry.amount) || 0)))}</strong>
+                    {' · '}Due after prior payments: <strong>{formatINR(Math.max(0, rate * count - (previouslyPaid[component] ?? 0) - (parseFeeAmount(entry.amount) || 0)))}</strong>
                   </p>
                 )}
                 <Input label={`${HOSTEL_LABELS[component]} amount (₹)`} type="number" min="0.01" step="0.01" required value={entry.amount}
