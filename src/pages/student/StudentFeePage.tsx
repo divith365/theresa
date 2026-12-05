@@ -93,7 +93,7 @@ export function StudentFeePage() {
       <div className="space-y-5">
         {fees.isPending && <LoadingSkeleton />}
         {fees.isError && <ErrorBanner message="Could not load your fee passbook." onRetry={() => void fees.refetch()} />}
-        {data && <FeePassbook entries={data.entries ?? []} name={data.student.name} rollNumber={data.student.rollNumber} />}
+        {data && <FeePassbook entries={data.entries ?? []} student={data.student} />}
         {submissions.length > 0 && (
           <section className="space-y-2">
             <h2 className="font-semibold text-slate-900">Payment submissions</h2>

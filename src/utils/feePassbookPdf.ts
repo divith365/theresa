@@ -1,8 +1,9 @@
 import {
   FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, FEE_ENTRY_COLOURS,
-  PASSBOOK_ENTRY_LABELS, passbookBalance, passbookRows, type PassbookEntry,
+  PASSBOOK_ENTRY_LABELS, passbookBalance, passbookRows, type StudentPassbook,
 } from '../../shared/feePassbook';
 import { formatDateDMY, getISTDateKey } from './date';
+import { addTrustworkFooters, COLLEGE_ADDRESS, COLLEGE_NAME, loadPdfImage, loadTrustworkMark } from './pdfBranding';
 
 function money(paise: number) {
   return (Math.abs(paise) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -13,10 +14,12 @@ function balanceLabel(paise: number) {
   return `${money(paise)} ${paise > 0 ? 'due' : 'advance'}`;
 }
 
-export async function createFeePassbookPdf(entries: PassbookEntry[], name: string, rollNumber: string) {
-  const { jsPDF } = await import('jspdf');
+export async function createFeePassbookPdf({ student, entries }: StudentPassbook) {
+  const [{ jsPDF }, crest, trustworkMark] = await Promise.all([
+    import('jspdf'), loadPdfImage('/images/college-logo.jpg'), loadTrustworkMark(),
+  ]);
   const doc = new jsPDF({ format: 'a4', compress: true });
-  doc.setProperties({ title: 'Student Fee Passbook', author: "St. Theresa's College of Nursing" });
+  doc.setProperties({ title: 'Student Fee Passbook', author: COLLEGE_NAME });
   const margin = 14;
   const width = 182;
   const bottom = 275;
@@ -40,20 +43,38 @@ export async function createFeePassbookPdf(entries: PassbookEntry[], name: strin
     function header(continued: boolean) {
       doc.setFillColor(colour.accent);
       doc.rect(0, 0, doc.internal.pageSize.getWidth(), 6, 'F');
-      text("ST. THERESA'S COLLEGE OF NURSING", margin, 17, 10, muted, true);
-      text('STUDENT FEE PASSBOOK', margin + width, 17, 9, muted, true, 'right');
+      let collegeX = margin;
+      if (crest) {
+        try {
+          doc.addImage(crest, 'JPEG', margin, 10, 14, 14);
+          collegeX += 18;
+        } catch {
+          // The college name and address remain visible without the crest.
+        }
+      }
+      text(COLLEGE_NAME, collegeX, 16, 13, ink, true);
+      text(COLLEGE_ADDRESS, collegeX, 22, 8.5, muted);
+      text('STUDENT FEE PASSBOOK', margin + width, 16, 8, muted, true, 'right');
       doc.setFillColor(colour.tint);
-      doc.roundedRect(margin, 23, width, 25, 2, 2, 'F');
-      text(title, margin + 5, 34, 19, colour.accent, true);
-      text(continued ? 'Continued' : 'Account statement', margin + 5, 42, 9, muted);
-      text('CURRENT BALANCE', margin + width - 5, 32, 8, colour.accent, true, 'right');
-      text(closing ? `INR ${balanceLabel(closing)}` : balanceLabel(closing), margin + width - 5, 41, 12, ink, true, 'right');
+      doc.roundedRect(margin, 29, width, 25, 2, 2, 'F');
+      text(title, margin + 5, 40, 19, colour.accent, true);
+      text(continued ? 'Continued' : 'Account statement', margin + 5, 48, 9, muted);
+      text('CURRENT BALANCE', margin + width - 5, 38, 8, colour.accent, true, 'right');
+      text(closing ? `INR ${balanceLabel(closing)}` : balanceLabel(closing), margin + width - 5, 47, 12, ink, true, 'right');
+      text('STUDENT', margin, 62, 8, muted, true);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      const studentLines = doc.splitTextToSize(name, 107) as string[];
-      for (const [i, nameLine] of studentLines.entries()) text(nameLine, margin, 56 + i * 4.5, 10, ink, true);
-      text(`Roll No. ${rollNumber}`, margin + width, 56, 9, muted, false, 'right');
-      const top = 59 + studentLines.length * 4.5;
+      doc.setFontSize(11);
+      const studentLines = doc.splitTextToSize(student.name, 103) as string[];
+      for (const [i, nameLine] of studentLines.entries()) text(nameLine, margin, 68 + i * 4.5, 11, ink, true);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      const studentMeta = [
+        `Reg No. ${student.registrationNumber || 'Not recorded'}`,
+        `Roll No. ${student.rollNumber}`,
+        `BSc Nursing | Semester ${student.semester}`,
+      ].flatMap((field) => doc.splitTextToSize(field, 72) as string[]);
+      for (const [i, field] of studentMeta.entries()) text(field, margin + width, 62 + i * 4.5, 9, muted, false, 'right');
+      const top = Math.max(68 + studentLines.length * 4.5, 62 + studentMeta.length * 4.5) + 2;
       doc.setFillColor(colour.accent);
       doc.rect(margin, top, width, 9, 'F');
       text('Date', 17, top + 5.7, 8.5, '#ffffff', true);
@@ -99,18 +120,11 @@ export async function createFeePassbookPdf(entries: PassbookEntry[], name: strin
     }
   }
 
-  const pageCount = doc.getNumberOfPages();
-  for (let page = 1; page <= pageCount; page++) {
-    doc.setPage(page);
-    doc.setDrawColor(line);
-    doc.line(margin, 281, margin + width, 281);
-    text('Student Fee Passbook', margin, 287, 8, muted);
-    text(`Page ${page} of ${pageCount}`, margin + width, 287, 8, muted, false, 'right');
-  }
+  addTrustworkFooters(doc, trustworkMark, margin);
   return doc;
 }
 
-export async function downloadFeePassbookPdf(entries: PassbookEntry[], name: string, rollNumber: string) {
-  const document = await createFeePassbookPdf(entries, name, rollNumber);
-  document.save(`Fee-Passbook-${rollNumber.replace(/[^a-zA-Z0-9-]/g, '-')}.pdf`);
+export async function downloadFeePassbookPdf(passbook: StudentPassbook) {
+  const document = await createFeePassbookPdf(passbook);
+  document.save(`Fee-Passbook-${passbook.student.rollNumber.replace(/[^a-zA-Z0-9-]/g, '-')}.pdf`);
 }

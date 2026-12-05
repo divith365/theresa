@@ -274,10 +274,10 @@ export async function handleFeeRoutes(
     const user = await requireFeeAccess(request, env, ['STUDENT']);
 
     const stu = await env.DB.prepare(
-      'SELECT id, name, roll_number, program, year, semester FROM students WHERE user_id = ?'
+      'SELECT id, name, roll_number, registration_number, program, year, semester FROM students WHERE user_id = ?'
     )
       .bind(user.id)
-      .first<{ id: string; name: string; roll_number: string; program: string; year: number; semester: number }>();
+      .first<{ id: string; name: string; roll_number: string; registration_number: string | null; program: string; year: number; semester: number }>();
 
     if (!stu) throw new HttpError(404, 'Student profile not found.');
 
@@ -292,6 +292,7 @@ export async function handleFeeRoutes(
         id: stu.id,
         name: stu.name,
         rollNumber: stu.roll_number,
+        registrationNumber: stu.registration_number,
         program: stu.program,
         year: stu.year,
         semester: stu.semester,

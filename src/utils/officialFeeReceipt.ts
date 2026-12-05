@@ -2,26 +2,27 @@ import { HOSTEL_LABELS } from '../../shared/hostelFees';
 import { FEE_ACCOUNT_LABELS } from '../../shared/feePassbook';
 import { api } from '../api/client';
 import { formatDateDMY, formatMonthYYYYMM, getISTDateKey } from './date';
+import { addTrustworkFooters, COLLEGE_NAME, loadPdfImage, loadTrustworkMark } from './pdfBranding';
 
-export async function downloadOfficialFeeReceipt(id: string) {
-  const { receipt, student } = await api.getOfficialFeeReceipt(id);
+export async function createOfficialFeeReceiptPdf({ receipt, student }: Awaited<ReturnType<typeof api.getOfficialFeeReceipt>>) {
   if (receipt.status !== 'RECEIVED' || !receipt.officialReceiptNumber || !receipt.receivedDate) {
     throw new Error('This payment has no official receipt.');
   }
-  const { jsPDF } = await import('jspdf');
+  const [{ jsPDF }, crest, trustworkMark] = await Promise.all([
+    import('jspdf'), loadPdfImage('/images/college-logo.jpg'), loadTrustworkMark(),
+  ]);
   const doc = new jsPDF();
   const margin = 20;
   const width = 170;
   const money = (amount: number) => `INR ${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
   try {
-    const response = await fetch('/images/college-logo.jpg');
-    if (response.ok) doc.addImage(new Uint8Array(await response.arrayBuffer()), 'JPEG', margin, 19, 19, 19);
+    if (crest) doc.addImage(crest, 'JPEG', margin, 19, 19, 19);
   } catch {
     // The receipt remains downloadable if the optional logo is unavailable.
   }
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
-  doc.text("St. Theresa's College of Nursing", margin + 24, 26);
+  doc.text(COLLEGE_NAME, margin + 24, 26);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
   doc.text('BSc Nursing', margin + 24, 33);
@@ -69,5 +70,12 @@ export async function downloadOfficialFeeReceipt(id: string) {
   doc.text(`Total received: ${money(receipt.receivedAmount ?? 0)}`, margin + width - 4, y + 4, { align: 'right' });
   doc.setFont('helvetica', 'normal');
   doc.text('Verified and issued by the college through the student portal.', margin, y + 20);
-  doc.save(`Fee-Receipt-${receipt.officialReceiptNumber}.pdf`);
+  addTrustworkFooters(doc, trustworkMark, margin);
+  return doc;
+}
+
+export async function downloadOfficialFeeReceipt(id: string) {
+  const payment = await api.getOfficialFeeReceipt(id);
+  const doc = await createOfficialFeeReceiptPdf(payment);
+  doc.save(`Fee-Receipt-${payment.receipt.officialReceiptNumber}.pdf`);
 }

@@ -15,11 +15,10 @@ export function passbookBalanceLabel(paise: number) {
   return `${formatINR(Math.abs(paise) / 100)} ${paise > 0 ? 'due' : 'advance'}`;
 }
 
-export function FeePassbook({ entries, name, rollNumber, adminStudent }: {
+export function FeePassbook({ entries, student, admin = false }: {
   entries: PassbookEntry[];
-  name: string;
-  rollNumber: string;
-  adminStudent?: PassbookStudent;
+  student: PassbookStudent;
+  admin?: boolean;
 }) {
   const [account, setAccount] = useState<FeeAccount>('COLLEGE');
   const [downloading, setDownloading] = useState<'pdf' | 'excel' | null>(null);
@@ -28,10 +27,10 @@ export function FeePassbook({ entries, name, rollNumber, adminStudent }: {
   async function exportPassbook(format: 'pdf' | 'excel') {
     setDownloading(format);
     try {
-      if (format === 'pdf') await downloadFeePassbookPdf(entries, name, rollNumber);
-      else if (adminStudent) {
+      if (format === 'pdf') await downloadFeePassbookPdf({ entries, student });
+      else if (admin) {
         const { downloadPassbookExcel } = await import('../../utils/feePassbookExcel');
-        await downloadPassbookExcel({ student: adminStudent, entries });
+        await downloadPassbookExcel({ student, entries });
       }
     } catch {
       showToast('Could not download the passbook.', 'error');
@@ -42,11 +41,17 @@ export function FeePassbook({ entries, name, rollNumber, adminStudent }: {
   return (
     <section className="space-y-3" aria-label="Fee passbook">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold text-slate-900">{name} · {rollNumber}</h2>
+        <div>
+          <h2 className="font-semibold text-slate-900">{student.name}</h2>
+          <p className="text-xs text-slate-600">
+            {student.registrationNumber && `Reg No. ${student.registrationNumber} · `}
+            Roll No. {student.rollNumber} · Semester {student.semester}
+          </p>
+        </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" loading={downloading === 'pdf'} disabled={downloading !== null}
             leftIcon={<Download className="h-4 w-4" />} onClick={() => void exportPassbook('pdf')}>Download Passbook PDF</Button>
-          {adminStudent && <Button size="sm" variant="outline" loading={downloading === 'excel'} disabled={downloading !== null}
+          {admin && <Button size="sm" variant="outline" loading={downloading === 'excel'} disabled={downloading !== null}
             onClick={() => void exportPassbook('excel')}>Download Passbook Excel</Button>}
         </div>
       </div>

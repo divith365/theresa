@@ -3,7 +3,7 @@ import { parseFeeAmount } from '../../shared/feeAmounts';
 import { json, readJson } from '../helpers';
 import { HttpError, type Env } from '../types';
 
-const STUDENT_FIELDS = 's.id, s.name, s.roll_number AS rollNumber, s.semester';
+const STUDENT_FIELDS = 's.id, s.name, s.roll_number AS rollNumber, s.registration_number AS registrationNumber, s.semester';
 const ACTIVE_STUDENTS = 'FROM students s JOIN users u ON u.id = s.user_id AND u.is_active = 1';
 const ENTRY_FIELDS = `e.id AS entryId, e.account, e.kind, e.amount_paise AS amountPaise, e.posted_at AS date,
   e.reason, e.period, e.receipt_id AS receiptId, e.receipt_number AS receiptNumber, e.historical,
@@ -36,8 +36,8 @@ export async function getPassbookReport(db: D1Database, semester: string): Promi
     .bind(semester === 'ALL' ? null : Number(semester), Number(semester === 'ALL' ? 0 : semester))
     .all<PassbookStudent & EntryRow>();
   const passbooks = new Map<string, StudentPassbook>();
-  for (const { id, name, rollNumber, semester, ...entry } of results) {
-    const passbook = passbooks.get(id) ?? { student: { id, name, rollNumber, semester }, entries: [] };
+  for (const { id, name, rollNumber, registrationNumber, semester, ...entry } of results) {
+    const passbook = passbooks.get(id) ?? { student: { id, name, rollNumber, registrationNumber, semester }, entries: [] };
     if (entry.entryId) passbook.entries.push(mapEntry(entry));
     passbooks.set(id, passbook);
   }

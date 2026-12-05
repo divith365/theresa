@@ -1,18 +1,19 @@
 import { FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, type PassbookReportScope, type StudentPassbook } from '../../shared/feePassbook';
 import { summarizePassbooks } from '../../shared/passbookReport';
 import { formatDateDMY, getISTDateKey } from './date';
+import { addTrustworkFooters, COLLEGE_NAME, loadTrustworkMark } from './pdfBranding';
 
 const number = (paise: number) => (paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const balance = (paise: number) => paise === 0 ? 'Settled' : `${number(Math.abs(paise))} ${paise > 0 ? 'due' : 'advance'}`;
 
 export async function createPassbookReportPdf(passbooks: StudentPassbook[], scope: PassbookReportScope) {
-  const { jsPDF } = await import('jspdf');
+  const [{ jsPDF }, trustworkMark] = await Promise.all([import('jspdf'), loadTrustworkMark()]);
   const doc = new jsPDF({ orientation: 'landscape', format: 'a4', compress: true });
   const report = summarizePassbooks(passbooks);
   const title = scope === 'ALL' ? 'All semesters' : `Semester ${scope}`;
   const margin = 14;
   const right = 283;
-  const bottom = 190;
+  const bottom = 182;
   const ink = '#0f172a';
   const teal = '#115e59';
   const date = formatDateDMY(getISTDateKey(new Date().toISOString()));
@@ -26,7 +27,7 @@ export async function createPassbookReportPdf(passbooks: StudentPassbook[], scop
   const detailColumns = [20, 65, 174, 227, 277];
 
   function header(section: string, detail: boolean) {
-    text("ST. THERESA'S COLLEGE OF NURSING", margin, 14, 9, teal, true);
+    text(COLLEGE_NAME.toUpperCase(), margin, 14, 9, teal, true);
     text(date, right, 14, 9, '#475569', false, 'right');
     text(`Fee Passbook Report | ${title}`, margin, 24, 17, ink, true);
     text(section, margin, 31, 10, '#475569');
@@ -91,13 +92,7 @@ export async function createPassbookReportPdf(passbooks: StudentPassbook[], scop
       y += height;
     }
   }
-  for (let page = 1; page <= doc.getNumberOfPages(); page++) {
-    doc.setPage(page);
-    doc.setDrawColor('#cbd5e1');
-    doc.line(margin, 195, right, 195);
-    text('Positive net = due. Negative net = advance.', margin, 201, 8, '#475569');
-    text(`Page ${page} of ${doc.getNumberOfPages()}`, right, 201, 8, '#475569', false, 'right');
-  }
+  addTrustworkFooters(doc, trustworkMark, margin, ['Positive net = due. Negative net = advance.']);
   return doc;
 }
 

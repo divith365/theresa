@@ -1,5 +1,5 @@
 import type { HostelAllocation, HostelComponent } from '../../shared/hostelFees';
-import type { FeeAccount, PassbookEntry } from '../../shared/feePassbook';
+import type { FeeAccount, PassbookEntry, PassbookStudent } from '../../shared/feePassbook';
 
 export type UserType = 'ADMIN' | 'TEACHER' | 'STUDENT';
 export type RosterUserType = 'TEACHER' | 'STUDENT';
@@ -661,13 +661,9 @@ export interface StudentFeeReceipt {
 }
 
 export interface StudentFeesResponse {
-  student: {
-    id: string;
-    name: string;
-    rollNumber: string;
+  student: PassbookStudent & {
     program: string;
     year: number;
-    semester: number;
   };
   items: StudentFeeReceipt[];
   entries: PassbookEntry[];

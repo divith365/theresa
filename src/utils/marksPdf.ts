@@ -1,6 +1,7 @@
 import type { jsPDF } from 'jspdf';
 import type { Exam, StudentRecord, Subject } from '../types';
 import { formatIST, formatMarksValue } from './date';
+import { addTrustworkFooters, COLLEGE_ADDRESS, COLLEGE_NAME, loadPdfImage, loadTrustworkMark } from './pdfBranding';
 
 export interface MarksPdfDownloaderInfo {
   name: string;
@@ -34,23 +35,7 @@ function sanitizeFilenamePart(value: string): string {
     .replace(/^_+|_+$/g, '') || 'Student';
 }
 
-async function loadCollegeLogoDataUrl(): Promise<string | null> {
-  try {
-    const res = await fetch('/images/college-logo.jpg');
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return await new Promise<string | null>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    });
-  } catch {
-    return null;
-  }
-}
-
-function drawCollegeHeader(doc: jsPDF, logoDataUrl: string | null, pageWidth: number, margin: number): number {
+function drawCollegeHeader(doc: jsPDF, logo: Uint8Array | null, pageWidth: number, margin: number): number {
   const contentWidth = pageWidth - margin * 2;
 
   // Top teal rule
@@ -58,9 +43,9 @@ function drawCollegeHeader(doc: jsPDF, logoDataUrl: string | null, pageWidth: nu
   doc.rect(margin, 12, contentWidth, 1.5, 'F');
 
   const headerTop = 17;
-  if (logoDataUrl) {
+  if (logo) {
     try {
-      doc.addImage(logoDataUrl, 'JPEG', margin, headerTop, 17, 17);
+      doc.addImage(logo, 'JPEG', margin, headerTop, 17, 17);
     } catch {
       // Ignore image embedding failure and continue with text header
     }
@@ -70,12 +55,12 @@ function drawCollegeHeader(doc: jsPDF, logoDataUrl: string | null, pageWidth: nu
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
-  doc.text("St. Theresa's College of Nursing", centerX, headerTop + 6, { align: 'center' });
+  doc.text(COLLEGE_NAME, centerX, headerTop + 6, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.setTextColor(71, 85, 105);
-  doc.text('Dr. Rajkumar Road, Bangalore-10', centerX, headerTop + 11.5, { align: 'center' });
+  doc.text(COLLEGE_ADDRESS, centerX, headerTop + 11.5, { align: 'center' });
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
@@ -195,50 +180,15 @@ function drawTableHeader(
   return y + rowH;
 }
 
-function drawFooters(
-  doc: jsPDF,
-  downloadedBy: MarksPdfDownloaderInfo,
-  downloadedAt: string,
-  margin: number
-) {
-  const totalPages = doc.getNumberOfPages();
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const footerLineY = pageHeight - 17;
-
-  const idSuffix = downloadedBy.id ? ` · ${downloadedBy.id}` : '';
-  const roleSuffix = downloadedBy.role ? ` (${downloadedBy.role})` : '';
-  const downloadedByText = `Downloaded by: ${downloadedBy.name}${idSuffix}${roleSuffix}`;
-
-  for (let page = 1; page <= totalPages; page++) {
-    doc.setPage(page);
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.3);
-    doc.line(margin, footerLineY, pageWidth - margin, footerLineY);
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.setTextColor(30, 41, 59);
-    doc.text(downloadedByText, margin, footerLineY + 5);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text(`Date of Download: ${downloadedAt}`, margin, footerLineY + 9.5);
-    doc.text(`Page ${page} of ${totalPages}`, pageWidth - margin, footerLineY + 5, { align: 'right' });
-  }
-}
-
-export async function downloadStudentMarksPdf({
+export async function createStudentMarksPdf({
   student,
   subjects,
   exams,
   marks,
   downloadedBy,
-}: DownloadStudentMarksPdfParams): Promise<void> {
-  const [{ jsPDF: JsPDFCtor }, logoDataUrl] = await Promise.all([
-    import('jspdf'),
-    loadCollegeLogoDataUrl(),
+}: DownloadStudentMarksPdfParams) {
+  const [{ jsPDF: JsPDFCtor }, logo, trustworkMark] = await Promise.all([
+    import('jspdf'), loadPdfImage('/images/college-logo.jpg'), loadTrustworkMark(),
   ]);
 
   const doc = new JsPDFCtor({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -246,10 +196,10 @@ export async function downloadStudentMarksPdf({
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 14;
   const contentWidth = pageWidth - margin * 2;
-  const footerReserveY = pageHeight - 24;
+  const footerReserveY = pageHeight - 34;
   const downloadedAt = formatIST(new Date().toISOString());
 
-  let y = drawCollegeHeader(doc, logoDataUrl, pageWidth, margin);
+  let y = drawCollegeHeader(doc, logo, pageWidth, margin);
   y = drawStudentMetaCard(doc, student, downloadedAt, margin, y, contentWidth);
 
   const byKey = new Map(marks.map((m) => [`${m.subjectId}:${m.examId}`, m]));
@@ -266,7 +216,7 @@ export async function downloadStudentMarksPdf({
 
     if (y + rowH > footerReserveY) {
       doc.addPage();
-      y = drawCollegeHeader(doc, logoDataUrl, pageWidth, margin);
+      y = drawCollegeHeader(doc, logo, pageWidth, margin);
       y = drawTableHeader(doc, exams, margin, y, slColW, subjectColW, examColW);
     }
 
@@ -336,7 +286,18 @@ export async function downloadStudentMarksPdf({
     );
   }
 
-  drawFooters(doc, downloadedBy, downloadedAt, margin);
+  const idSuffix = downloadedBy.id ? ` | ${downloadedBy.id}` : '';
+  const roleSuffix = downloadedBy.role ? ` (${downloadedBy.role})` : '';
+  addTrustworkFooters(doc, trustworkMark, margin, [
+    `Downloaded by: ${downloadedBy.name}${idSuffix}${roleSuffix}`,
+    `Date of Download: ${downloadedAt}`,
+  ]);
+  return doc;
+}
+
+export async function downloadStudentMarksPdf(params: DownloadStudentMarksPdfParams): Promise<void> {
+  const doc = await createStudentMarksPdf(params);
+  const { student } = params;
 
   const safeRoll = sanitizeFilenamePart(student.rollNumber);
   const safeName = sanitizeFilenamePart(student.name);

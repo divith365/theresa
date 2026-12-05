@@ -3879,7 +3879,7 @@ export async function apiGetMyFees(): Promise<StudentFeesResponse> {
   const items = loadMockFeeReceipts().filter((receipt) => receipt.studentId === stu.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return {
-    student: { id: stu.id, name: stu.name, rollNumber: stu.rollNumber, program: stu.program, year: stu.year, semester: stu.semester ?? 1 },
+    student: { id: stu.id, name: stu.name, rollNumber: stu.rollNumber, registrationNumber: stu.registrationNumber, program: stu.program, year: stu.year, semester: stu.semester ?? 1 },
     items, entries: mockPassbookEntries(stu.id),
   };
 }
@@ -3964,14 +3964,14 @@ export async function apiDeleteMyFeeReceipt(id: string): Promise<void> {
 export async function apiGetPassbookRoster() {
   const { db } = requireMockFeeAccess('ADMIN');
   return db.students.filter((student) => student.isActive)
-    .map(({ id, name, rollNumber, semester }) => ({ id, name, rollNumber, semester: semester ?? 1 }));
+    .map(({ id, name, rollNumber, registrationNumber, semester }) => ({ id, name, rollNumber, registrationNumber, semester: semester ?? 1 }));
 }
 
 export async function apiGetStudentPassbook(studentId: string) {
   const { db } = requireMockFeeAccess('ADMIN');
   const student = db.students.find((item) => item.id === studentId);
   if (!student) throw new ApiError(404, 'Student not found.');
-  return { student: { id: student.id, name: student.name, rollNumber: student.rollNumber, semester: student.semester ?? 1 },
+  return { student: { id: student.id, name: student.name, rollNumber: student.rollNumber, registrationNumber: student.registrationNumber, semester: student.semester ?? 1 },
     entries: mockPassbookEntries(studentId) };
 }
 

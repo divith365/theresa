@@ -161,8 +161,7 @@ export function AdminFeesPage() {
             </Select>}
             {studentId && passbook.isPending && <LoadingSkeleton />}
             {passbook.isError && <ErrorBanner message="Could not load this passbook." onRetry={() => void passbook.refetch()} />}
-            {passbook.data && <FeePassbook key={studentId} entries={passbook.data.entries} adminStudent={passbook.data.student}
-              name={passbook.data.student.name} rollNumber={passbook.data.student.rollNumber} />}
+            {passbook.data && <FeePassbook key={studentId} entries={passbook.data.entries} student={passbook.data.student} admin />}
           </section>
         )}
         {tab === 'post' && roster.isSuccess && (
