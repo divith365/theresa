@@ -13,6 +13,7 @@ export function CurriculumSettingsCard() {
   const [rows, setRows] = useState<Array<CurriculumRow & { rowNumber: number; error?: string }>>([]);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [subjectError, setSubjectError] = useState('');
   const [busy, setBusy] = useState(false);
   const [selectedSemester, setSelectedSemester] = useState<number | null>(null);
   const [subject, setSubject] = useState('');
@@ -32,6 +33,7 @@ export function CurriculumSettingsCard() {
     setEditing(false);
     setSubject('');
     setMaximum('');
+    setSubjectError('');
     setRows([]);
     setDeleteTarget(null);
   }, [modules.data, selectedSemester, semester]);
@@ -179,12 +181,23 @@ export function CurriculumSettingsCard() {
     <div className="space-y-3">
       <form className="grid gap-3 sm:grid-cols-3" onSubmit={(event) => {
         event.preventDefault();
-        if (busy || !subject.trim()) return;
-        if (!editing && curriculum.data?.subjects.some((item) => item.name.toLowerCase() === subject.trim().toLowerCase())) {
-          setError('This subject is already in the semester. Use Edit Maximum to update it.');
+        if (busy) return;
+        const name = subject.trim();
+        const maxMarks = Number(maximum);
+        if (!name) {
+          setSubjectError('Enter a subject name.');
           return;
         }
-        void save([{ semester, subject: subject.trim(), maxMarks: Number(maximum) }], () => {
+        if (!Number.isFinite(maxMarks) || maxMarks <= 0) {
+          setSubjectError('Enter maximum marks greater than zero.');
+          return;
+        }
+        if (!editing && curriculum.data?.subjects.some((item) => item.name.toLowerCase() === name.toLowerCase())) {
+          setSubjectError('This subject is already in the semester. Use Edit Maximum to update it.');
+          return;
+        }
+        setSubjectError('');
+        void save([{ semester, subject: name, maxMarks }], () => {
           setSubject('');
           setMaximum('');
           setEditing(false);
@@ -197,6 +210,7 @@ export function CurriculumSettingsCard() {
             setEditing(false);
             setSubject('');
             setMaximum('');
+            setSubjectError('');
           }} className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2">
             {activeSemesters.map((number) => (
               <option key={number} value={number}>Semester {number}</option>
@@ -205,25 +219,33 @@ export function CurriculumSettingsCard() {
         </label>
         <label className="text-sm font-medium text-slate-700">
           Subject
-          <input required value={subject} disabled={busy || editing} onChange={(event) => setSubject(event.target.value)}
+          <input required value={subject} disabled={busy || editing} onChange={(event) => {
+            setSubject(event.target.value);
+            setSubjectError('');
+          }}
             className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2" />
         </label>
         <label className="text-sm font-medium text-slate-700">
           Maximum marks
-          <input required type="number" step="0.1" min="0.1" value={maximum} disabled={busy}
-            onChange={(event) => setMaximum(event.target.value)}
+          <input required type="number" step="any" min="0" value={maximum} disabled={busy}
+            onChange={(event) => {
+              setMaximum(event.target.value);
+              setSubjectError('');
+            }}
             className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2" />
         </label>
         <div className="flex gap-2 sm:col-span-3">
-          <Button type="submit" disabled={busy || !subject.trim() || Number(maximum) <= 0}>
+          <Button type="submit" disabled={busy}>
             {editing ? 'Save Maximum' : 'Add Subject'}
           </Button>
           {editing && <Button type="button" variant="outline" disabled={busy} onClick={() => {
             setEditing(false);
             setSubject('');
             setMaximum('');
+            setSubjectError('');
           }}>Cancel</Button>}
         </div>
+        {subjectError && <p role="alert" className="text-sm text-rose-700 sm:col-span-3">{subjectError}</p>}
       </form>
       {curriculum.isError && <p role="alert" className="text-sm text-rose-700">Could not load subjects for this semester.</p>}
       {curriculum.data && curriculum.data.subjects.length > 0 && (
@@ -236,6 +258,7 @@ export function CurriculumSettingsCard() {
                   setEditing(true);
                   setSubject(item.name);
                   setMaximum(item.maxMarks == null ? '' : String(item.maxMarks));
+                  setSubjectError('');
                 }}>Edit Maximum</Button>
                 <span title={item.canDelete ? `Delete ${item.name}` : 'Subjects with recorded marks or mark history are protected.'}>
                   <button type="button" disabled={busy || !item.canDelete}
