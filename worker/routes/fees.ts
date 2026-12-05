@@ -32,6 +32,8 @@ const FEE_RECEIPT_R_COLS = `r.id, r.student_id, r.user_id, r.fee_type, r.college
   r.status, r.received_amount, r.balance_amount, r.received_date, r.admin_comment,
   r.reviewed_by, r.reviewed_at, r.created_at, r.updated_at, r.hostel_allocations, r.official_number, r.issued_at`;
 
+const ACTIVE_STUDENT_JOIN = 'JOIN users u ON u.id = s.user_id AND u.is_active = 1';
+
 interface FeeReceiptDbRow {
   id: string;
   student_id: string;
@@ -883,6 +885,7 @@ export async function handleFeeRoutes(
       `SELECT ${FEE_RECEIPT_R_COLS}, r.receipt_data, s.name AS student_name, s.roll_number, s.year AS student_year, s.semester AS student_semester
        FROM student_fee_receipts r
        JOIN students s ON s.id = r.student_id
+       ${ACTIVE_STUDENT_JOIN}
        ${whereSql}
        ORDER BY s.semester ASC, s.roll_number ASC, r.created_at DESC
        LIMIT 150`
@@ -1051,6 +1054,7 @@ export async function handleFeeRoutes(
           `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number, s.year AS student_year, s.semester AS student_semester
            FROM student_fee_receipts r
            JOIN students s ON s.id = r.student_id
+           ${ACTIVE_STUDENT_JOIN}
            WHERE r.fee_type = ?`
         )
           .bind(filters.feeType)
@@ -1059,6 +1063,7 @@ export async function handleFeeRoutes(
           `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number, s.year AS student_year, s.semester AS student_semester
            FROM student_fee_receipts r
            JOIN students s ON s.id = r.student_id
+           ${ACTIVE_STUDENT_JOIN}
            ${whereSql}
            ORDER BY r.created_at DESC
            LIMIT 300`
@@ -1068,6 +1073,7 @@ export async function handleFeeRoutes(
         env.DB.prepare(
           `SELECT s.id, s.name, s.roll_number, s.year, s.semester
            FROM students s
+           ${ACTIVE_STUDENT_JOIN}
            ${stuWhere}
            ORDER BY s.semester ASC, s.roll_number ASC`
         )

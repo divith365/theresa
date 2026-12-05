@@ -123,6 +123,7 @@ export async function handleAccountRoutes(path: string, method: string, request:
          SELECT receipt_r2_key FROM student_fee_receipts WHERE student_id = ? AND receipt_r2_key <> ''`, account.id);
     add('DELETE FROM student_fee_receipts WHERE student_id = ?', account.id);
     add('DELETE FROM student_fee_targets WHERE student_id = ?', account.id);
+    add('DELETE FROM hostel_fee_targets WHERE student_id = ?', account.id);
     add('DELETE FROM marks_change_log WHERE student_id = ?', account.id);
     add('DELETE FROM marks WHERE student_id = ?', account.id);
     add('DELETE FROM student_contact_details WHERE student_id = ?', account.id);

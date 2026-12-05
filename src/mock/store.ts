@@ -1404,7 +1404,7 @@ export async function apiUpdateStudent(
   return student;
 }
 
-export async function apiDeleteStudent(studentId: string): Promise<void> {
+export async function apiDeactivateStudent(studentId: string): Promise<void> {
   const { db, user: admin } = requireSession(['ADMIN']);
   const student = db.students.find((s) => s.id === studentId && s.isActive);
   if (!student) throw new ApiError(404, 'Student not found.');
@@ -4059,7 +4059,9 @@ export async function apiDeleteMyFeeReceipt(id: string): Promise<void> {
 
 function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilterParams): AdminFeesResponse {
   const targets = loadMockFeeTargets();
-  const allReceipts = loadMockFeeReceipts().filter((r) => r.feeType === filters.feeType);
+  const activeStudents = db.students.filter((student) => student.isActive);
+  const stuById = new Map(activeStudents.map((student) => [student.id, student]));
+  const allReceipts = loadMockFeeReceipts().filter((r) => r.feeType === filters.feeType && stuById.has(r.studentId));
   const yearFilter = filters.year && filters.year !== 'ALL' ? Number(filters.year) : null;
   const semesterFilter = filters.semester && filters.semester !== 'ALL' ? Number(filters.semester) : null;
   const monthFilter =
@@ -4075,7 +4077,7 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
     return map[year] ?? null;
   };
 
-  const studentsMatching = db.students.filter((s) => {
+  const studentsMatching = activeStudents.filter((s) => {
     if (yearFilter !== null && s.year !== yearFilter) return false;
     if (semesterFilter !== null && (s.semester ?? 1) !== semesterFilter) return false;
     if (q && !s.name.toLowerCase().includes(q) && !s.rollNumber.toLowerCase().includes(q)) {
@@ -4136,7 +4138,6 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
     return row;
   });
 
-  const stuById = new Map(db.students.map((s) => [s.id, s]));
   const items: AdminFeeReceiptRow[] = allReceipts
     .filter((r) => {
       const stu = stuById.get(r.studentId);

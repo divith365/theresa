@@ -28,7 +28,7 @@ export function StudentDetailPage() {
   const isAdmin = session?.userType === 'ADMIN';
   const { data: moduleSettings } = useModuleSettings();
   const [editOpen, setEditOpen] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'LOCK' | 'DELETE' | 'MOVE_SEMESTER' | 'DELETE_PAST_RESULTS' | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'LOCK' | 'DEACTIVATE' | 'MOVE_SEMESTER' | 'DELETE_PAST_RESULTS' | null>(null);
   const [moveSemesterDestination, setMoveSemesterDestination] = useState<number | null>(null);
   const [deleteSemester, setDeleteSemester] = useState<number | null>(null);
   const [selectedResultSemester, setSelectedResultSemester] = useState<number | null>(null);
@@ -68,10 +68,13 @@ export function StudentDetailPage() {
       } else if (confirmAction === 'LOCK') {
         await api.lockUser(student.userId);
         showToast('Student and parent account locked.');
-      } else if (confirmAction === 'DELETE') {
-        await api.deleteStudent(student.id);
-        showToast('Student removed.');
+      } else if (confirmAction === 'DEACTIVATE') {
+        await api.deactivateStudent(student.id);
+        showToast('Student moved to Inactive.');
         void queryClient.invalidateQueries({ queryKey: ['students'] });
+        void queryClient.invalidateQueries({ queryKey: ['roster-accounts'] });
+        void queryClient.invalidateQueries({ queryKey: ['fees'] });
+        void queryClient.invalidateQueries({ queryKey: ['search'] });
         void queryClient.invalidateQueries({ queryKey: queryKeys.adminStats });
         navigate('/students', { replace: true });
         return;
@@ -426,9 +429,9 @@ export function StudentDetailPage() {
                 <Button
                   variant="danger"
                   leftIcon={<Trash2 className="h-4 w-4" />}
-                  onClick={() => setConfirmAction('DELETE')}
+                  onClick={() => setConfirmAction('DEACTIVATE')}
                 >
-                  Delete Student
+                  Deactivate Student
                 </Button>
               </div>
             </section>
@@ -443,7 +446,7 @@ export function StudentDetailPage() {
         onClose={() => setConfirmAction(null)}
         onConfirm={() => void handleConfirm()}
         loading={busy}
-        variant={confirmAction === 'DELETE' || confirmAction === 'DELETE_PAST_RESULTS' ? 'danger' : 'primary'}
+        variant={confirmAction === 'DEACTIVATE' || confirmAction === 'DELETE_PAST_RESULTS' ? 'danger' : 'primary'}
         title={
           confirmAction === 'RESET_PIN'
             ? 'Reset Student PIN?'
@@ -455,7 +458,7 @@ export function StudentDetailPage() {
                   ? 'Change Student Semester?'
                   : confirmAction === 'DELETE_PAST_RESULTS'
                     ? 'Delete Past Semester Results?'
-              : 'Delete Student?'
+              : 'Deactivate Student?'
         }
         description={
           confirmAction === 'RESET_PIN'
@@ -468,7 +471,7 @@ export function StudentDetailPage() {
                   ? `Move ${student?.name} to Semester ${moveSemesterDestination}? Existing marks stay recorded under their original semesters and remain available in the student Marks tab.`
                   : confirmAction === 'DELETE_PAST_RESULTS'
                     ? `Permanently delete Semester ${deleteSemester} marks for ${student?.name}? This cannot be undone. The audit history will be retained.`
-              : `Remove ${student?.name} (${student?.rollNumber})? This soft-deletes the student and disables login.`
+              : `Move ${student?.name} to Inactive and disable their login? Their records are kept. To remove the records permanently, use Manage Accounts → Inactive.`
         }
         confirmLabel={
           confirmAction === 'RESET_PIN'
@@ -481,7 +484,7 @@ export function StudentDetailPage() {
                   ? 'Move Student'
                   : confirmAction === 'DELETE_PAST_RESULTS'
                     ? 'Delete Results'
-              : 'Delete Student'
+              : 'Deactivate Student'
         }
       />
     </AppShell>

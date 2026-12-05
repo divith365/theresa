@@ -411,9 +411,9 @@ export const api = {
           body: JSON.stringify(input),
         }),
 
-  deleteStudent: (id: string): Promise<void> =>
+  deactivateStudent: (id: string): Promise<void> =>
     USE_MOCK
-      ? runMock(() => mock.apiDeleteStudent(id))
+      ? runMock(() => mock.apiDeactivateStudent(id))
       : http<void>(`/api/v1/students/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   deletePastSemesterResults: (id: string, semester: number): Promise<{ deletedCount: number; semester: number }> =>

@@ -370,7 +370,7 @@ export function AdminFeesPage() {
   return (
     <AppShell
       title="Student Fee Receipts"
-      subtitle="Verify bank receipts, track paid/balance & download ZIP"
+      subtitle="View and verify fees for active students"
       showBack
       backTo="/admin"
       headerRight={
