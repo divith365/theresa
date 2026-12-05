@@ -48,7 +48,8 @@ export function parseHostelAllocations(value: unknown, total: number | null): Ho
     return { component, from, to, amount };
   });
   if (sumPaise !== Math.round(total * 100)) {
-    throw new Error('Food and accommodation amounts must add up to the payment amount.');
+    const money = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+    throw new Error(`Allocated total ₹${money.format(sumPaise / 100)} does not match Amount Paid ₹${money.format(total)}. Adjust the food and accommodation allocations to match.`);
   }
   return allocations;
 }

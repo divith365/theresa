@@ -585,7 +585,7 @@ export function StudentFeePage() {
 
           {feeType === 'HOSTEL' && (
             <HostelAllocationsEditor value={hostelDraft} onChange={setHostelDraft} month={currentMonth}
-              rates={data?.hostelSummary.rates} disabled={uploading} />
+              rates={data?.hostelSummary.rates} paymentAmount={paidAmount} disabled={uploading} />
           )}
 
           <Input label="Amount Paid (₹)" type="number" min="0.01" step="0.01" required={!queuedReceipts.length || Boolean(file)}
