@@ -97,7 +97,7 @@ export function StudentMarksPage() {
                   </select>
                 </label>
               )}
-              <Badge tone="teal">Read-Only · Max 75 / Subject</Badge>
+              <Badge tone="teal">Read Only</Badge>
               <Button
                 size="sm"
                 variant="outline"

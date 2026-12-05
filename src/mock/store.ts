@@ -1106,10 +1106,11 @@ export async function apiGetStudentById(studentId: string): Promise<{
   if (!student) {
     throw new ApiError(404, 'Student not found.');
   }
-  const subjects = [...db.subjects]
-    .filter((s) => (s.semester ?? 1) === (student.semester ?? 1))
-    .sort((a, b) => a.displayOrder - b.displayOrder);
-  const exams = [...db.exams].sort((a, b) => a.displayOrder - b.displayOrder);
+  const [enrichedStudent] = attachMockAdminFeeSummaries(session.userType, [student]);
+  const settings = loadMockModuleSettings();
+  if (!settings.marksEnabled || !settings.featureEntitlements.marksEnabled) {
+    return { student: enrichedStudent, subjects: [], exams: [], marks: [] };
+  }
   const marks = db.marks
     .filter((m) => m.studentId === student.id)
     .map((m) => ({
@@ -1119,7 +1120,11 @@ export async function apiGetStudentById(studentId: string): Promise<{
       isAbsent: m.isAbsent,
     }));
 
-  const [enrichedStudent] = attachMockAdminFeeSummaries(session.userType, [student]);
+  const markedSubjectIds = new Set(marks.map((mark) => mark.subjectId));
+  const subjects = db.subjects
+    .filter((subject) => (subject.semester ?? 1) === (student.semester ?? 1) || markedSubjectIds.has(subject.id))
+    .sort((a, b) => (a.semester ?? 1) - (b.semester ?? 1) || a.displayOrder - b.displayOrder);
+  const exams = [...db.exams].sort((a, b) => a.displayOrder - b.displayOrder);
   return { student: enrichedStudent, subjects, exams, marks };
 }
 
@@ -1290,6 +1295,7 @@ export async function apiDeleteStudent(studentId: string): Promise<void> {
 
 export async function apiDeletePastSemesterResults(studentId: string, semester: number): Promise<{ deletedCount: number; semester: number }> {
   const { db, user: admin } = requireSession(['ADMIN']);
+  assertMockFeatureEnabled('marksEnabled', 'Marks & Results');
   const student = db.students.find((item) => item.id === studentId && item.isActive);
   if (!student) throw new ApiError(404, 'Student not found.');
   if (!Number.isInteger(semester) || semester < 1 || semester >= (student.semester ?? 1)) {
@@ -1299,6 +1305,7 @@ export async function apiDeletePastSemesterResults(studentId: string, semester: 
   const before = db.marks.length;
   db.marks = db.marks.filter((mark) => mark.studentId !== studentId || !subjectIds.has(mark.subjectId));
   const deletedCount = before - db.marks.length;
+  if (!deletedCount) throw new ApiError(409, 'These past results are no longer available to delete. Refresh the student record.');
   recordAdminAction(db, admin, 'PAST_SEMESTER_RESULTS_DELETED', db.users.find((user) => user.id === student.userId) ?? null, student.name,
     { studentId, semester, deletedCount, auditHistoryRetained: true });
   saveDb(db);
@@ -2011,6 +2018,7 @@ export async function apiGetMyStudentMarks(semester?: number): Promise<{
   resultSemester: number;
 }> {
   const { db, user } = requireSession(['STUDENT']);
+  assertMockFeatureEnabled('marksEnabled', 'Marks & Results');
   const student = db.students.find((s) => s.userId === user.id && s.isActive);
   if (!student) throw new ApiError(404, 'Student profile not found.');
 
@@ -2062,6 +2070,7 @@ export async function apiGetUploadLogs(filters?: {
 
 export async function apiGetMarksChangeLogs(filters?: { q?: string; source?: string }): Promise<MarksChangeLog[]> {
   const { db } = requireSession(['ADMIN']);
+  assertMockFeatureEnabled('marksEnabled', 'Marks & Results');
   let list = [...db.marksChangeLogs];
   if (filters?.source && filters.source !== 'ALL') {
     list = list.filter((l) => l.source === filters.source);
@@ -2113,7 +2122,11 @@ export async function apiGetStudentActivityLogs(filters?: {
 }): Promise<StudentActivityLog[]> {
   const { db } = requireSession(['ADMIN']);
   let list = [...(db.studentActivityLogs ?? [])];
-  if (!loadMockModuleSettings().feeManagementEnabled) list = list.filter((log) => log.category !== 'FEE');
+  const settings = loadMockModuleSettings();
+  if (!settings.feeManagementEnabled) list = list.filter((log) => log.category !== 'FEE');
+  if (!settings.marksEnabled || !settings.featureEntitlements.marksEnabled) {
+    list = list.filter((log) => log.category !== 'MARKS');
+  }
   if (filters?.category && filters.category !== 'ALL') {
     list = list.filter((l) => l.category === filters.category);
   }
@@ -2617,6 +2630,7 @@ function loadMockLeaves(): MockLeaveItem[] {
 
 export async function apiGetTodayLeaves(): Promise<TodayLeaveResponse> {
   const { db } = requireSession(['TEACHER', 'ADMIN']);
+  assertMockFeatureEnabled('leaveEnabled', 'Teacher Leave & Holidays');
   const today = getISTDateKey(new Date().toISOString());
   const items = loadMockLeaves()
     .filter((l) => l.status === 'APPROVED' && l.startDate <= today && l.endDate >= today)
@@ -2894,6 +2908,13 @@ function isMockTeacherWfhAllowed(teacherId: string, globalAllowWfh: boolean): bo
   if (!globalAllowWfh) return false;
   const map = loadMockWfhPerms();
   return map[teacherId] !== false;
+}
+
+function assertMockFeatureEnabled(feature: ModuleFeatureKey, label: string): void {
+  const settings = loadMockModuleSettings();
+  if (!settings[feature] || !settings.featureEntitlements[feature]) {
+    throw new ApiError(403, `${label} is currently disabled.`);
+  }
 }
 
 function loadMockModuleSettings(): ModuleSettings {
@@ -3551,6 +3572,7 @@ export async function apiAdminDeleteAttendance(id: string): Promise<void> {
 
 export async function apiGetLeaveHolidays(year?: number): Promise<HolidayListResponse> {
   requireSession(['TEACHER', 'ADMIN']);
+  assertMockFeatureEnabled('leaveEnabled', 'Teacher Leave & Holidays');
   const targetYear =
     year && Number.isInteger(year) && year >= 2000 && year <= 2100
       ? year
@@ -3566,6 +3588,7 @@ export async function apiUpdateWeeklyOffDays(
   weeklyOffDays: number[]
 ): Promise<{ weeklyOffDays: number[] }> {
   requireSession(['ADMIN']);
+  assertMockFeatureEnabled('leaveEnabled', 'Teacher Leave & Holidays');
   const normalized = Array.from(
     new Set(weeklyOffDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))
   ).sort((a, b) => a - b);
@@ -3582,6 +3605,7 @@ export async function apiCreateHoliday(input: {
   category: HolidayCategory;
 }): Promise<CollegeHoliday> {
   requireSession(['ADMIN']);
+  assertMockFeatureEnabled('leaveEnabled', 'Teacher Leave & Holidays');
   const holidayDate = input.holidayDate.trim();
   const name = input.name.trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(holidayDate)) {
@@ -3614,6 +3638,7 @@ export async function apiUpdateHoliday(
   patch: Partial<{ holidayDate: string; name: string; category: HolidayCategory }>
 ): Promise<CollegeHoliday> {
   requireSession(['ADMIN']);
+  assertMockFeatureEnabled('leaveEnabled', 'Teacher Leave & Holidays');
   const list = loadMockHolidays();
   const idx = list.findIndex((h) => h.id === id);
   if (idx === -1) throw new ApiError(404, 'Holiday not found.');
@@ -3650,6 +3675,7 @@ export async function apiUpdateHoliday(
 
 export async function apiDeleteHoliday(id: string): Promise<void> {
   requireSession(['ADMIN']);
+  assertMockFeatureEnabled('leaveEnabled', 'Teacher Leave & Holidays');
   const list = loadMockHolidays().filter((h) => h.id !== id);
   localStorage.setItem(MOCK_HOLIDAYS_KEY, JSON.stringify(list));
 }

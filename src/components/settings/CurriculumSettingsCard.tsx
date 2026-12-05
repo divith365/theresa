@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useQueryClient } from '@tanstack/react-query';
@@ -14,14 +14,27 @@ export function CurriculumSettingsCard() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [semester, setSemester] = useState(1);
+  const [selectedSemester, setSelectedSemester] = useState<number | null>(null);
   const [subject, setSubject] = useState('');
   const [maximum, setMaximum] = useState('');
   const [editing, setEditing] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Subject | null>(null);
-  const curriculum = useExamsAndSubjects(semester);
   const modules = useModuleSettings();
   const activeSemesters = modules.data?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
+  const semester = selectedSemester !== null && activeSemesters.includes(selectedSemester)
+    ? selectedSemester
+    : activeSemesters[0];
+  const curriculum = useExamsAndSubjects(semester, Boolean(modules.data));
+
+  useEffect(() => {
+    if (!modules.data || selectedSemester === semester) return;
+    setSelectedSemester(semester);
+    setEditing(false);
+    setSubject('');
+    setMaximum('');
+    setRows([]);
+    setDeleteTarget(null);
+  }, [modules.data, selectedSemester, semester]);
 
   async function toggleSemester(value: number) {
     const next = activeSemesters.includes(value)
@@ -33,7 +46,6 @@ export function CurriculumSettingsCard() {
     try {
       const updated = await api.updateModuleSettings({ activeSemesters: next });
       queryClient.setQueryData(queryKeys.moduleSettings, updated);
-      if (!next.includes(semester)) setSemester(next[0]);
       setMessage(`Semester ${value} ${next.includes(value) ? 'enabled' : 'disabled'}. Existing records are retained.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not update semester availability.');
@@ -157,6 +169,12 @@ export function CurriculumSettingsCard() {
     }
   }
 
+  if (!modules.data) {
+    return modules.isError
+      ? <Button variant="outline" onClick={() => void modules.refetch()}>Retry loading semester settings</Button>
+      : <p role="status" className="text-sm text-slate-600">Loading semester settings…</p>;
+  }
+
   return (
     <div className="space-y-3">
       <form className="grid gap-3 sm:grid-cols-3" onSubmit={(event) => {
@@ -175,7 +193,7 @@ export function CurriculumSettingsCard() {
         <label className="text-sm font-medium text-slate-700">
           Semester
           <select value={semester} disabled={busy} onChange={(event) => {
-            setSemester(Number(event.target.value));
+            setSelectedSemester(Number(event.target.value));
             setEditing(false);
             setSubject('');
             setMaximum('');

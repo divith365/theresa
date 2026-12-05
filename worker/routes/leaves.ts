@@ -137,16 +137,14 @@ export async function handleLeaveRoutes(
   request: Request,
   env: Env
 ): Promise<Response | null> {
-  if (path.startsWith('/api/v1/admin/leaves')) {
+  if (path.startsWith('/api/v1/admin/leaves') || path === '/api/v1/admin/holidays' || path.startsWith('/api/v1/admin/holidays/')) {
     await requireAuth(request, env, ['ADMIN']);
     assertLeaveEnabled(await getAppModuleSettings(env.DB));
   }
   // Teachers on approved leave today (Teacher & Admin only; students receive 403)
   if (path === '/api/v1/leaves/today' && method === 'GET') {
-    const user = await requireAuth(request, env, ['TEACHER', 'ADMIN']);
-    if (user.userType === 'TEACHER') {
-      assertLeaveEnabled(await getAppModuleSettings(env.DB));
-    }
+    await requireAuth(request, env, ['TEACHER', 'ADMIN']);
+    assertLeaveEnabled(await getAppModuleSettings(env.DB));
     const today = getISTTodayDateKey();
 
     const rows = await env.DB.prepare(
@@ -705,6 +703,7 @@ export async function handleLeaveRoutes(
   // Teacher & Admin: get yearly holiday list & weekly off days
   if (path === '/api/v1/leaves/holidays' && method === 'GET') {
     await requireAuth(request, env, ['TEACHER', 'ADMIN']);
+    assertLeaveEnabled(await getAppModuleSettings(env.DB));
     const url = new URL(request.url);
     const currentYear = Number(getISTTodayDateKey().slice(0, 4));
     const yearParam = url.searchParams.get('year');

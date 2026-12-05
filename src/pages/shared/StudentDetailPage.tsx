@@ -31,6 +31,7 @@ export function StudentDetailPage() {
   const [confirmAction, setConfirmAction] = useState<'RESET_PIN' | 'UNLOCK' | 'LOCK' | 'DELETE' | 'MOVE_SEMESTER' | 'DELETE_PAST_RESULTS' | null>(null);
   const [moveSemesterDestination, setMoveSemesterDestination] = useState<number | null>(null);
   const [deleteSemester, setDeleteSemester] = useState<number | null>(null);
+  const [selectedResultSemester, setSelectedResultSemester] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
 
@@ -42,6 +43,17 @@ export function StudentDetailPage() {
 
   const data = query.data;
   const student = data?.student;
+  const currentSemester = student?.semester ?? 1;
+  const resultSemesters = [...new Set([
+    currentSemester,
+    ...(data?.subjects.map((subject) => subject.semester ?? 1) ?? []),
+  ])].sort((a, b) => a - b);
+  const resultSemester = selectedResultSemester !== null && resultSemesters.includes(selectedResultSemester)
+    ? selectedResultSemester
+    : currentSemester;
+  const resultSubjects = data?.subjects.filter((subject) => (subject.semester ?? 1) === resultSemester) ?? [];
+  const resultSubjectIds = new Set(resultSubjects.map((subject) => subject.id));
+  const resultMarks = data?.marks.filter((mark) => resultSubjectIds.has(mark.subjectId)) ?? [];
 
   const handleConfirm = async () => {
     if (!student || !confirmAction) return;
@@ -277,8 +289,17 @@ export function StudentDetailPage() {
           <section className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Marks Summary (Out of 75)
+                Marks Summary
               </h3>
+              {resultSemesters.length > 1 && (
+                <select aria-label="Results semester" value={resultSemester}
+                  onChange={(event) => setSelectedResultSemester(Number(event.target.value))}
+                  className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm">
+                  {resultSemesters.map((semester) => (
+                    <option key={semester} value={semester}>Semester {semester}</option>
+                  ))}
+                </select>
+              )}
               <div className="flex flex-wrap items-center gap-2.5">
                 <Button
                   size="sm"
@@ -289,10 +310,10 @@ export function StudentDetailPage() {
                     if (!data || pdfBusy) return;
                     setPdfBusy(true);
                     void downloadStudentMarksPdf({
-                      student,
-                      subjects: data.subjects,
+                      student: { ...student, semester: resultSemester },
+                      subjects: resultSubjects,
                       exams: data.exams,
-                      marks: data.marks,
+                      marks: resultMarks,
                       downloadedBy: {
                         name: session?.name || 'Staff',
                         id: session?.phone || session?.userId || '',
@@ -312,10 +333,10 @@ export function StudentDetailPage() {
                   leftIcon={<Download className="h-3.5 w-3.5" />}
                   onClick={() =>
                     void exportStudentAllExamsToExcel({
-                      student,
-                      subjects: data.subjects,
+                      student: { ...student, semester: resultSemester },
+                      subjects: resultSubjects,
                       exams: data.exams,
-                      marks: data.marks,
+                      marks: resultMarks,
                     })
                   }
                 >
@@ -330,7 +351,7 @@ export function StudentDetailPage() {
                 </button>
               </div>
             </div>
-            <StudentMarksMatrix subjects={data.subjects} exams={data.exams} marks={data.marks} />
+            <StudentMarksMatrix subjects={resultSubjects} exams={data.exams} marks={resultMarks} />
           </section>
           )}
 

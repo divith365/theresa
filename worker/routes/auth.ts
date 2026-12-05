@@ -66,11 +66,15 @@ export async function handleAuthRoutes(
 
     const pinHash = await hashPin(pin);
     const now = new Date().toISOString();
-    await env.DB.prepare(
-      "UPDATE users SET pin_hash = ?, status = 'ACTIVE', failed_attempts = 0, locked_at = NULL, last_login_at = ? WHERE id = ?"
+    const activated = await env.DB.prepare(
+      `UPDATE users SET pin_hash = ?, status = 'ACTIVE', failed_attempts = 0, locked_at = NULL, last_login_at = ?
+       WHERE id = ? AND phone = ? AND is_active = 1 AND status = 'PENDING_PIN' AND pin_hash IS NULL`
     )
-      .bind(pinHash, now, user.id)
+      .bind(pinHash, now, user.id, phone)
       .run();
+    if (activated.meta.changes !== 1) {
+      throw new HttpError(409, 'Your account changed during PIN setup. Check your phone number again.');
+    }
 
     await recordLoginLog(env.DB, {
       phoneAttempted: phone,

@@ -552,12 +552,26 @@ export async function handleStudentRoutes(
       .bind(studentId).first<{ id: string; user_id: string; name: string; year: number; semester: number }>();
     if (!student) throw new HttpError(404, 'Student not found.');
     if (semester >= student.semester) throw new HttpError(400, 'Only results from a past semester can be deleted.');
-    const removed = await env.DB.prepare(
-      `DELETE FROM marks WHERE student_id = ? AND subject_id IN (SELECT id FROM subjects WHERE semester = ?) RETURNING id`
-    ).bind(studentId, semester).all<{ id: string }>();
-    const deletedCount = removed.results.length;
-    await recordAdminAction(env.DB, admin.id, 'PAST_SEMESTER_RESULTS_DELETED', student.user_id,
-      `${student.name} · Semester ${semester}`, { studentId, semester, deletedCount, auditHistoryRetained: true });
+    // Both statements use the same filter in a single transaction. Recheck the
+    // student's current semester inside that transaction before deleting.
+    const filter = `student_id = ?
+      AND subject_id IN (SELECT id FROM subjects WHERE semester = ?)
+      AND EXISTS (SELECT 1 FROM students s WHERE s.id = marks.student_id AND s.semester > ?)`;
+    const [, removed] = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details)
+         SELECT ?, ?, 'PAST_SEMESTER_RESULTS_DELETED', ?, ?, ?,
+                json_object('studentId', ?, 'semester', ?, 'deletedCount', COUNT(*), 'auditHistoryRetained', json('true'))
+         FROM marks WHERE ${filter}
+         HAVING COUNT(*) > 0`
+      ).bind(uid('aal'), admin.id, student.user_id, `${student.name} · Semester ${semester}`,
+        new Date().toISOString(), studentId, semester, studentId, semester, semester),
+      env.DB.prepare(`DELETE FROM marks WHERE ${filter}`).bind(studentId, semester, semester),
+    ]);
+    const deletedCount = removed.meta.changes;
+    if (!deletedCount) {
+      throw new HttpError(409, 'These past results are no longer available to delete. Refresh the student record.');
+    }
     await recordStudentActivity(env.DB, {
       studentId, studentUserId: student.user_id, studentName: student.name, studentYear: student.year,
       actorUserId: admin.id, actorName: admin.name, actorRole: admin.userType, category: 'MARKS',

@@ -384,7 +384,6 @@ export async function handleMeRoutes(
         program: stuRow.program,
         year: stuRow.year,
         semester: stuRow.semester,
-        resultSemester: requestedSemester,
         status: stuRow.status,
         failedAttempts: stuRow.failed_attempts,
         isActive: stuRow.is_active === 1,
@@ -412,6 +411,7 @@ export async function handleMeRoutes(
         marksObtained: m.marks_obtained,
         isAbsent: m.is_absent === 1,
       })),
+      resultSemester: requestedSemester,
       availableSemesters: [...new Set([stuRow.semester, ...historyRes.results.map((r) => r.semester)])].sort((a, b) => a - b),
     });
   }

@@ -43,10 +43,11 @@ export const queryKeys = {
   feeTargets: ['fees', 'targets'] as const,
 };
 
-export function useExamsAndSubjects(year = 1) {
+export function useExamsAndSubjects(year = 1, enabled = true) {
   return useQuery({
     queryKey: queryKeys.examsAndSubjects(year),
     queryFn: () => api.getExamsAndSubjects(year),
+    enabled,
     staleTime: 5 * 60 * 1000,
   });
 }

@@ -865,7 +865,7 @@ export async function handleAdminRoutes(
 
   if (path === '/api/v1/admin/logs/student-activity' && method === 'GET') {
     await requireAuth(request, env, ['ADMIN']);
-    const { feeManagementEnabled } = await getAppModuleSettings(env.DB);
+    const { feeManagementEnabled, marksEnabled } = await getAppModuleSettings(env.DB);
     const url = new URL(request.url);
     const category = url.searchParams.get('category') ?? 'ALL';
     const actorRole = url.searchParams.get('actorRole') ?? 'ALL';
@@ -877,6 +877,7 @@ export async function handleAdminRoutes(
     const bindings: unknown[] = [];
 
     if (!feeManagementEnabled) conditions.push("category != 'FEE'");
+    if (!marksEnabled) conditions.push("category != 'MARKS'");
     if (category && category !== 'ALL') {
       conditions.push('category = ?');
       bindings.push(category);

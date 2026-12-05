@@ -73,7 +73,9 @@ export function LogsPage() {
   const [studentCategory, setStudentCategory] = useState('ALL');
   const { data: moduleSettings } = useModuleSettings();
   const feesVisible = moduleSettings?.feeManagementEnabled === true;
-  const activeStudentCategory = !feesVisible && studentCategory === 'FEE' ? 'ALL' : studentCategory;
+  const marksVisible = moduleSettings?.marksEnabled === true;
+  const categoryHidden = (!feesVisible && studentCategory === 'FEE') || (!marksVisible && studentCategory === 'MARKS');
+  const activeStudentCategory = categoryHidden ? 'ALL' : studentCategory;
   const [studentActorRole, setStudentActorRole] = useState('ALL');
   const [studentSearch, setStudentSearch] = useState('');
   const [studentDate, setStudentDate] = useState('');
@@ -108,7 +110,7 @@ export function LogsPage() {
   const marksLogsQuery = useQuery({
     queryKey: queryKeys.marksChangeLogs({ q: marksSearch, source: marksSource }),
     queryFn: () => api.getMarksChangeLogs({ q: marksSearch, source: marksSource }),
-    enabled: tab === 'marks',
+    enabled: tab === 'marks' && marksVisible,
   });
 
   const loginLogsQuery = useQuery({
@@ -149,6 +151,9 @@ export function LogsPage() {
     enabled: tab === 'studentActivity',
   });
 
+  const visibleStudentActivity = (studentActivityQuery.data ?? []).filter((item) =>
+    (marksVisible || item.category !== 'MARKS') && (feesVisible || item.category !== 'FEE')
+  );
   const activeListLength =
     tab === 'uploads'
       ? (uploadsQuery.data?.length ?? 0)
@@ -158,7 +163,7 @@ export function LogsPage() {
           ? (loginLogsQuery.data?.length ?? 0)
           : tab === 'actions'
             ? (adminActionsQuery.data?.length ?? 0)
-            : (studentActivityQuery.data?.length ?? 0);
+            : visibleStudentActivity.length;
 
   const handleConfirmClear = async () => {
     if (!clearScope) return;
@@ -232,7 +237,7 @@ export function LogsPage() {
             })}
           </div>
 
-        {tab !== 'logins' && tab !== 'actions' && <Button
+        {tab !== 'logins' && tab !== 'actions' && (tab !== 'marks' || marksVisible) && <Button
             size="sm"
             variant="outline"
             disabled={activeListLength === 0}
@@ -326,7 +331,10 @@ export function LogsPage() {
         )}
 
         {/* MARKS CHANGE LOG */}
-        {tab === 'marks' && (
+        {tab === 'marks' && moduleSettings?.marksEnabled === false && (
+          <EmptyState title="Marks & Results is disabled" description="Enable the module in Portal Settings to view marks edits." />
+        )}
+        {tab === 'marks' && marksVisible && (
           <div className="space-y-3">
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
@@ -527,7 +535,7 @@ export function LogsPage() {
               >
                 <option value="ALL">All Categories</option>
                 {feesVisible && <option value="FEE">Fee Receipts & Targets</option>}
-                <option value="MARKS">Marks Updates</option>
+                {marksVisible && <option value="MARKS">Marks Updates</option>}
                 <option value="NOTICE">Notices</option>
                 <option value="PROFILE">Profile Updates</option>
                 <option value="AUTH">Logins & PIN</option>
@@ -586,14 +594,14 @@ export function LogsPage() {
                 }
                 onRetry={() => void studentActivityQuery.refetch()}
               />
-            ) : !studentActivityQuery.data?.length ? (
+            ) : !visibleStudentActivity.length ? (
               <EmptyState
                 title="No student activity logged"
                 description="Student logins, marks updates, profile changes, and other student activity appear here."
               />
             ) : (
               <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-                {studentActivityQuery.data.map((item) => {
+                {visibleStudentActivity.map((item) => {
                   const categoryTone =
                     item.action === 'ACCOUNT_LOCKED' || item.action === 'LOGIN_FAILED' || item.action === 'FEE_RECEIPT_REJECTED'
                       ? 'rose'
