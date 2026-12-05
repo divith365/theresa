@@ -117,7 +117,7 @@ export async function downloadFeeBalancesExcel(
       rows.map((row) => detailColumns.map(({ value }) => value(row))));
   }
 
-  const semesterSlug = semesters.length === 1 ? `semester-${semesters[0]}` : 'active-semesters';
+  const semesterSlug = semesters.length === 1 ? `Semester-${semesters[0]}` : 'All-Semesters';
   if (hostelMonthlyTabs && hostelPeriods?.length) {
     const summaryHeader = ['Month', 'Semester', 'Students', 'Accommodation Expected', 'Accommodation Received', 'Accommodation Pending',
       'Food Expected', 'Food Received', 'Food Pending', 'Hostel Total Received', 'Receipts Awaiting Verification'];
@@ -170,8 +170,9 @@ export async function downloadFeeBalancesExcel(
     appendSheet('Hostel Summary', summaryHeader, summaryRows);
   }
 
+  const feeSlug = hostelPeriods?.length ? 'College-and-Hostel-Fee' : 'College-Fee';
   const periodSlug = hostelMonthlyTabs && hostelPeriods?.length
-    ? '-all-months'
-    : hostelPeriod ? `-${hostelPeriod.month}` : '-college-only';
-  XLSX.writeFile(workbook, `fee-summary-${semesterSlug}${periodSlug}.xlsx`, { bookType: 'xlsx' });
+    ? '-All-Months'
+    : hostelPeriod ? `-${formatMonthYYYYMM(hostelPeriod.month).replace(/[^A-Za-z0-9]+/g, '-')}` : '';
+  XLSX.writeFile(workbook, `${feeSlug}-${semesterSlug}${periodSlug}.xlsx`, { bookType: 'xlsx' });
 }

@@ -538,7 +538,6 @@ export function AdminFeesPage() {
               <legend className="text-[11px] font-semibold text-slate-600">Hostel month for export</legend>
               <HostelMonthSelect value={hostelMonth} onChange={setHostelMonth}
                 currentYear={todayIST.slice(0, 4)} allowAll />
-              <p className="text-[11px] text-slate-500">All months exports a summary and a separate sheet for each month.</p>
             </fieldset>
           </div>
 
