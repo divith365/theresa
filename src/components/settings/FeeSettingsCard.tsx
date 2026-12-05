@@ -228,8 +228,7 @@ export function FeeSettingsCard() {
 
       <div className="max-w-sm">
         <Input label="Starting Official Receipt Number" type="text" inputMode="numeric" pattern="[0-9]+" maxLength={9}
-          required value={receiptStart} onChange={(event) => setReceiptStart(event.target.value)}
-          hint={`Next automatic number: ${targetsQuery.data?.nextReceiptNumber ?? DEFAULT_RECEIPT_START}. Issued numbers are never reused.`} />
+          required value={receiptStart} onChange={(event) => setReceiptStart(event.target.value)} />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">

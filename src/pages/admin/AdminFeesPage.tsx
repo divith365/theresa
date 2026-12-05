@@ -222,7 +222,7 @@ export function AdminFeesPage() {
   };
 
   const handleExportBalances = async () => {
-    if (!hostelMonth) {
+    if (feeType === 'HOSTEL' && !hostelMonth) {
       showToast('Select a hostel fee month before exporting.', 'error');
       return;
     }
@@ -238,9 +238,11 @@ export function AdminFeesPage() {
       };
       const [college, hostel] = await Promise.all([
         api.getAdminFees(exportFilters),
-        api.getAdminFees({ ...exportFilters, feeType: 'HOSTEL', hostelMonth }),
+        hostelMonth ? api.getAdminFees({ ...exportFilters, feeType: 'HOSTEL', hostelMonth }) : null,
       ]);
-      await downloadFeeBalancesExcel(college.studentBalances, hostel.studentBalances, semesterFilter, hostelMonth);
+      const activeSemesters = modulesQuery.data?.activeSemesters ?? [];
+      const semesters = semesterFilter === 'ALL' ? activeSemesters : activeSemesters.filter((semester) => semester === semesterFilter);
+      await downloadFeeBalancesExcel(college.studentBalances, semesters, hostel ? { balances: hostel.studentBalances, month: hostelMonth } : undefined);
       showToast('Exported the fee summary and semester sheets to Excel.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to export fee balances.', 'error');
@@ -363,7 +365,7 @@ export function AdminFeesPage() {
   const data = feesQuery.data;
   const items = data?.items ?? [];
   const balances = data?.studentBalances ?? [];
-  const needsHostelMonth = !hostelMonth;
+  const needsHostelMonth = feeType === 'HOSTEL' && !hostelMonth;
 
   return (
     <AppShell
@@ -487,7 +489,7 @@ export function AdminFeesPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="outline" leftIcon={<Download className="h-4 w-4" />}
                 loading={exportingBalances}
-                disabled={needsHostelMonth}
+                disabled={needsHostelMonth || !modulesQuery.data}
                 onClick={() => void handleExportBalances()}>
                 Export Excel
               </Button>
@@ -513,7 +515,7 @@ export function AdminFeesPage() {
               </div>
             </div>
           </div>
-          {needsHostelMonth && <p className="text-xs text-slate-600">Select a hostel fee month to export the combined fee summary.</p>}
+          {needsHostelMonth && <p className="text-xs text-slate-600">Select a month to include hostel fees in the export.</p>}
 
           {/* Search and hostel month for the combined export */}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-end">
@@ -861,7 +863,7 @@ export function AdminFeesPage() {
               <div>
                 <p className="font-semibold text-slate-800">
                   {reviewTarget.receipt.feeType === 'COLLEGE'
-                    ? 'College Fee Receipt'
+                    ? `College Fee Receipt${reviewTarget.receipt.collegeYear ? ` · BSc Year ${reviewTarget.receipt.collegeYear}` : ''}`
                     : 'Hostel Payment'}
                 </p>
                 {reviewTarget.receipt.paidAmount != null && (
@@ -927,8 +929,7 @@ export function AdminFeesPage() {
                 </div>
                 <Input label="Official Receipt Number" type="text" inputMode="numeric" pattern="[0-9]+" maxLength={9}
                   value={receiptNumber} onChange={(event) => setReceiptNumber(event.target.value)}
-                  placeholder={data?.nextReceiptNumber ? `Automatic · next #${data.nextReceiptNumber}` : 'Automatic'}
-                  hint="Leave blank to assign the next number when you approve." />
+                  placeholder="Leave blank for automatic numbering" />
 
                 <div>
                   <label htmlFor="rev-date" className="mb-1 block text-sm font-medium text-slate-700">

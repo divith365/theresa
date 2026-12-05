@@ -816,8 +816,9 @@ export async function apiCreateTeacher(input: {
   if (!isValidIndianPhone(phone)) throw new ApiError(400, 'Enter a valid 10-digit Indian mobile number.');
   const qualification = (input.qualification ?? '').trim();
   if (qualification.length > 160) throw new ApiError(400, 'Qualification must be 160 characters or fewer.');
-  const emergencyContact = (input.emergencyContact ?? '').trim() ? normalizeIndianPhone(input.emergencyContact ?? '') : null;
-  if (emergencyContact && !isValidIndianPhone(emergencyContact)) {
+  const rawEmergencyContact = (input.emergencyContact ?? '').trim();
+  const emergencyContact = rawEmergencyContact ? normalizeIndianPhone(rawEmergencyContact) : null;
+  if (rawEmergencyContact && !isValidIndianPhone(rawEmergencyContact)) {
     throw new ApiError(400, 'Enter a valid 10-digit Indian emergency contact number.');
   }
   if (isPhoneTaken(db, phone)) {
@@ -877,6 +878,7 @@ export async function apiUpdateTeacher(
   if (!teacher) throw new ApiError(404, 'Teacher not found.');
   const user = db.users.find((u) => u.id === teacher.userId);
   if (!user) throw new ApiError(404, 'Associated user record not found.');
+  const previousRoleId = teacher.roleLabelId;
 
   if (input.name !== undefined) {
     const trimmed = input.name.trim();
@@ -904,9 +906,6 @@ export async function apiUpdateTeacher(
       teacher.roleLabelId = role.id;
       teacher.roleLabelName = role.name;
     }
-    recordAdminAction(db, admin, 'ROLE_ASSIGNED', user, teacher.name, {
-      roleLabel: teacher.roleLabelName,
-    });
   }
 
   if (input.qualification !== undefined) {
@@ -917,13 +916,16 @@ export async function apiUpdateTeacher(
   if (input.emergencyContact !== undefined) {
     const raw = (input.emergencyContact ?? '').trim();
     const emergencyContact = raw ? normalizeIndianPhone(raw) : null;
-    if (emergencyContact && !isValidIndianPhone(emergencyContact)) {
+    if (raw && !isValidIndianPhone(raw)) {
       throw new ApiError(400, 'Enter a valid 10-digit Indian emergency contact number.');
     }
     teacher.emergencyContact = emergencyContact;
   }
 
   teacher.updatedAt = new Date().toISOString();
+  if (teacher.roleLabelId !== previousRoleId) {
+    recordAdminAction(db, admin, 'ROLE_ASSIGNED', user, teacher.name, { roleLabel: teacher.roleLabelName });
+  }
   recordAdminAction(db, admin, 'TEACHER_UPDATED', user, teacher.name);
   saveDb(db);
   return teacher;
@@ -1110,7 +1112,7 @@ function attachMockAdminFeeSummaries(
     const hostelMonthlyFee = stuTarget?.HOSTEL ?? targets.yearDefaults.hostel[stu.year] ?? null;
     const stuRecs = receipts.filter((r) => r.studentId === stu.id);
     const collegeStats = computeMockFeeBalance(
-      stuRecs.filter((r) => r.feeType === 'COLLEGE'),
+      stuRecs.filter((r) => r.feeType === 'COLLEGE' && r.collegeYear === stu.year),
       collegeTotalFee
     );
     const hostelReceived = stuRecs
@@ -1346,6 +1348,7 @@ export async function apiUpdateStudent(
   if (!user) throw new ApiError(404, 'User record not found.');
 
   const semester = input.semester ?? student.semester ?? 1;
+  const previousYear = student.year;
   validateCurriculumSemester(semester);
   if (semester !== (student.semester ?? 1) && !loadMockModuleSettings().activeSemesters.includes(semester)) {
     throw new ApiError(400, `Semester ${semester} is disabled.`);
@@ -1396,6 +1399,7 @@ export async function apiUpdateStudent(
     student.registrationNumber = input.registrationNumber?.trim() || null;
   }
 
+  if (student.year !== previousYear) loadMockFeeReceipts();
   saveDb(db);
   return student;
 }
@@ -3821,7 +3825,18 @@ interface MockFeeTargetsStore {
 function loadMockFeeReceipts(): StudentFeeReceipt[] {
   try {
     const raw = localStorage.getItem(MOCK_FEE_RECEIPTS_KEY);
-    if (raw) return JSON.parse(raw) as StudentFeeReceipt[];
+    if (raw) {
+      const receipts = JSON.parse(raw) as StudentFeeReceipt[];
+      const legacyCollegeReceipts = receipts.filter((receipt) => receipt.feeType === 'COLLEGE' && receipt.collegeYear == null);
+      if (legacyCollegeReceipts.length) {
+        const yearByStudent = new Map(loadDb().students.map(({ id, year }) => [id, year]));
+        for (const receipt of legacyCollegeReceipts) {
+          receipt.collegeYear = yearByStudent.get(receipt.studentId) ?? null;
+        }
+        localStorage.setItem(MOCK_FEE_RECEIPTS_KEY, JSON.stringify(receipts));
+      }
+      return receipts;
+    }
   } catch {
     // ignore
   }
@@ -3938,7 +3953,7 @@ export async function apiGetMyFees(): Promise<StudentFeesResponse> {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   const collegeStats = computeMockFeeBalance(
-    items.filter((i) => i.feeType === 'COLLEGE'),
+    items.filter((i) => i.feeType === 'COLLEGE' && i.collegeYear === stu.year),
     collegeTarget
   );
   const hostelPaid = items
@@ -4003,6 +4018,7 @@ export async function apiUploadFeeReceipt(input: {
     studentId: stu.id,
     userId: session.userId,
     feeType: input.feeType,
+    collegeYear: input.feeType === 'COLLEGE' ? stu.year : null,
     hostelMonth: allocations.map((allocation) => allocation.from).sort()[0] ?? null,
     hostelAllocations: allocations,
     paymentDate: input.paymentDate?.trim() || null,
@@ -4070,7 +4086,8 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
 
   const stuBalMap = new Map<string, AdminStudentFeeBalanceRow>();
   const studentBalances: AdminStudentFeeBalanceRow[] = studentsMatching.map((stu) => {
-    const stuRecs = allReceipts.filter((r) => r.studentId === stu.id);
+    const stuRecs = allReceipts.filter((r) => r.studentId === stu.id &&
+      (r.feeType !== 'COLLEGE' || r.collegeYear === stu.year));
     const hostelRates = filters.feeType === 'HOSTEL' ? mockHostelRates(targets, stu) : undefined;
     const hostelComponentBalances = hostelRates && monthFilter ? Object.fromEntries(
       HOSTEL_COMPONENTS.map((component) => {
@@ -4139,7 +4156,12 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
     .map((r) => {
       const stu = stuById.get(r.studentId)!;
       const bal = stuBalMap.get(r.studentId);
-      const totalFee = bal?.totalFee ?? getTarget(stu.id, stu.year);
+      const receiptYear = r.collegeYear ?? stu.year;
+      const totalFee = getTarget(stu.id, receiptYear);
+      const priorYear = r.feeType === 'COLLEGE' && receiptYear !== stu.year
+        ? computeMockFeeBalance(allReceipts.filter((receipt) =>
+          receipt.studentId === stu.id && receipt.collegeYear === receiptYear), totalFee)
+        : null;
       const monthly = filters.feeType === 'HOSTEL' && r.hostelMonth && r.hostelMonth !== monthFilter
         ? computeMockFeeBalance(allReceipts.filter((receipt) => receipt.studentId === stu.id), totalFee, r.hostelMonth)
         : null;
@@ -4149,9 +4171,9 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
         rollNumber: stu.rollNumber,
         studentYear: stu.year,
         studentSemester: stu.semester ?? 1,
-        studentTotalFee: totalFee,
-        studentPaidTotal: monthly ? monthly.paidTotal : (bal?.paidTotal ?? 0),
-        studentCurrentBalance: monthly ? monthly.balanceAmount : (bal?.balanceAmount ?? null),
+        studentTotalFee: r.feeType === 'COLLEGE' ? totalFee : bal?.totalFee ?? totalFee,
+        studentPaidTotal: (priorYear ?? monthly ?? bal)?.paidTotal ?? 0,
+        studentCurrentBalance: (priorYear ?? monthly ?? bal)?.balanceAmount ?? null,
       };
     });
 
@@ -4206,7 +4228,7 @@ function buildMockAdminFeesFiltered(db: MockDatabaseState, filters: AdminFeeFilt
       receivedCount: summaryReceipts.filter((i) => i.status === 'RECEIVED').length,
       rejectedCount: summaryReceipts.filter((i) => i.status === 'REJECTED').length,
       totalReceivedAmount: summaryReceipts
-        .filter((i) => i.status === 'RECEIVED')
+        .filter((i) => i.status === 'RECEIVED' && (i.feeType !== 'COLLEGE' || i.collegeYear === stuById.get(i.studentId)?.year))
         .reduce((s, i) => s + mockReceiptAmount(i, monthFilter), 0),
       totalPendingBalance: studentBalances.reduce((s, x) => s + (x.balanceAmount ?? 0), 0),
     },

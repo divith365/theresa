@@ -22,12 +22,12 @@ import {
 export type FeeType = 'COLLEGE' | 'HOSTEL';
 export type FeeReceiptStatus = 'PENDING' | 'RECEIVED' | 'REJECTED';
 
-const FEE_RECEIPT_COLS = `id, student_id, user_id, fee_type, hostel_month, payment_date,
+const FEE_RECEIPT_COLS = `id, student_id, user_id, fee_type, college_year, hostel_month, payment_date,
   receipt_url, receipt_r2_key, receipt_type, receipt_name, student_comment, paid_amount,
   status, received_amount, balance_amount, received_date, admin_comment,
   reviewed_by, reviewed_at, created_at, updated_at, hostel_allocations, official_number, issued_at`;
 
-const FEE_RECEIPT_R_COLS = `r.id, r.student_id, r.user_id, r.fee_type, r.hostel_month, r.payment_date,
+const FEE_RECEIPT_R_COLS = `r.id, r.student_id, r.user_id, r.fee_type, r.college_year, r.hostel_month, r.payment_date,
   r.receipt_url, r.receipt_r2_key, r.receipt_type, r.receipt_name, r.student_comment, r.paid_amount,
   r.status, r.received_amount, r.balance_amount, r.received_date, r.admin_comment,
   r.reviewed_by, r.reviewed_at, r.created_at, r.updated_at, r.hostel_allocations, r.official_number, r.issued_at`;
@@ -37,6 +37,7 @@ interface FeeReceiptDbRow {
   student_id: string;
   user_id: string;
   fee_type: FeeType;
+  college_year: number | null;
   hostel_month: string | null;
   payment_date: string | null;
   receipt_url: string;
@@ -131,6 +132,7 @@ function mapFeeReceipt(r: FeeReceiptDbRow) {
     studentId: r.student_id,
     userId: r.user_id,
     feeType: r.fee_type,
+    collegeYear: r.college_year,
     hostelMonth: r.hostel_month,
     paymentDate: r.payment_date,
     receiptUrl: r.receipt_url,
@@ -419,7 +421,7 @@ export async function getStudentFeeSummariesMap(
     const stuReceipts = receiptsByStudent.get(stu.id) ?? [];
 
     const collegeStats = computeBalanceFromReceipts(
-      stuReceipts.filter((r) => r.feeType === 'COLLEGE'),
+      stuReceipts.filter((r) => r.feeType === 'COLLEGE' && r.collegeYear === stu.year),
       collegeTarget
     );
     const hostelReceived = stuReceipts
@@ -506,7 +508,7 @@ export async function handleFeeRoutes(
 
     const items = receiptRows.results.map(mapFeeReceipt);
     const collegeStats = computeBalanceFromReceipts(
-      items.filter((i) => i.feeType === 'COLLEGE'),
+      items.filter((i) => i.feeType === 'COLLEGE' && i.collegeYear === stu.year),
       collegeTarget
     );
     const hostelPaid = items
@@ -1100,7 +1102,9 @@ export async function handleFeeRoutes(
 
     const studentBalances = studentsRes.results.map((stu) => {
       const legacyTarget = getStudentTarget(stu.id, stu.year);
-      const stuReceipts = receiptsByStudent.get(stu.id) ?? [];
+      const stuReceipts = (receiptsByStudent.get(stu.id) ?? []).filter(
+        (receipt) => receipt.fee_type !== 'COLLEGE' || receipt.college_year === stu.year
+      );
       const mapped = stuReceipts.map(mapFeeReceipt);
       const hostelRates = filters.feeType === 'HOSTEL' ? {
         ACCOMMODATION: componentTargetMap.get(`${stu.id}:ACCOMMODATION`) ?? defaults.accommodation[stu.year] ?? null,
@@ -1190,6 +1194,12 @@ export async function handleFeeRoutes(
         latestReceivedDate: null,
       };
       let reviewStats = stuStats;
+      if (r.fee_type === 'COLLEGE' && r.college_year !== null && r.college_year !== r.student_year) {
+        const totalFee = getStudentTarget(r.student_id, r.college_year);
+        const sameYear = (receiptsByStudent.get(r.student_id) ?? [])
+          .filter((receipt) => receipt.college_year === r.college_year);
+        reviewStats = { totalFee, ...computeBalanceFromReceipts(sameYear.map(mapFeeReceipt), totalFee) };
+      }
       if (filters.feeType === 'HOSTEL' && !r.hostel_allocations && r.hostel_month && r.hostel_month !== filters.hostelMonth) {
         const key = `${r.student_id}:${r.hostel_month}`;
         let monthly = monthlyBalanceMap.get(key);
@@ -1206,7 +1216,7 @@ export async function handleFeeRoutes(
         rollNumber: r.roll_number,
         studentYear: r.student_year,
         studentSemester: r.student_semester,
-        studentTotalFee: stuStats.totalFee,
+        studentTotalFee: reviewStats.totalFee,
         studentPaidTotal: reviewStats.paidTotal,
         studentCurrentBalance: reviewStats.balanceAmount,
       };
@@ -1261,7 +1271,7 @@ export async function handleFeeRoutes(
     const receivedCount = summaryReceipts.filter((i) => i.status === 'RECEIVED').length;
     const rejectedCount = summaryReceipts.filter((i) => i.status === 'REJECTED').length;
     const totalReceivedAmount = summaryReceipts
-      .filter((i) => i.status === 'RECEIVED')
+      .filter((i) => i.status === 'RECEIVED' && (i.fee_type !== 'COLLEGE' || i.college_year === i.student_year))
       .reduce((s, i) => s + hostelAmountForMonth(i, filters.hostelMonth), 0);
     const totalPendingBalance = studentBalances.reduce(
       (s, stu) => s + (stu.balanceAmount ?? 0),

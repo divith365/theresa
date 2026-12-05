@@ -417,7 +417,7 @@ export async function handleAdminRoutes(
     if (!name) throw new HttpError(400, 'Teacher name is required.');
     if (!isValidIndianPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit Indian mobile number.');
     if (qualification.length > 160) throw new HttpError(400, 'Qualification must be 160 characters or fewer.');
-    if (emergencyContact && !isValidIndianPhone(emergencyContact)) {
+    if (rawEmergencyContact && !isValidIndianPhone(rawEmergencyContact)) {
       throw new HttpError(400, 'Enter a valid 10-digit Indian emergency contact number.');
     }
     if (await isPhoneTaken(env.DB, phone)) {
@@ -1116,12 +1116,9 @@ async function updateTeacherInternal(
       nextRoleId = role.id;
       nextRoleName = role.name;
     }
-    await recordAdminAction(env.DB, adminId, 'ROLE_ASSIGNED', existing.userId, nextName, {
-      roleLabel: nextRoleName,
-    });
   }
 
-  let nextQualification = existing.qualification;
+  let nextQualification: string | null = null;
   if (input.qualification !== undefined) {
     nextQualification = input.qualification.trim() || null;
     if (nextQualification && nextQualification.length > 160) {
@@ -1129,11 +1126,11 @@ async function updateTeacherInternal(
     }
   }
 
-  let nextEmergencyContact = existing.emergencyContact;
+  let nextEmergencyContact: string | null = null;
   if (input.emergencyContact !== undefined) {
     const raw = (input.emergencyContact ?? '').trim();
     nextEmergencyContact = raw ? normalizeIndianPhone(raw) : null;
-    if (nextEmergencyContact && !isValidIndianPhone(nextEmergencyContact)) {
+    if (raw && !isValidIndianPhone(raw)) {
       throw new HttpError(400, 'Enter a valid 10-digit Indian emergency contact number.');
     }
   }
@@ -1142,10 +1139,17 @@ async function updateTeacherInternal(
   await env.DB.batch([
     env.DB.prepare('UPDATE users SET phone = ? WHERE id = ?').bind(nextPhone, existing.userId),
     env.DB.prepare(
-      'UPDATE teachers SET name = ?, role_label_id = ?, qualification = ?, emergency_contact = ?, updated_at = ? WHERE id = ?'
-    ).bind(nextName, nextRoleId, nextQualification, nextEmergencyContact, now, teacherId),
+      `UPDATE teachers SET name = ?, role_label_id = ?,
+         qualification = CASE WHEN ? THEN ? ELSE qualification END,
+         emergency_contact = CASE WHEN ? THEN ? ELSE emergency_contact END,
+         updated_at = ? WHERE id = ?`
+    ).bind(nextName, nextRoleId, Number(input.qualification !== undefined), nextQualification,
+      Number(input.emergencyContact !== undefined), nextEmergencyContact, now, teacherId),
   ]);
 
+  if (input.roleLabelId !== undefined && nextRoleId !== existing.roleLabelId) {
+    await recordAdminAction(env.DB, adminId, 'ROLE_ASSIGNED', existing.userId, nextName, { roleLabel: nextRoleName });
+  }
   await recordAdminAction(env.DB, adminId, 'TEACHER_UPDATED', existing.userId, nextName);
   return json(await getTeacherById(env.DB, teacherId));
 }

@@ -72,12 +72,14 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
     setError('');
     try {
       if (isEdit && teacher) {
+        const nextQualification = qualification.trim();
+        const nextEmergencyContact = normalizeIndianPhone(emergencyContact) || null;
         await api.updateTeacher(teacher.id, {
           name: name.trim(),
           phone: normalizeIndianPhone(phone),
           roleLabelId: roleLabelId || null,
-          qualification: qualification.trim(),
-          emergencyContact: emergencyContact.trim() ? normalizeIndianPhone(emergencyContact) : null,
+          qualification: nextQualification !== (teacher.qualification ?? '').trim() ? nextQualification : undefined,
+          emergencyContact: nextEmergencyContact !== (teacher.emergencyContact ?? null) ? nextEmergencyContact : undefined,
         });
         showToast('Teacher details updated.');
         void queryClient.invalidateQueries({ queryKey: queryKeys.teacher(teacher.id) });
@@ -114,7 +116,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
       setError('Enter a valid 10-digit Indian mobile number.');
       return;
     }
-    if (qualification.trim().length > 160) {
+    if (qualification.trim() !== (teacher?.qualification ?? '').trim() && qualification.trim().length > 160) {
       setError('Qualification must be 160 characters or fewer.');
       return;
     }
