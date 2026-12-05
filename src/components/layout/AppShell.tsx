@@ -66,6 +66,7 @@ export function AppShell({
     moduleSettingsQuery.data,
     session?.userType
   );
+  const showNotificationSetup = Boolean(session && moduleSettingsQuery.data) && notificationsEnabled;
   const { unreadCount } = useUnreadNoticeCount(Boolean(session) && notificationsEnabled);
 
   useEffect(() => {
@@ -322,7 +323,7 @@ export function AppShell({
             </div>
           )}
 
-          {notificationsEnabled && <IosInstallBanner />}
+          {showNotificationSetup && <IosInstallBanner />}
 
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -465,7 +466,7 @@ export function AppShell({
         </div>
       )}
 
-      {notificationsEnabled && <PushNotificationPrompt />}
+      {showNotificationSetup && <PushNotificationPrompt />}
     </div>
   );
 }
