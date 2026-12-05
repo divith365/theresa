@@ -1,0 +1,157 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../../api/client';
+import { useToast } from '../../context/ToastContext';
+import type { RosterAccount, RosterAccountAction, RosterUserType } from '../../types';
+import { Button } from '../ui/Button';
+import { Input } from '../ui/Input';
+import { Modal } from '../ui/Modal';
+import { Pagination } from '../ui/States';
+
+export function RosterAccountManager({ userType, onClose }: { userType: RosterUserType; onClose: () => void }) {
+  const [inactive, setInactive] = useState(false);
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction; accounts: RosterAccount[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const { showToast } = useToast();
+  const client = useQueryClient();
+  const query = useQuery({
+    queryKey: ['roster-accounts', userType, inactive, q, page],
+    queryFn: () => api.getRosterAccounts(userType, inactive, q, page),
+  });
+  const accounts = query.data?.items ?? [];
+  const chosen = accounts.filter((account) => selected.includes(account.id));
+  const plural = userType === 'STUDENT' ? 'students' : 'teachers';
+
+  function confirm(action: RosterAccountAction, accountsToChange: RosterAccount[]) {
+    setError('');
+    setConfirmation({ action, accounts: accountsToChange });
+  }
+
+  async function applyAction() {
+    if (!confirmation || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { action, accounts: targets } = confirmation;
+      const result = await api.updateRosterAccounts(userType, action, targets.map((account) => account.id));
+      const verb = action === 'DEACTIVATE' ? 'Deactivated' : action === 'REACTIVATE' ? 'Reactivated' : 'Permanently deleted';
+      const resultText = `${verb} ${result.changed} of ${targets.length} selected.`;
+      showToast(result.pendingFiles ? `${resultText} File cleanup is pending.` : resultText);
+      setConfirmation(null);
+      setSelected([]);
+      await Promise.all(['roster-accounts', 'students', 'student', 'teachers', 'teacher', 'search', 'marks', 'fees', 'admin', 'logs'].map(
+        (key) => client.invalidateQueries({ queryKey: [key] })
+      ));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update the selected accounts.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function retryFiles() {
+    setBusy(true);
+    setError('');
+    try {
+      const { pendingFiles } = await api.retryRosterAttachmentCleanup();
+      await query.refetch();
+      if (pendingFiles) setError(`${pendingFiles} files are still pending. Try again when file storage is available.`);
+      else showToast('File cleanup complete.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not retry file cleanup.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const action = confirmation?.action;
+  const label = action === 'PURGE' ? 'Permanently Delete' : action === 'REACTIVATE' ? 'Reactivate' : 'Deactivate';
+  const relatedRecords = userType === 'STUDENT' ? 'marks, fee records, and uploaded receipts' : 'attendance, leave, and teacher profile data';
+
+  return (
+    <Modal open onClose={() => { if (!busy) onClose(); }} title={confirmation ? `${label} accounts?` : `Manage ${plural}`} maxWidthClass="max-w-2xl">
+      <div className="space-y-4">
+        {confirmation ? (
+          <>
+            <p className="text-sm text-slate-700">
+              {action === 'PURGE'
+                ? `This permanently removes the account and its records, including ${relatedRecords}. This cannot be undone.`
+                : action === 'REACTIVATE'
+                  ? 'Move this account back to the active list. Its PIN and lock status are kept.'
+                  : 'Disable login for the selected accounts and move them to the Inactive list. Their records are kept.'}
+            </p>
+            <ul className="max-h-44 list-disc overflow-auto pl-5 text-sm">
+              {confirmation.accounts.map((account) => <li key={account.id}>{account.name} · {account.rollNumber ?? account.phone}</li>)}
+            </ul>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" disabled={busy} onClick={() => { setConfirmation(null); setError(''); }}>Back</Button>
+              <Button variant={action === 'REACTIVATE' ? 'primary' : 'danger'} loading={busy} onClick={() => void applyAction()}>
+                {label} {confirmation.accounts.length === 1 ? 'Account' : `${confirmation.accounts.length} Accounts`}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex gap-2">
+              {[false, true].map((value) => (
+                <Button key={String(value)} variant={inactive === value ? 'primary' : 'outline'} aria-pressed={inactive === value}
+                  disabled={busy} onClick={() => { setInactive(value); setPage(1); setSelected([]); setError(''); }}>
+                  {value ? 'Inactive' : 'Active'}
+                </Button>
+              ))}
+            </div>
+            <Input label={`Search ${plural}`} type="search" value={q}
+              onChange={(event) => { setQ(event.target.value); setPage(1); setSelected([]); }} />
+            {Boolean(query.data?.pendingFiles) && (
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span>{query.data?.pendingFiles} files awaiting deletion.</span>
+                <Button size="sm" variant="outline" loading={busy} onClick={() => void retryFiles()}>Retry File Cleanup</Button>
+              </div>
+            )}
+            {!inactive && accounts.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={chosen.length === accounts.length}
+                    onChange={(event) => setSelected(event.target.checked ? accounts.map((account) => account.id) : [])} />
+                  Select this page
+                </label>
+                <Button size="sm" variant="danger" disabled={!chosen.length || busy}
+                  onClick={() => confirm('DEACTIVATE', chosen)}>Deactivate Selected ({chosen.length})</Button>
+              </div>
+            )}
+            {query.isPending && <p role="status" className="text-sm text-slate-600">Loading accounts…</p>}
+            {query.isError && <p role="alert" className="text-sm text-rose-700">{query.error.message}</p>}
+            {query.isSuccess && !accounts.length && <p className="text-sm text-slate-600">No {inactive ? 'inactive' : 'active'} {plural} found.</p>}
+            <ul className="divide-y divide-slate-200">
+              {accounts.map((account) => (
+                <li key={account.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <label className="flex items-center gap-2 text-sm">
+                    {!inactive && <input type="checkbox" checked={selected.includes(account.id)}
+                      onChange={(event) => setSelected((previous) => event.target.checked
+                        ? [...previous, account.id] : previous.filter((id) => id !== account.id))} />}
+                    <span><span className="font-medium">{account.name}</span><br />
+                      <span className="text-xs text-slate-600">
+                        {account.rollNumber && `${account.rollNumber} · Semester ${account.semester} · `}{account.phone}
+                      </span>
+                    </span>
+                  </label>
+                  {inactive && <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => confirm('REACTIVATE', [account])}>Reactivate</Button>
+                    <Button size="sm" variant="danger" disabled={busy} onClick={() => confirm('PURGE', [account])}>Permanently Delete</Button>
+                  </div>}
+                </li>
+              ))}
+            </ul>
+            {query.data && <Pagination page={query.data.page} totalPages={query.data.totalPages} total={query.data.total}
+              onPageChange={(next) => { setPage(next); setSelected([]); }} />}
+          </>
+        )}
+        {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+      </div>
+    </Modal>
+  );
+}

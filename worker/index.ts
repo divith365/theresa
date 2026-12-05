@@ -1,5 +1,6 @@
 import { json } from './helpers';
 import { handleAdminRoutes } from './routes/admin';
+import { handleAccountRoutes } from './routes/accounts';
 import { handleAttendanceRoutes } from './routes/attendance';
 import { handleAuthRoutes } from './routes/auth';
 import { handleFeeRoutes } from './routes/fees';
@@ -23,6 +24,7 @@ export default {
 
         const res =
           (await handleAuthRoutes(path, request.method, request, env)) ??
+          (await handleAccountRoutes(path, request.method, request, env)) ??
           (await handleAdminRoutes(path, request.method, request, env)) ??
           (await handleStudentRoutes(path, request.method, request, env)) ??
           (await handleMarksRoutes(path, request.method, request, env)) ??

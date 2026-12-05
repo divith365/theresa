@@ -7,6 +7,7 @@ import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
+import { RosterAccountManager } from '../../components/common/RosterAccountManager';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { AppShell } from '../../components/layout/AppShell';
 import { StudentFormModal } from '../../components/students/StudentFormModal';
@@ -34,6 +35,7 @@ export function StudentsPage() {
   const [exporting, setExporting] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
 
   useEffect(() => {
@@ -108,6 +110,7 @@ export function StudentsPage() {
       <div className="space-y-4">
         {/* Global search across semesters */}
         <GlobalSearchBar placeholder="Global search across semesters (name, roll/reg ID, student or parent phone)..." />
+        {session?.userType === 'ADMIN' && <Button variant="outline" onClick={() => setManageOpen(true)}>Manage Accounts</Button>}
 
         {/* Semester filter, search, and sort */}
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
@@ -311,6 +314,7 @@ export function StudentsPage() {
       </div>
 
       <StudentFormModal open={addOpen} onClose={() => setAddOpen(false)} defaultYear={year} />
+      {manageOpen && session?.userType === 'ADMIN' && <RosterAccountManager userType="STUDENT" onClose={() => setManageOpen(false)} />}
       <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="STUDENTS" defaultSemester={year} />
     </AppShell>
   );

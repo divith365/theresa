@@ -6,6 +6,7 @@ import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
+import { RosterAccountManager } from '../../components/common/RosterAccountManager';
 import { AppShell } from '../../components/layout/AppShell';
 import { TeacherFormModal } from '../../components/teachers/TeacherFormModal';
 import { Badge, StatusBadge } from '../../components/ui/Badge';
@@ -23,6 +24,7 @@ export function TeachersPage() {
   const [page, setPage] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
 
   useEffect(() => {
@@ -88,6 +90,7 @@ export function TeachersPage() {
       }
     >
       <div className="space-y-4">
+        <Button variant="outline" onClick={() => setManageOpen(true)}>Manage Accounts</Button>
         {/* Search & Sort Bar */}
         <div className="flex flex-col gap-2.5 sm:flex-row">
           <div className="relative flex-1">
@@ -227,6 +230,7 @@ export function TeachersPage() {
       </div>
 
       <TeacherFormModal open={addOpen} onClose={() => setAddOpen(false)} />
+      {manageOpen && <RosterAccountManager userType="TEACHER" onClose={() => setManageOpen(false)} />}
       <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="TEACHERS" />
     </AppShell>
   );

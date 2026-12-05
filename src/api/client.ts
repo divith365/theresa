@@ -21,6 +21,9 @@ import type {
   LeaveBalance,
   LockedUserItem,
   LoginLog,
+  RosterAccount,
+  RosterAccountAction,
+  RosterUserType,
   MarksBulkPreview,
   MarksChangeLog,
   MarksGridResponse,
@@ -142,6 +145,22 @@ async function runMock<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 export const api = {
+  getRosterAccounts: (userType: RosterUserType, inactive: boolean, q: string, page: number) => {
+    if (USE_MOCK) return runMock(() => mock.apiGetRosterAccounts(userType, inactive, q, page));
+    const params = new URLSearchParams({ userType, inactive: String(inactive), q, page: String(page) });
+    return http<PaginatedResult<RosterAccount> & { pendingFiles: number }>(`/api/v1/admin/roster-accounts?${params}`);
+  },
+
+  updateRosterAccounts: (userType: RosterUserType, action: RosterAccountAction, ids: string[]) =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateRosterAccounts(userType, action, ids))
+      : http<{ changed: number; pendingFiles?: number | null }>('/api/v1/admin/roster-accounts', {
+        method: 'POST', body: JSON.stringify({ userType, action, ids }),
+      }),
+
+  retryRosterAttachmentCleanup: () =>
+    http<{ pendingFiles: number }>('/api/v1/admin/roster-accounts/cleanup', { method: 'POST' }),
+
   // Auth
   checkPhone: (phone: string) =>
     USE_MOCK

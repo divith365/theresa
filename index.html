@@ -11,9 +11,22 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>St. Theresa's College of Nursing · Portal</title>
+    <style>
+      .portal-splash { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; background: #f8fafc; }
+      .portal-splash-logo { position: relative; }
+      .portal-splash-logo img { display: block; width: 88px; height: 88px; object-fit: contain; border-radius: 16px; background: white; }
+      .portal-splash-plus { position: absolute; right: -8px; bottom: -8px; width: 28px; height: 28px; display: grid; place-items: center; border: 2px solid #f8fafc; border-radius: 8px; background: #0f766e; color: white; font: bold 18px/1 system-ui, sans-serif; }
+    </style>
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased selection:bg-teal-100 selection:text-teal-900">
-    <div id="root"></div>
+    <div id="root">
+      <div class="portal-splash" role="status" aria-label="Loading the St. Theresa's College of Nursing portal">
+        <div class="portal-splash-logo">
+          <img src="/images/college-logo.jpg" width="88" height="88" alt="" />
+          <span class="portal-splash-plus" aria-hidden="true">+</span>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

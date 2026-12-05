@@ -1,0 +1,169 @@
+import { json, readJson, requireAuth } from '../helpers';
+import { type Env, HttpError, uid } from '../types';
+
+async function cleanDeletedAttachments(env: Env): Promise<number> {
+  if (env.ATTACHMENTS) {
+    const { results } = await env.DB.prepare(
+      'SELECT object_key FROM account_attachment_cleanup LIMIT 100'
+    ).all<{ object_key: string }>();
+    if (results.length) {
+      const keys = results.map((row) => row.object_key);
+      const removed = await env.ATTACHMENTS.delete(keys).then(() => true, () => false);
+      if (removed) {
+        await env.DB.prepare(
+          `DELETE FROM account_attachment_cleanup WHERE object_key IN (${keys.map(() => '?').join(', ')})`
+        ).bind(...keys).run();
+      }
+    }
+  }
+  return (await env.DB.prepare('SELECT COUNT(*) AS count FROM account_attachment_cleanup')
+    .first<{ count: number }>())?.count ?? 0;
+}
+
+export async function handleAccountRoutes(path: string, method: string, request: Request, env: Env): Promise<Response | null> {
+  const base = '/api/v1/admin/roster-accounts';
+  if (path !== base && path !== `${base}/cleanup`) return null;
+  const admin = await requireAuth(request, env, ['ADMIN']);
+  const url = new URL(request.url);
+
+  if (path === `${base}/cleanup` && method === 'POST') {
+    return json({ pendingFiles: await cleanDeletedAttachments(env) });
+  }
+
+  if (path === base && method === 'GET') {
+    const userType = url.searchParams.get('userType');
+    if (userType !== 'STUDENT' && userType !== 'TEACHER') throw new HttpError(400, 'Choose students or teachers.');
+    const active = url.searchParams.get('inactive') === 'true' ? 0 : 1;
+    const rawPage = Number(url.searchParams.get('page'));
+    const page = Number.isSafeInteger(rawPage) ? Math.min(1_000_000, Math.max(1, rawPage)) : 1;
+    const q = `%${(url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 100)}%`;
+    const table = userType === 'STUDENT' ? 'students' : 'teachers';
+    const semester = userType === 'STUDENT' ? 'p.semester' : 'NULL';
+    const roll = userType === 'STUDENT' ? 'p.roll_number' : 'NULL';
+    const filter = `FROM ${table} p JOIN users u ON u.id = p.user_id
+      WHERE u.user_type = ? AND u.is_active = ?
+        AND (LOWER(p.name) LIKE ? OR u.phone LIKE ? OR LOWER(COALESCE(${roll}, '')) LIKE ?)`;
+    const [count, pending] = await Promise.all([
+      env.DB.prepare(`SELECT COUNT(*) AS total ${filter}`).bind(userType, active, q, q, q).first<{ total: number }>(),
+      env.DB.prepare('SELECT COUNT(*) AS count FROM account_attachment_cleanup').first<{ count: number }>(),
+    ]);
+    const total = count?.total ?? 0;
+    const pageSize = 25;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const currentPage = Math.min(totalPages, page);
+    const { results: items } = await env.DB.prepare(
+      `SELECT u.id, p.name, u.phone, ${semester} AS semester, ${roll} AS rollNumber
+       ${filter} ORDER BY p.name COLLATE NOCASE, p.id LIMIT ? OFFSET ?`
+    ).bind(userType, active, q, q, q, pageSize, (currentPage - 1) * pageSize).all();
+    return json({ items, total, totalPages, page: currentPage, pageSize, pendingFiles: pending?.count ?? 0 });
+  }
+
+  if (path !== base || method !== 'POST') return null;
+  const { userType, action, ids } = await readJson<{ userType?: string; action?: string; ids?: string[] }>(request);
+  if ((userType !== 'STUDENT' && userType !== 'TEACHER') ||
+      !Array.isArray(ids) || !ids.length || ids.length > 50 ||
+      ids.some((id) => typeof id !== 'string' || !id || id.length > 128)) {
+    throw new HttpError(400, 'Select up to 50 student or teacher accounts.');
+  }
+  const uniqueIds = [...new Set(ids)];
+  const table = userType === 'STUDENT' ? 'students' : 'teachers';
+  const now = new Date().toISOString();
+  if (action === 'DEACTIVATE') {
+    const eligible = `u.user_type = ? AND u.is_active = 1 AND u.id IN (${uniqueIds.map(() => '?').join(', ')})
+      AND EXISTS (SELECT 1 FROM ${table} p WHERE p.user_id = u.id)`;
+    const [, updated] = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details)
+         SELECT 'aal-' || lower(hex(randomblob(16))), ?, ?, u.id, p.name, ?, '{}'
+         FROM users u JOIN ${table} p ON p.user_id = u.id WHERE ${eligible}`
+      ).bind(admin.id, `${userType}_DEACTIVATED`, now, userType, ...uniqueIds),
+      env.DB.prepare(`UPDATE users AS u SET is_active = 0 WHERE ${eligible}`).bind(userType, ...uniqueIds),
+    ]);
+    return json({ changed: updated.meta.changes });
+  }
+
+  if (uniqueIds.length !== 1 || (action !== 'REACTIVATE' && action !== 'PURGE')) {
+    throw new HttpError(400, 'Select one inactive account.');
+  }
+  const userId = uniqueIds[0];
+  const account = await env.DB.prepare(
+    `SELECT p.id FROM ${table} p JOIN users u ON u.id = p.user_id
+     WHERE u.id = ? AND u.user_type = ? AND u.is_active = 0`
+  ).bind(userId, userType).first<{ id: string }>();
+  if (!account) throw new HttpError(409, 'This account is no longer inactive. Refresh the list.');
+  const inactive = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND user_type = ? AND is_active = 0)';
+  if (action === 'REACTIVATE') {
+    const noConflict = userType === 'STUDENT'
+      ? `AND NOT EXISTS (
+          SELECT 1 FROM students target JOIN students other
+            ON other.semester = target.semester AND LOWER(other.roll_number) = LOWER(target.roll_number)
+          JOIN users active ON active.id = other.user_id AND active.is_active = 1
+          WHERE target.user_id = ?
+        )`
+      : '';
+    const extra = userType === 'STUDENT' ? [userId] : [];
+    const [, updated] = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details)
+         SELECT ?, ?, ?, ?, p.name, ?, '{}' FROM ${table} p WHERE p.user_id = ? AND ${inactive} ${noConflict}`
+      ).bind(uid('aal'), admin.id, `${userType}_REACTIVATED`, userId, now, userId, userId, userType, ...extra),
+      env.DB.prepare(`UPDATE users SET is_active = 1 WHERE id = ? AND ${inactive} ${noConflict}`)
+        .bind(userId, userId, userType, ...extra),
+    ]);
+    if (!updated.meta.changes) throw new HttpError(409, 'This account changed or its semester already has an active student with the same roll number.');
+    return json({ changed: 1 });
+  }
+
+  const statements: D1PreparedStatement[] = [];
+  const add = (sql: string, ...bindings: string[]) =>
+    statements.push(env.DB.prepare(`${sql} AND ${inactive}`).bind(...bindings, userId, userType));
+
+  if (userType === 'STUDENT') {
+    add(`INSERT OR IGNORE INTO account_attachment_cleanup (object_key)
+         SELECT receipt_r2_key FROM student_fee_receipts WHERE student_id = ? AND receipt_r2_key <> ''`, account.id);
+    add('DELETE FROM student_fee_receipts WHERE student_id = ?', account.id);
+    add('DELETE FROM student_fee_targets WHERE student_id = ?', account.id);
+    add('DELETE FROM marks_change_log WHERE student_id = ?', account.id);
+    add('DELETE FROM marks WHERE student_id = ?', account.id);
+    add('DELETE FROM student_contact_details WHERE student_id = ?', account.id);
+  } else {
+    add('DELETE FROM teacher_attendance WHERE teacher_id = ?', account.id);
+    add('DELETE FROM teacher_leaves WHERE teacher_id = ?', account.id);
+    add('DELETE FROM teacher_leave_allocations WHERE teacher_id = ?', account.id);
+    add('DELETE FROM teacher_wfh_permissions WHERE teacher_id = ?', account.id);
+    add('DELETE FROM teacher_photos WHERE teacher_id = ?', account.id);
+  }
+
+  add(`INSERT OR IGNORE INTO account_attachment_cleanup (object_key)
+       SELECT attachment_r2_key FROM notices WHERE created_by = ? AND attachment_r2_key IS NOT NULL AND attachment_r2_key <> ''`, userId);
+  add('DELETE FROM notice_reads WHERE (user_id = ? OR notice_id IN (SELECT id FROM notices WHERE created_by = ?))', userId, userId);
+  add('DELETE FROM notices WHERE created_by = ?', userId);
+  add('DELETE FROM push_subscriptions WHERE user_id = ?', userId);
+  add('DELETE FROM student_activity_logs WHERE (student_user_id = ? OR actor_user_id = ?)', userId, userId);
+  add('DELETE FROM upload_logs WHERE uploaded_by = ?', userId);
+  add('DELETE FROM bulk_previews WHERE created_by = ?', userId);
+  add('DELETE FROM login_logs WHERE (user_id = ? OR phone_attempted = (SELECT phone FROM users WHERE id = ?))', userId, userId);
+  add('DELETE FROM admin_action_logs WHERE target_user_id = ?', userId);
+  add("UPDATE marks SET updated_by = '' WHERE updated_by = ?", userId);
+  add("UPDATE marks_change_log SET changed_by = '' WHERE changed_by = ?", userId);
+  // Preserve other people's records while removing nullable references to this account.
+  for (const [related, field] of [
+    ['app_settings', 'updated_by'], ['college_holidays', 'created_by'],
+    ['student_fee_targets', 'updated_by'], ['student_fee_receipts', 'reviewed_by'],
+    ['teacher_leave_allocations', 'updated_by'], ['teacher_leaves', 'reviewed_by'],
+    ['teacher_wfh_permissions', 'updated_by'], ['users', 'created_by'], ['students', 'created_by'],
+  ]) {
+    add(`UPDATE ${related} SET ${field} = NULL WHERE ${field} = ?`, userId);
+  }
+  add(
+    `INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details)
+     SELECT ?, ?, ?, NULL, NULL, ?, '{}' FROM users WHERE id = ?`,
+    uid('aal'), admin.id, `${userType}_PERMANENTLY_DELETED`, now, userId
+  );
+  add(`DELETE FROM ${table} WHERE id = ? AND user_id = ?`, account.id, userId);
+  add('DELETE FROM users WHERE id = ?', userId);
+  const results = await env.DB.batch(statements);
+  if (!results.at(-1)?.meta.changes) throw new HttpError(409, 'This account is no longer inactive. Refresh the list.');
+  const pendingFiles = await cleanDeletedAttachments(env).catch(() => null);
+  return json({ changed: 1, pendingFiles });
+}

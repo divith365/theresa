@@ -59,6 +59,9 @@ import {
   type UploadRowError,
   type UserRecord,
   type UserType,
+  type RosterAccount,
+  type RosterAccountAction,
+  type RosterUserType,
 } from '../types';
 import { createInitialDatabaseState, mockHashPin, type MockDatabaseState, verifyMockPin } from './seed';
 import { isValidIndianPhone, normalizeIndianPhone } from '../utils/phone';
@@ -222,6 +225,96 @@ function recordAdminAction(
 
 function isPhoneTaken(db: MockDatabaseState, phone: string, excludeUserId?: string): boolean {
   return db.users.some((u) => u.phone === phone && u.id !== excludeUserId);
+}
+
+export async function apiGetRosterAccounts(userType: RosterUserType, inactive: boolean, q: string, page: number):
+Promise<PaginatedResult<RosterAccount> & { pendingFiles: number }> {
+  const { db } = requireSession(['ADMIN']);
+  const term = q.trim().toLowerCase();
+  const profiles = userType === 'STUDENT' ? db.students : db.teachers;
+  const rows = profiles.flatMap((profile) => {
+    const user = db.users.find((entry) => entry.id === profile.userId);
+    if (!user || user.userType !== userType || user.isActive === inactive) return [];
+    const student = 'rollNumber' in profile ? profile : undefined;
+    if (![profile.name, user.phone, student?.rollNumber ?? ''].some((value) => value.toLowerCase().includes(term))) return [];
+    return [{
+      id: user.id, name: profile.name, phone: user.phone,
+      semester: student ? student.semester ?? 1 : null, rollNumber: student?.rollNumber ?? null,
+    }];
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  const pageSize = 25;
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const currentPage = Math.min(totalPages, Math.max(1, page));
+  return { items: rows.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    total: rows.length, totalPages, page: currentPage, pageSize, pendingFiles: 0 };
+}
+
+export async function apiUpdateRosterAccounts(userType: RosterUserType, action: RosterAccountAction, ids: string[]):
+Promise<{ changed: number; pendingFiles?: number }> {
+  const { db, user: admin } = requireSession(['ADMIN']);
+  const active = action === 'DEACTIVATE';
+  if (!ids.length || ids.length > 50 || (!active && ids.length !== 1)) {
+    throw new ApiError(400, 'Choose up to 50 active accounts or one inactive account.');
+  }
+  const profiles = userType === 'STUDENT' ? db.students : db.teachers;
+  const targets = db.users.filter((user) => user.userType === userType && ids.includes(user.id) &&
+    user.isActive === active && profiles.some((profile) => profile.userId === user.id));
+  if (!active && targets.length !== 1) throw new ApiError(409, 'This account is no longer inactive. Refresh the list.');
+
+  for (const user of targets) {
+    const profile = profiles.find((entry) => entry.userId === user.id)!;
+    if (action === 'REACTIVATE' && 'rollNumber' in profile && db.students.some((student) =>
+      student.isActive && (student.semester ?? 1) === (profile.semester ?? 1) &&
+      student.rollNumber.toLowerCase() === profile.rollNumber.toLowerCase())) {
+      throw new ApiError(409, 'This semester already has an active student with the same roll number.');
+    }
+    if (action === 'PURGE') {
+      purgeMockRosterAccount(db, user, profile.id);
+      recordAdminAction(db, admin, `${userType}_PERMANENTLY_DELETED`, null, null);
+    } else {
+      user.isActive = !active;
+      profile.isActive = !active;
+      recordAdminAction(db, admin, `${userType}_${active ? 'DEACTIVATED' : 'REACTIVATED'}`, user, profile.name);
+    }
+  }
+  saveDb(db);
+  return { changed: targets.length, pendingFiles: 0 };
+}
+
+function purgeMockRosterAccount(db: MockDatabaseState, user: UserRecord, profileId: string) {
+  if (user.userType === 'STUDENT') {
+    db.students = db.students.filter((student) => student.id !== profileId);
+    db.marks = db.marks.filter((mark) => mark.studentId !== profileId);
+    db.marksChangeLogs = db.marksChangeLogs.filter((log) => log.studentId !== profileId);
+    const targets = loadMockFeeTargets();
+    delete targets.studentTargets[profileId];
+    localStorage.setItem(MOCK_FEE_TARGETS_KEY, JSON.stringify(targets));
+    localStorage.setItem(MOCK_FEE_RECEIPTS_KEY, JSON.stringify(loadMockFeeReceipts().filter((receipt) => receipt.studentId !== profileId)));
+  } else {
+    db.teachers = db.teachers.filter((teacher) => teacher.id !== profileId);
+    localStorage.setItem(MOCK_LEAVES_KEY, JSON.stringify(loadMockLeaves().filter((leave) => leave.teacherId !== profileId)));
+    localStorage.setItem(MOCK_ATTENDANCE_KEY, JSON.stringify(loadMockAttendance().filter((record) => record.teacherId !== profileId)));
+    const allocations = loadMockLeaveAllocs();
+    const permissions = loadMockWfhPerms();
+    delete allocations[profileId];
+    delete permissions[profileId];
+    localStorage.setItem(MOCK_LEAVE_ALLOC_KEY, JSON.stringify(allocations));
+    localStorage.setItem(MOCK_WFH_PERMS_KEY, JSON.stringify(permissions));
+  }
+  const notices = loadMockNotices().filter((notice) => notice.createdBy !== user.id);
+  for (const notice of notices) delete notice.readByUsers[user.id];
+  localStorage.setItem(MOCK_NOTICES_KEY, JSON.stringify(notices));
+  db.users = db.users.filter((entry) => entry.id !== user.id);
+  db.loginLogs = db.loginLogs.filter((log) => log.userId !== user.id && log.phoneAttempted !== user.phone);
+  db.adminActionLogs = db.adminActionLogs.filter((log) => log.targetUserId !== user.id);
+  db.uploadLogs = db.uploadLogs.filter((log) => log.uploadedBy !== user.id);
+  db.studentActivityLogs = db.studentActivityLogs.filter((log) => log.studentUserId !== user.id && log.actorUserId !== user.id);
+  for (const mark of db.marks) if (mark.updatedBy === user.id) mark.updatedBy = '';
+  for (const log of db.marksChangeLogs) {
+    if (log.changedBy !== user.id) continue;
+    log.changedBy = '';
+    log.changedByName = 'User';
+  }
 }
 
 function cleanupExpiredPreviews() {

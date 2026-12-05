@@ -1,4 +1,13 @@
 export type UserType = 'ADMIN' | 'TEACHER' | 'STUDENT';
+export type RosterUserType = 'TEACHER' | 'STUDENT';
+export type RosterAccountAction = 'DEACTIVATE' | 'REACTIVATE' | 'PURGE';
+export interface RosterAccount {
+  id: string;
+  name: string;
+  phone: string;
+  semester: number | null;
+  rollNumber: string | null;
+}
 export type AccountStatus = 'PENDING_PIN' | 'ACTIVE' | 'LOCKED';
 
 export interface AuthSession {
