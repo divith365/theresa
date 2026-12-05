@@ -97,18 +97,21 @@ export function AdminDashboardPage() {
         {feeManagementEnabled && (
           <section className="space-y-2" aria-label="Fee overview">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Fee Overview</h2>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
               <StatCard label="College Fee Collected"
                 value={collegeFees.data ? formatINR(collegeFees.data.totalReceivedAmount) : '–'}
                 icon={<IndianRupee className="h-5 w-5 text-emerald-700" />}
+                compactOnMobile
                 onClick={() => navigate('/admin/fees?feeType=COLLEGE&status=RECEIVED')} />
               <StatCard label="College Fee Pending"
                 value={collegeFees.data ? formatINR(collegeFees.data.totalPendingBalance) : '–'}
                 icon={<IndianRupee className="h-5 w-5 text-amber-700" />} tone="amber"
+                compactOnMobile
                 onClick={() => navigate('/admin/fees?feeType=COLLEGE&view=balances')} />
               <StatCard label={`Hostel Fee Collected · ${formatMonthYYYYMM(hostelMonth)}`}
                 value={hostelFees.data ? formatINR(hostelFees.data.totalReceivedAmount) : '–'}
                 icon={<IndianRupee className="h-5 w-5 text-emerald-700" />}
+                className="col-span-2 sm:col-span-1"
                 onClick={() => navigate(`/admin/fees?feeType=HOSTEL&status=RECEIVED&startDate=${hostelStart}&endDate=${hostelEnd}`)} />
             </div>
             {(collegeFees.isError || hostelFees.isError) && <ErrorBanner message="Could not load fee totals."
@@ -253,6 +256,8 @@ function StatCard({
   icon,
   tone = 'default',
   compactText = false,
+  compactOnMobile = false,
+  className = '',
   onClick,
 }: {
   label: string;
@@ -260,6 +265,8 @@ function StatCard({
   icon: React.ReactNode;
   tone?: 'default' | 'amber' | 'rose';
   compactText?: boolean;
+  compactOnMobile?: boolean;
+  className?: string;
   onClick?: () => void;
 }) {
   const borderClass =
@@ -270,23 +277,24 @@ function StatCard({
         : 'border-slate-200 bg-white';
 
   const Tag = onClick ? 'button' : 'div';
+  const valueClass = compactOnMobile
+    ? 'mt-1 text-sm max-sm:break-all sm:mt-2 sm:text-2xl'
+    : compactText ? 'mt-2 text-sm leading-snug' : 'mt-2 text-2xl';
   return (
     <Tag
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition-shadow ${borderClass} ${
+      className={`flex min-w-0 flex-col justify-between rounded-2xl border text-left transition-shadow ${borderClass} ${
+        compactOnMobile ? 'p-2.5 sm:p-4' : 'p-4'
+      } ${className} ${
         onClick ? 'hover:shadow-sm active:bg-slate-50' : ''
       }`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-slate-500">{label}</span>
-        {icon}
+        <span className={`font-medium text-slate-500 ${compactOnMobile ? 'text-[10px] sm:text-xs' : 'text-xs'}`}>{label}</span>
+        {compactOnMobile ? <span className="hidden sm:inline-flex">{icon}</span> : icon}
       </div>
-      <p
-        className={`mt-2 font-bold text-slate-900 tabular-nums ${
-          compactText ? 'text-sm leading-snug' : 'text-2xl'
-        }`}
-      >
+      <p className={`font-bold text-slate-900 tabular-nums ${valueClass}`}>
         {value}
       </p>
     </Tag>

@@ -473,11 +473,13 @@ export function AdminFeesPage() {
                   type="button"
                   onClick={() => setSemesterFilter(number)}
                   aria-pressed={semesterFilter === number}
-                  className={`min-h-[36px] rounded-lg border px-3 text-xs font-semibold transition-shadow ${semesterColor(number)} ${
+                  aria-label={number === 'ALL' ? 'All semesters' : `Semester ${number}`}
+                  className={`min-h-[36px] rounded-lg border px-2 text-xs font-semibold transition-shadow sm:px-3 ${semesterColor(number)} ${
                     semesterFilter === number ? 'ring-2 ring-current ring-offset-1' : 'hover:shadow-sm'
                   }`}
                 >
-                  {number === 'ALL' ? 'All semesters' : `Semester ${number}`}
+                  <span className="sm:hidden">{number === 'ALL' ? 'All Sem' : `Sem${number}`}</span>
+                  <span className="hidden sm:inline">{number === 'ALL' ? 'All semesters' : `Semester ${number}`}</span>
                 </button>
               ))}
             </div>
