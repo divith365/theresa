@@ -149,7 +149,7 @@ export function StudentFormModal({
               placeholder="e.g. BN26-031"
             />
             <Input
-              label="Registration Number"
+              label="Reg No."
               value={registrationNumber}
               onChange={(e) => setRegistrationNumber(e.target.value)}
               placeholder="Optional"

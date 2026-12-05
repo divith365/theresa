@@ -296,7 +296,7 @@ export function ProfilePage() {
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-xs text-slate-500">Registration Number</dt>
+                      <dt className="text-xs text-slate-500">Reg No.</dt>
                       <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
                         {studentQuery.data.registrationNumber || 'Not provided'}
                       </dd>

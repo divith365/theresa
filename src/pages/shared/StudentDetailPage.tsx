@@ -159,7 +159,7 @@ export function StudentDetailPage() {
                 </dd>
               </div>
               <div>
-                <dt className="text-xs font-medium text-slate-500">Registration No.</dt>
+                <dt className="text-xs font-medium text-slate-500">Reg No.</dt>
                 <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
                   {student.registrationNumber || 'Not provided'}
                 </dd>

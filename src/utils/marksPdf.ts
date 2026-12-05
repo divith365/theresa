@@ -128,7 +128,7 @@ function drawStudentMetaCard(
       rightValue: downloadedAt,
     },
     {
-      leftLabel: 'Registration No.:',
+      leftLabel: 'Reg No.:',
       leftValue: student.registrationNumber || '—',
       rightLabel: 'Student Phone:',
       rightValue: student.phone || '—',

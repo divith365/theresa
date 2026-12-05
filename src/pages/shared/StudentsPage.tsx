@@ -218,7 +218,7 @@ export function StudentsPage() {
                       <StatusBadge status={s.status} />
                     </div>
                     <p className="truncate text-sm font-bold text-slate-900">{s.name}</p>
-                    <p className="text-xs text-slate-600">Registration No. {s.registrationNumber ?? '–'}</p>
+                    <p className="text-xs text-slate-600">Reg No. {s.registrationNumber ?? '–'}</p>
                     <p className="text-xs text-slate-500 tabular-nums">
                       Student: {formatPhoneDisplay(s.phone)}
                       {s.parentPhone ? ` · Parent: ${formatPhoneDisplay(s.parentPhone)}` : ''}
@@ -255,7 +255,7 @@ export function StudentsPage() {
                   <tr>
                     <th className="px-4 py-3">Roll No</th>
                     <th className="px-4 py-3">Name</th>
-                    <th className="px-4 py-3">Registration No.</th>
+                    <th className="px-4 py-3">Reg No.</th>
                     <th className="px-4 py-3">Student Phone</th>
                     <th className="px-4 py-3">Parent Phone</th>
                     {showFeeSummaries && <th className="px-4 py-3">College Fee</th>}
