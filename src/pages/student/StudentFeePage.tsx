@@ -35,7 +35,7 @@ import { ConfirmDialog, Modal } from '../../components/ui/Modal';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useToast } from '../../context/ToastContext';
 import type { FeeReceiptStatus, FeeType, StudentFeeReceipt } from '../../types';
-import { formatINR, formatISTShort, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
+import { formatDateDMY, formatINR, formatISTDateTimeDMY, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
 import { compressReceiptImageToWebp } from '../../utils/image';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
 import { parseHostelAllocations } from '../../../shared/hostelFees';
@@ -432,8 +432,8 @@ export function StudentFeePage() {
                           <FeeStatusBadge status={r.status} />
                         </div>
                         <p className="text-xs text-slate-500">
-                          Uploaded {formatISTShort(r.createdAt)}
-                          {r.paymentDate ? ` · Paid date: ${r.paymentDate}` : ''}
+                          Uploaded {formatISTDateTimeDMY(r.createdAt)}
+                          {r.paymentDate ? ` · Paid date: ${formatDateDMY(r.paymentDate)}` : ''}
                         </p>
                       </div>
 
@@ -478,7 +478,7 @@ export function StudentFeePage() {
                     <HostelAllocationLines allocations={r.hostelAllocations} />
                     {r.officialReceiptNumber && r.status === 'RECEIVED' && (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-50 px-3 py-2 text-sm">
-                        <span>Official receipt <strong>#{r.officialReceiptNumber}</strong>{r.receivedDate && ` · ${r.receivedDate}`}</span>
+                        <span>Official receipt <strong>#{r.officialReceiptNumber}</strong>{r.receivedDate && ` · ${formatDateDMY(r.receivedDate)}`}</span>
                         <Button size="sm" variant="outline" onClick={() => void downloadOfficialFeeReceipt(r.id)
                           .catch((error) => showToast(error instanceof Error ? error.message : 'Could not download the official receipt.', 'error'))}>
                           {r.feeType === 'COLLEGE' ? 'College Fee Receipt' : 'Hostel Fee Receipt'}
@@ -502,7 +502,7 @@ export function StudentFeePage() {
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-semibold tabular-nums">
                           <span>Received: {formatINR(r.receivedAmount)}</span>
                           <span>Balance: {formatINR(r.balanceAmount)}</span>
-                          {r.receivedDate && <span>Date: {r.receivedDate}</span>}
+                          {r.receivedDate && <span>Date: {formatDateDMY(r.receivedDate)}</span>}
                         </div>
                         {r.adminComment && (
                           <p className="text-emerald-800">

@@ -39,7 +39,7 @@ import type {
   FeeReceiptStatus,
   FeeType,
 } from '../../types';
-import { formatINR, formatISTShort, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
+import { formatDateDMY, formatINR, formatISTDateTimeDMY, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
 import { downloadFeeBalancesExcel } from '../../utils/feeExports';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
 import { HOSTEL_COMPONENTS, HOSTEL_LABELS, parseHostelAllocations, type HostelComponent } from '../../../shared/hostelFees';
@@ -668,8 +668,8 @@ export function AdminFeesPage() {
                         {r.status === 'RECEIVED' && r.officialReceiptNumber && <Badge tone="teal">Receipt #{r.officialReceiptNumber}</Badge>}
                       </div>
                       <p className="text-xs text-slate-500">
-                        Uploaded {formatISTShort(r.createdAt)}
-                        {r.paymentDate ? ` · Paid: ${r.paymentDate}` : ''}
+                        Uploaded {formatISTDateTimeDMY(r.createdAt)}
+                        {r.paymentDate ? ` · Paid: ${formatDateDMY(r.paymentDate)}` : ''}
                         {r.studentCurrentBalance !== null
                           ? ` · Current Balance: ${formatINR(r.studentCurrentBalance)}`
                           : ''}
@@ -768,7 +768,7 @@ export function AdminFeesPage() {
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-semibold tabular-nums">
                         <span>Received: {formatINR(r.receivedAmount)}</span>
                         <span>Pending Balance: {formatINR(r.balanceAmount)}</span>
-                        {r.receivedDate && <span>Statement Date: {r.receivedDate}</span>}
+                        {r.receivedDate && <span>Statement Date: {formatDateDMY(r.receivedDate)}</span>}
                       </div>
                       {r.adminComment && (
                         <p className="text-emerald-800">
@@ -829,7 +829,7 @@ export function AdminFeesPage() {
                       Balance: {formatINR(stu.balanceAmount)}
                     </span>
                     {stu.latestReceivedDate && (
-                      <span className="text-slate-400">Last Paid: {stu.latestReceivedDate}</span>
+                      <span className="text-slate-400">Last Paid: {formatDateDMY(stu.latestReceivedDate)}</span>
                     )}
                   </div>
                 </div>
