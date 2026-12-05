@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { HttpError } from './types';
-import { semesterTemplateLayout } from '../shared/semesterTemplates';
+import { marksUploadTemplateError, semesterTemplateLayout, type MarksUploadSelection } from '../shared/semesterTemplates';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const MAX_UPLOAD_ROWS = 1000;
@@ -11,7 +11,7 @@ export interface ParsedSpreadsheet {
   templateSemester?: number;
 }
 
-export async function parseUploadedSpreadsheet(file: File): Promise<ParsedSpreadsheet> {
+export async function parseUploadedSpreadsheet(file: File, marksUpload?: MarksUploadSelection): Promise<ParsedSpreadsheet> {
   const lower = file.name.toLowerCase();
   if (!lower.endsWith('.xlsx') && !lower.endsWith('.csv') && !lower.endsWith('.xls')) {
     throw new HttpError(400, 'Unsupported file format. Please upload an .xlsx or .csv file.');
@@ -38,7 +38,12 @@ export async function parseUploadedSpreadsheet(file: File): Promise<ParsedSpread
     throw new HttpError(400, 'The uploaded file is empty.');
   }
 
-  const { headerIndex, firstDataIndex, templateSemester } = semesterTemplateLayout(matrix);
+  const layout = semesterTemplateLayout(matrix);
+  if (marksUpload) {
+    const error = marksUploadTemplateError(matrix, layout, marksUpload);
+    if (error) throw new HttpError(400, error);
+  }
+  const { headerIndex, firstDataIndex, templateSemester } = layout;
   const rawHeaders = (matrix[headerIndex] ?? []).map((h) => String(h ?? '').trim());
   const normalizedHeaders = rawHeaders.map((h) => h.toLowerCase().replace(/\*/g, '').trim());
   if (normalizedHeaders.every((h) => h === '')) {

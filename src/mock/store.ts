@@ -1827,11 +1827,8 @@ export async function apiPreviewMarksBulk(
   if (!exam) throw new ApiError(404, 'Selected exam not found.');
 
   const subjects = db.subjects.filter((s) => (s.semester ?? 1) === year);
-  const parsed = await parseSpreadsheetFile(file);
   if (!loadMockModuleSettings().activeSemesters.includes(year)) throw new ApiError(400, `Semester ${year} is disabled for marks uploads.`);
-  if (parsed.templateSemester !== undefined && parsed.templateSemester !== year) {
-    throw new ApiError(400, `This template is for Semester ${parsed.templateSemester}. Select that semester before uploading.`);
-  }
+  const parsed = await parseSpreadsheetFile(file, { semester: year, assessment: exam.name });
 
   const studentsByRoll = new Map(
     db.students

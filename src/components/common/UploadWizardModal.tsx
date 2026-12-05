@@ -275,7 +275,7 @@ export function UploadWizardModal({
                   <p className="text-sm font-semibold text-slate-900">1. Download Excel Template</p>
                   <p className="text-xs text-slate-500">
                     {type === 'MARKS'
-                      ? 'Pre-filled with this semester’s students and subjects.'
+                      ? 'Use the template for the selected semester and exam. Marks exports cannot be uploaded.'
                       : <>
                         Includes required headers and a sample row.
                         <span className="block">(delete sample row before uploading)</span>

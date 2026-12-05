@@ -7,7 +7,9 @@ import type {
   UploadRowError,
 } from '../types';
 import { formatIST } from './date';
-import { semesterTemplateLayout, semesterTemplateTitle, SUBJECT_MAXIMUM_ROW } from '../../shared/semesterTemplates';
+import {
+  marksUploadTemplateError, semesterTemplateLayout, semesterTemplateTitle, SUBJECT_MAXIMUM_ROW, type MarksUploadSelection,
+} from '../../shared/semesterTemplates';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_UPLOAD_ROWS = 1000;
@@ -26,7 +28,7 @@ export interface ParsedSheet {
  * Parses an uploaded .xlsx or .csv file into normalized trimmed key/value rows.
  * Enforces 5 MB max file size and 1,000 max data rows per POC spec.
  */
-export async function parseSpreadsheetFile(file: File): Promise<ParsedSheet> {
+export async function parseSpreadsheetFile(file: File, marksUpload?: MarksUploadSelection): Promise<ParsedSheet> {
   const lower = file.name.toLowerCase();
   if (!lower.endsWith('.xlsx') && !lower.endsWith('.csv') && !lower.endsWith('.xls')) {
     throw new Error('Unsupported file format. Please upload an .xlsx or .csv file.');
@@ -54,7 +56,12 @@ export async function parseSpreadsheetFile(file: File): Promise<ParsedSheet> {
     throw new Error('The uploaded file is empty.');
   }
 
-  const { headerIndex, firstDataIndex, templateSemester } = semesterTemplateLayout(matrix);
+  const layout = semesterTemplateLayout(matrix);
+  if (marksUpload) {
+    const error = marksUploadTemplateError(matrix, layout, marksUpload);
+    if (error) throw new Error(error);
+  }
+  const { headerIndex, firstDataIndex, templateSemester } = layout;
   const rawHeaders = (matrix[headerIndex] ?? []).map((h) => String(h ?? '').trim());
   const normalizedHeaders = rawHeaders.map((h) => h.toLowerCase().replace(/\*/g, '').trim());
 
