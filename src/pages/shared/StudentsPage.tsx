@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Download, GraduationCap, Plus, Search, Upload } from 'lucide-react';
+import { ChevronRight, Download, GraduationCap, Plus, Search, Upload, UserCog } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
@@ -84,6 +84,14 @@ export function StudentsPage() {
       subtitle="BSc Nursing"
       headerRight={
         <div className="flex items-center gap-1.5">
+          {session?.userType === 'ADMIN' && (
+            <Button type="button" size="sm" variant="outline"
+              className="max-md:!w-10 max-md:!gap-0 max-md:!px-0"
+              leftIcon={<UserCog aria-hidden="true" className="h-4 w-4" />}
+              aria-label="Manage student accounts" title="Manage Accounts" onClick={() => setManageOpen(true)}>
+              <span className="hidden md:inline">Manage Accounts</span>
+            </Button>
+          )}
           <Button
             size="sm"
             variant="outline"
@@ -101,8 +109,9 @@ export function StudentsPage() {
           >
             <span className="hidden sm:inline">Upload</span>
           </Button>
-          <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={() => setAddOpen(true)}>
-            Add
+          <Button type="button" size="sm" className="!w-10 !px-0"
+            aria-label="Add student" title="Add Student" onClick={() => setAddOpen(true)}>
+            <Plus aria-hidden="true" className="h-5 w-5" />
           </Button>
         </div>
       }
@@ -110,7 +119,6 @@ export function StudentsPage() {
       <div className="space-y-4">
         {/* Global search across semesters */}
         <GlobalSearchBar placeholder="Global search across semesters (name, roll/reg ID, student or parent phone)..." />
-        {session?.userType === 'ADMIN' && <Button variant="outline" onClick={() => setManageOpen(true)}>Manage Accounts</Button>}
 
         {/* Semester filter, search, and sort */}
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">

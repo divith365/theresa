@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpDown, ChevronRight, Download, Plus, Search, Upload, Users } from 'lucide-react';
+import { ArrowUpDown, ChevronRight, Download, Plus, Search, Upload, UserCog, Users } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
@@ -66,6 +66,12 @@ export function TeachersPage() {
       subtitle="Faculty & staff accounts"
       headerRight={
         <div className="flex items-center gap-1.5">
+          <Button type="button" size="sm" variant="outline"
+            className="max-md:!w-10 max-md:!gap-0 max-md:!px-0"
+            leftIcon={<UserCog aria-hidden="true" className="h-4 w-4" />}
+            aria-label="Manage teacher accounts" title="Manage Accounts" onClick={() => setManageOpen(true)}>
+            <span className="hidden md:inline">Manage Accounts</span>
+          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -83,14 +89,14 @@ export function TeachersPage() {
           >
             <span className="hidden sm:inline">Upload</span>
           </Button>
-          <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={() => setAddOpen(true)}>
-            Add
+          <Button type="button" size="sm" className="!w-10 !px-0"
+            aria-label="Add teacher" title="Add Teacher" onClick={() => setAddOpen(true)}>
+            <Plus aria-hidden="true" className="h-5 w-5" />
           </Button>
         </div>
       }
     >
       <div className="space-y-4">
-        <Button variant="outline" onClick={() => setManageOpen(true)}>Manage Accounts</Button>
         {/* Search & Sort Bar */}
         <div className="flex flex-col gap-2.5 sm:flex-row">
           <div className="relative flex-1">
