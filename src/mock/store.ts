@@ -1,4 +1,4 @@
-import { passbookBalance, type FeeAccount, type PassbookEntry, type PassbookPosting } from '../../shared/feePassbook';
+import { passbookBalance, type FeeAccount, type PassbookEntry, type PassbookPosting, type PassbookReportScope } from '../../shared/feePassbook';
 import {
   type AccountStatus,
   type AdminActionLog,
@@ -3794,7 +3794,8 @@ function loadMockPostings(): MockPassbookEntry[] {
 }
 
 function mockPassbookEntries(studentId: string): PassbookEntry[] {
-  const entries: PassbookEntry[] = loadMockPostings().filter((entry) => entry.studentId === studentId);
+  const entries: PassbookEntry[] = loadMockPostings().filter((entry) => entry.studentId === studentId)
+    .map((entry) => ({ ...entry, adminNote: entry.reason }));
   for (const receipt of loadMockFeeReceipts()) {
     if (receipt.studentId !== studentId || receipt.status !== 'RECEIVED' || !receipt.receivedAmount) continue;
     const account = receipt.account ?? (receipt.feeType === 'COLLEGE' ? 'COLLEGE' : null);
@@ -3803,7 +3804,7 @@ function mockPassbookEntries(studentId: string): PassbookEntry[] {
       entries.push({ id: receipt.id + ':' + allocation.component, account: allocation.component, kind: 'PAYMENT',
         amountPaise: -Math.round(allocation.amount * 100), date: receipt.reviewedAt ?? receipt.createdAt,
         reason: 'Payment received', period: null, receiptId: receipt.id, receiptNumber: receipt.officialReceiptNumber ?? null,
-        historical: receipt.historical });
+        studentNote: receipt.studentComment, adminNote: receipt.adminComment, historical: receipt.historical });
     }
   }
   return entries.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
@@ -3908,6 +3909,8 @@ export async function apiUploadFeeReceipt(input: {
   if (!stu) throw new ApiError(404, 'Student not found.');
   const paidAmount = parseFeeAmount(input.paidAmount);
   if (!(paidAmount > 0)) throw new ApiError(400, 'Enter a paid amount greater than zero, with up to two decimal places.');
+  const studentComment = input.studentComment?.trim();
+  if (!studentComment || studentComment.length > 400) throw new ApiError(400, 'Enter a payment note of 1 to 400 characters.');
 
   const dataUrl = await readFileAsDataUrlMock(input.file);
   const isPdf =
@@ -3926,7 +3929,7 @@ export async function apiUploadFeeReceipt(input: {
     receiptUrl: dataUrl,
     receiptType: isPdf ? 'PDF' : 'IMAGE',
     receiptName: input.file.name,
-    studentComment: input.studentComment?.trim() || null,
+    studentComment,
     paidAmount,
     status: 'PENDING',
     receivedAmount: null,
@@ -3970,6 +3973,13 @@ export async function apiGetStudentPassbook(studentId: string) {
   if (!student) throw new ApiError(404, 'Student not found.');
   return { student: { id: student.id, name: student.name, rollNumber: student.rollNumber, semester: student.semester ?? 1 },
     entries: mockPassbookEntries(studentId) };
+}
+
+export async function apiGetPassbookReport(semester: PassbookReportScope) {
+  const roster = await apiGetPassbookRoster();
+  return roster.filter((student) => semester === 'ALL' || student.semester === semester)
+    .sort((a, b) => a.semester - b.semester || a.rollNumber.localeCompare(b.rollNumber))
+    .map((student) => ({ student, entries: mockPassbookEntries(student.id) }));
 }
 
 export async function apiGetPassbookPayments() {
@@ -4051,6 +4061,9 @@ export async function apiReviewFeeReceipt(
   if (idx === -1) throw new ApiError(404, 'Fee receipt not found.');
   const now = new Date().toISOString();
   const target = list[idx];
+  if (!input.adminComment?.trim() || input.adminComment.trim().length > 400) {
+    throw new ApiError(400, 'Enter a review note of 1 to 400 characters.');
+  }
   if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== target.updatedAt) {
     throw new ApiError(409, 'The receipt changed since you opened it.');
   }
@@ -4065,7 +4078,7 @@ export async function apiReviewFeeReceipt(
       if (input.account !== 'FOOD' && input.account !== 'ACCOMMODATION') throw new ApiError(400, 'Choose a hostel account.');
       account = input.account;
     }
-  } else if (!input.adminComment?.trim()) throw new ApiError(400, 'Enter a reason for declining.');
+  }
   let number = target.officialReceiptNumber;
   if (input.status === 'RECEIVED') {
     const sequence = mockReceiptNumbers();

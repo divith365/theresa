@@ -1,10 +1,17 @@
-import { FEE_ACCOUNTS, type FeeAccount, type PassbookEntry, type PassbookStudent } from '../../shared/feePassbook';
+import { FEE_ACCOUNTS, type FeeAccount, type PassbookEntry, type PassbookStudent, type StudentPassbook } from '../../shared/feePassbook';
 import { parseFeeAmount } from '../../shared/feeAmounts';
 import { json, readJson } from '../helpers';
 import { HttpError, type Env } from '../types';
 
 const STUDENT_FIELDS = 's.id, s.name, s.roll_number AS rollNumber, s.semester';
 const ACTIVE_STUDENTS = 'FROM students s JOIN users u ON u.id = s.user_id AND u.is_active = 1';
+const ENTRY_FIELDS = `e.id AS entryId, e.account, e.kind, e.amount_paise AS amountPaise, e.posted_at AS date,
+  e.reason, e.period, e.receipt_id AS receiptId, e.receipt_number AS receiptNumber, e.historical,
+  r.student_comment AS studentNote, CASE WHEN e.kind = 'PAYMENT' THEN r.admin_comment ELSE e.reason END AS adminNote`;
+type EntryRow = Omit<PassbookEntry, 'id' | 'historical'> & { entryId: string; historical: number };
+function mapEntry({ entryId, historical, ...fields }: EntryRow): PassbookEntry {
+  return { ...fields, id: entryId, historical: Boolean(historical) };
+}
 
 export function isFeeAccount(value: unknown): value is FeeAccount {
   return typeof value === 'string' && FEE_ACCOUNTS.includes(value as FeeAccount);
@@ -12,11 +19,29 @@ export function isFeeAccount(value: unknown): value is FeeAccount {
 
 export async function getPassbook(db: D1Database, studentId: string) {
   const { results } = await db.prepare(
-    `SELECT id, account, kind, amount_paise AS amountPaise, posted_at AS date, reason, period,
-      receipt_id AS receiptId, receipt_number AS receiptNumber, historical
-    FROM fee_passbook_entries WHERE student_id = ? ORDER BY posted_at, id`
-  ).bind(studentId).all<Omit<PassbookEntry, 'historical'> & { historical: number }>();
-  return results.map((entry) => ({ ...entry, historical: Boolean(entry.historical) }));
+    `SELECT ${ENTRY_FIELDS} FROM fee_passbook_entries e
+    LEFT JOIN student_fee_receipts r ON r.id = e.receipt_id
+    WHERE e.student_id = ? ORDER BY e.posted_at, e.id`
+  ).bind(studentId).all<EntryRow>();
+  return results.map(mapEntry);
+}
+
+export async function getPassbookReport(db: D1Database, semester: string): Promise<StudentPassbook[]> {
+  if (semester !== 'ALL' && !/^[1-8]$/.test(semester)) throw new HttpError(400, 'Choose a valid semester.');
+  const { results } = await db.prepare(`SELECT ${STUDENT_FIELDS}, ${ENTRY_FIELDS} ${ACTIVE_STUDENTS}
+    LEFT JOIN fee_passbook_entries e ON e.student_id = s.id
+    LEFT JOIN student_fee_receipts r ON r.id = e.receipt_id
+    WHERE (? IS NULL OR s.semester = ?)
+    ORDER BY s.semester, s.roll_number, s.id, e.posted_at, e.id`)
+    .bind(semester === 'ALL' ? null : Number(semester), Number(semester === 'ALL' ? 0 : semester))
+    .all<PassbookStudent & EntryRow>();
+  const passbooks = new Map<string, StudentPassbook>();
+  for (const { id, name, rollNumber, semester, ...entry } of results) {
+    const passbook = passbooks.get(id) ?? { student: { id, name, rollNumber, semester }, entries: [] };
+    if (entry.entryId) passbook.entries.push(mapEntry(entry));
+    passbooks.set(id, passbook);
+  }
+  return [...passbooks.values()];
 }
 
 export async function getPassbookOverview(db: D1Database, month: string) {

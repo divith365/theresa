@@ -1,5 +1,5 @@
 import * as mock from '../mock/store';
-import type { FeeAccount, PassbookEntry, PassbookPosting, PassbookStudent } from '../../shared/feePassbook';
+import type { FeeAccount, PassbookPosting, PassbookReportScope, PassbookStudent, StudentPassbook } from '../../shared/feePassbook';
 import type {
   AdminActionLog,
   AdminAttendanceExportResponse,
@@ -1104,8 +1104,11 @@ export const api = {
 
   getPassbookRoster: (): Promise<PassbookStudent[]> => USE_MOCK ? runMock(mock.apiGetPassbookRoster) : http('/api/v1/admin/passbooks'),
 
-  getStudentPassbook: (studentId: string): Promise<{ student: PassbookStudent; entries: PassbookEntry[] }> =>
+  getStudentPassbook: (studentId: string): Promise<StudentPassbook> =>
     USE_MOCK ? runMock(() => mock.apiGetStudentPassbook(studentId)) : http(`/api/v1/admin/passbooks?studentId=${encodeURIComponent(studentId)}`),
+
+  getPassbookReport: (semester: PassbookReportScope): Promise<StudentPassbook[]> =>
+    USE_MOCK ? runMock(() => mock.apiGetPassbookReport(semester)) : http(`/api/v1/admin/passbooks/report?semester=${semester}`),
 
   postPassbookEntries: (posting: PassbookPosting): Promise<{ posted: number; selected: number }> =>
     USE_MOCK ? runMock(() => mock.apiPostPassbookEntries(posting)) : http('/api/v1/admin/passbooks', { method: 'POST', body: JSON.stringify(posting) }),

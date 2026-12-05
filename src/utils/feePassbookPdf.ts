@@ -74,7 +74,10 @@ export async function createFeePassbookPdf(entries: PassbookEntry[], name: strin
         row.period, row.receiptNumber ? `Receipt #${row.receiptNumber}` : null].filter(Boolean).join(' / ');
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
-      const metadata = doc.splitTextToSize(reference, 62) as string[];
+      const metadata = [reference,
+        row.studentNote ? `Student note: ${row.studentNote}` : null,
+        row.adminNote && row.adminNote !== row.reason ? `Admin note: ${row.adminNote}` : null,
+      ].flatMap((line) => line ? doc.splitTextToSize(line.replace(/\s+/g, ' '), 62) as string[] : []);
       const height = Math.max(15, 4 + description.length * 4.1 + metadata.length * 3.5);
       if (y + height > bottom) {
         doc.addPage();

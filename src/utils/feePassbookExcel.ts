@@ -1,0 +1,99 @@
+import type { WorkBook, WorkSheet } from 'xlsx';
+import {
+  FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, PASSBOOK_ENTRY_LABELS, passbookRows, type FeeAccount,
+  type PassbookEntry, type PassbookReportScope, type StudentPassbook,
+} from '../../shared/feePassbook';
+import { summarizePassbooks, type AccountTotals } from '../../shared/passbookReport';
+import { formatDateDMY, getISTDateKey } from './date';
+
+const ledgerHeader = ['Date', 'Entry type', 'Description', 'Billing period', 'Official receipt no.',
+  'Student note', 'Admin note', 'Debit (INR)', 'Credit (INR)', 'Running balance (INR)'];
+const totalsHeader = ['Debits (INR)', 'Credits (INR)', 'Due (INR)', 'Advance (INR)', 'Net (INR)'];
+type Cell = string | number | null;
+
+function ledgerRows(entries: PassbookEntry[], account: FeeAccount): Cell[][] {
+  return passbookRows(entries, account).map((entry) => [
+    formatDateDMY(getISTDateKey(entry.date)), entry.historical ? 'Historical payment' : PASSBOOK_ENTRY_LABELS[entry.kind],
+    entry.reason, entry.period, entry.receiptNumber, entry.studentNote ?? null, entry.adminNote ?? null,
+    entry.amountPaise > 0 ? entry.amountPaise / 100 : null,
+    entry.amountPaise < 0 ? -entry.amountPaise / 100 : null,
+    entry.balance === null ? null : entry.balance / 100,
+  ]);
+}
+
+export async function createPassbookWorkbook(passbook: StudentPassbook): Promise<WorkBook> {
+  const { utils } = await import('xlsx');
+  const workbook = utils.book_new();
+  for (const account of FEE_ACCOUNTS) {
+    const rows = ledgerRows(passbook.entries, account);
+    const sheet = utils.aoa_to_sheet([
+      [passbook.student.name, passbook.student.rollNumber, FEE_ACCOUNT_LABELS[account]],
+      [`Semester ${passbook.student.semester}`, 'Positive balance = due; negative balance = advance'],
+      ledgerHeader, ...rows,
+    ]);
+    sheet['!cols'] = [13, 23, 32, 16, 22, 40, 40, 16, 16, 26].map((wch) => ({ wch }));
+    applyTable(utils, sheet, 2, rows.length, [7, 8, 9], ledgerHeader.length);
+    utils.book_append_sheet(workbook, sheet, FEE_ACCOUNT_LABELS[account]);
+  }
+  return workbook;
+}
+
+function applyTable(utils: typeof import('xlsx').utils, sheet: WorkSheet, headerRow: number, count: number, amounts: number[], columns: number) {
+  sheet['!autofilter'] = { ref: utils.encode_range({ s: { r: headerRow, c: 0 }, e: { r: headerRow + count, c: columns - 1 } }) };
+  for (let row = headerRow + 1; row <= headerRow + count; row++) {
+    for (const c of amounts) {
+      const cell = sheet[utils.encode_cell({ r: row, c })];
+      if (cell?.t === 'n') {
+        cell.z = Number.isInteger(cell.v) ? '#,##0;[Red]-#,##0;0' : '#,##0.00;[Red]-#,##0.00;0';
+      }
+    }
+  }
+}
+
+function amounts(totals: AccountTotals): number[] {
+  return [totals.debits, totals.credits, totals.due, totals.advance, totals.net].map((paise) => paise / 100);
+}
+
+export async function createPassbookReportWorkbook(passbooks: StudentPassbook[], scope: PassbookReportScope): Promise<WorkBook> {
+  const { utils } = await import('xlsx');
+  const book = utils.book_new();
+  const report = summarizePassbooks(passbooks);
+  const label = scope === 'ALL' ? 'All semesters' : `Semester ${scope}`;
+  const summaryRows = report.semesters.flatMap(([semester, group]) => FEE_ACCOUNTS.map((account) =>
+    [`Semester ${semester}`, group.count, FEE_ACCOUNT_LABELS[account], ...amounts(group.totals[account])]));
+  if (scope === 'ALL') summaryRows.push(...FEE_ACCOUNTS.map((account) =>
+    [label, report.students.length, FEE_ACCOUNT_LABELS[account], ...amounts(report.totals[account])]));
+  const summary = utils.aoa_to_sheet([
+    ['Fee Passbook Report', label, formatDateDMY(getISTDateKey(new Date().toISOString()))],
+    ['Active students grouped by current semester. Positive net = due; negative net = advance.'],
+    ['Semester', 'Students', 'Account', ...totalsHeader], ...summaryRows,
+  ]);
+  summary['!cols'] = [20, 12, 25, 18, 18, 18, 18, 18].map((wch) => ({ wch }));
+  applyTable(utils, summary, 2, summaryRows.length, [3, 4, 5, 6, 7], 8);
+  utils.book_append_sheet(book, summary, 'Summary');
+  for (const [semester] of report.semesters) {
+    const rows = report.students.filter(({ student }) => student.semester === semester).flatMap(({ student, accounts }) =>
+      FEE_ACCOUNTS.map((account) => [student.rollNumber, student.name, FEE_ACCOUNT_LABELS[account], ...amounts(accounts[account])]));
+    const sheet = utils.aoa_to_sheet([['Roll No.', 'Student', 'Account', ...totalsHeader], ...rows]);
+    sheet['!cols'] = [16, 28, 25, 18, 18, 18, 18, 18].map((wch) => ({ wch }));
+    applyTable(utils, sheet, 0, rows.length, [3, 4, 5, 6, 7], 8);
+    utils.book_append_sheet(book, sheet, `Semester ${semester}`);
+  }
+  const movements = passbooks.flatMap(({ student, entries }) => FEE_ACCOUNTS.flatMap((account) =>
+    ledgerRows(entries, account).map((entry) => [student.semester, student.rollNumber, student.name, FEE_ACCOUNT_LABELS[account], ...entry])));
+  const ledger = utils.aoa_to_sheet([['Semester', 'Roll No.', 'Student', 'Account', ...ledgerHeader], ...movements]);
+  ledger['!cols'] = [11, 15, 25, 24, 13, 23, 32, 15, 22, 40, 40, 16, 16, 26].map((wch) => ({ wch }));
+  applyTable(utils, ledger, 0, movements.length, [11, 12, 13], 14);
+  utils.book_append_sheet(book, ledger, 'Transactions');
+  return book;
+}
+
+export async function downloadPassbookExcel(passbook: StudentPassbook) {
+  const { writeFile } = await import('xlsx');
+  writeFile(await createPassbookWorkbook(passbook), `Fee-Passbook-${passbook.student.rollNumber.replace(/[^\w-]/g, '-')}.xlsx`);
+}
+
+export async function downloadPassbookReportExcel(passbooks: StudentPassbook[], scope: PassbookReportScope) {
+  const { writeFile } = await import('xlsx');
+  writeFile(await createPassbookReportWorkbook(passbooks, scope), `Fee-Passbooks-${scope === 'ALL' ? 'All-Semesters' : `Semester-${scope}`}.xlsx`);
+}

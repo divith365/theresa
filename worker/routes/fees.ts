@@ -12,7 +12,7 @@ import { assertFeeAccess, getAppModuleSettings, upsertAppSetting } from '../sett
 import { type AttachmentType, type Env, type UserType, HttpError, uid } from '../types';
 import { parseFeeAmount } from '../../shared/feeAmounts';
 import { FEE_ACCOUNT_LABELS, type FeeAccount } from '../../shared/feePassbook';
-import { getPassbook, getPassbookOverview, handleAdminPassbooks, isFeeAccount } from './passbooks';
+import { getPassbook, getPassbookOverview, getPassbookReport, handleAdminPassbooks, isFeeAccount } from './passbooks';
 import { cleanDeletedAttachments } from './accounts';
 import {
   DEFAULT_RECEIPT_START, MAX_RECEIPT_NUMBER,
@@ -208,6 +208,11 @@ export async function handleFeeRoutes(
     const month = new URL(request.url).searchParams.get('month') ?? '';
     return json(await getPassbookOverview(env.DB, month), 200, { 'Cache-Control': 'no-store' });
   }
+  if (path === '/api/v1/admin/passbooks/report' && method === 'GET') {
+    await requireFeeAccess(request, env, ['ADMIN']);
+    const semester = new URL(request.url).searchParams.get('semester') ?? 'ALL';
+    return json(await getPassbookReport(env.DB, semester), 200, { 'Cache-Control': 'no-store' });
+  }
   if (path === '/api/v1/admin/passbooks/payments' && method === 'GET') {
     await requireFeeAccess(request, env, ['ADMIN']);
     ctx?.waitUntil(cleanDeletedAttachments(env, 'fees/*').catch((error) => {
@@ -385,8 +390,8 @@ export async function handleFeeRoutes(
     if (paidAmount === null || !(paidAmount > 0)) {
       throw new HttpError(400, 'Enter a paid amount greater than zero, with up to two decimal places.');
     }
-    if (studentCommentRaw.length > 400) {
-      throw new HttpError(400, 'Comment must be 400 characters or fewer.');
+    if (!studentCommentRaw || studentCommentRaw.length > 400) {
+      throw new HttpError(400, 'Enter a payment note of 1 to 400 characters.');
     }
     const studentComment = studentCommentRaw || null;
 
@@ -657,9 +662,9 @@ export async function handleFeeRoutes(
       throw new HttpError(409, 'The receipt changed since you opened it. Refresh the list and review it again.');
     }
 
-    const adminComment = body.adminComment?.trim() || null;
-    if (adminComment && adminComment.length > 400) {
-      throw new HttpError(400, 'Admin comment must be 400 characters or fewer.');
+    const adminComment = typeof body.adminComment === 'string' ? body.adminComment.trim() : '';
+    if (!adminComment || adminComment.length > 400) {
+      throw new HttpError(400, 'Enter a review note of 1 to 400 characters.');
     }
 
     let receivedAmount: number | null = null;
@@ -693,8 +698,6 @@ export async function handleFeeRoutes(
         const next = await env.DB.prepare(`SELECT ${nextReceiptNumberSql} AS number`).first<{ number: number }>();
         if ((next?.number ?? 0) > MAX_RECEIPT_NUMBER) throw new HttpError(409, 'No automatic receipt numbers are available.');
       }
-    } else if (!adminComment) {
-      throw new HttpError(400, 'Please enter a reason when declining a receipt.');
     }
 
     const now = new Date(Math.max(Date.now(), (Date.parse(existing.updated_at) || 0) + 1)).toISOString();

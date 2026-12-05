@@ -24,6 +24,7 @@ export function StudentFeePage() {
   const [account, setAccount] = useState<FeeAccount>('COLLEGE');
   const [amount, setAmount] = useState('');
   const [paymentDate, setPaymentDate] = useState('');
+  const [note, setNote] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -32,6 +33,7 @@ export function StudentFeePage() {
   function startUpload() {
     setAccount('COLLEGE');
     setAmount('');
+    setNote('');
     setFile(null);
     setError('');
     setPaymentDate(getISTDateKey(new Date().toISOString()));
@@ -42,8 +44,8 @@ export function StudentFeePage() {
     event.preventDefault();
     const paidAmount = parseFeeAmount(amount);
     if (busy || !uploadId) return;
-    if (!(paidAmount > 0) || !file) {
-      setError('Enter the amount paid and attach proof of payment.');
+    if (!(paidAmount > 0) || !file || !note.trim()) {
+      setError('Enter the amount paid and a payment note, then attach proof.');
       return;
     }
     setError('');
@@ -55,7 +57,7 @@ export function StudentFeePage() {
       }
       if (file.size > (pdf ? 5 : 15) * 1024 * 1024) throw new Error(pdf ? 'PDF files must be 5 MB or smaller.' : 'Photos must be 15 MB or smaller.');
       const prepared = pdf ? file : await compressReceiptImageToWebp(file);
-      await api.uploadFeeReceipt({ account, paidAmount, paymentDate, file: prepared, submissionId: uploadId });
+      await api.uploadFeeReceipt({ account, paidAmount, paymentDate, studentComment: note.trim(), file: prepared, submissionId: uploadId });
       setUploadId('');
       showToast('Payment proof submitted for approval.');
       await client.invalidateQueries({ queryKey: ['fees'] });
@@ -103,7 +105,8 @@ export function StudentFeePage() {
                     <p className="text-xs text-slate-600">{formatDateDMY(receipt.paymentDate ?? getISTDateKey(receipt.createdAt))} · {
                       receipt.status === 'PENDING' ? 'Awaiting approval' : receipt.status === 'REJECTED' ? 'Declined' : 'Approved · awaiting account assignment'
                     }</p>
-                    {receipt.adminComment && <p className="mt-1 text-xs text-slate-700">{receipt.adminComment}</p>}
+                    {receipt.studentComment && <p className="mt-1 text-xs text-slate-700">Your note: {receipt.studentComment}</p>}
+                    {receipt.adminComment && <p className="mt-1 text-xs text-slate-700">Admin note: {receipt.adminComment}</p>}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <a href={receipt.receiptUrl} target="_blank" rel="noreferrer" className="font-medium text-teal-700 underline">View proof</a>
@@ -125,6 +128,8 @@ export function StudentFeePage() {
           <Input label="Amount Paid (₹)" type="number" min="0.01" step="0.01" required disabled={busy} value={amount}
             onChange={(event) => setAmount(event.target.value)} />
           <Input label="Payment date" type="date" disabled={busy} value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} />
+          <Input label="Payment note" placeholder="For example, payment reference or a short description" required maxLength={400}
+            disabled={busy} value={note} onChange={(event) => setNote(event.target.value)} />
           <Input label="Payment proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required disabled={busy}
             onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
           {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}

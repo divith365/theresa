@@ -26,6 +26,8 @@ export interface PassbookEntry {
   period: string | null;
   receiptId: string | null;
   receiptNumber: number | null;
+  studentNote?: string | null;
+  adminNote?: string | null;
   historical?: boolean;
 }
 
@@ -35,6 +37,13 @@ export interface PassbookStudent {
   rollNumber: string;
   semester: number;
 }
+
+export interface StudentPassbook {
+  student: PassbookStudent;
+  entries: PassbookEntry[];
+}
+
+export type PassbookReportScope = number | 'ALL';
 
 export interface PassbookPosting {
   operationId: string;

@@ -5,6 +5,7 @@ import { api } from '../../api/client';
 import { FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, type FeeAccount, type PassbookPosting, type PassbookPostingKind } from '../../../shared/feePassbook';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
 import { FeePassbook } from '../../components/fees/FeePassbook';
+import { PassbookReports } from '../../components/fees/PassbookReports';
 import { AppShell } from '../../components/layout/AppShell';
 import { Button } from '../../components/ui/Button';
 import { Input, Select } from '../../components/ui/Input';
@@ -14,7 +15,7 @@ import { useToast } from '../../context/ToastContext';
 import { formatDateDMY, formatINR, getISTDateKey } from '../../utils/date';
 
 type Payment = Awaited<ReturnType<typeof api.getPassbookPayments>>[number];
-type Tab = 'payments' | 'post' | 'passbook';
+type Tab = 'payments' | 'post' | 'passbook' | 'reports';
 
 export function AdminFeesPage() {
   const [params] = useSearchParams();
@@ -41,7 +42,8 @@ export function AdminFeesPage() {
   const client = useQueryClient();
   const { showToast } = useToast();
   const payments = useQuery({ queryKey: ['fees', 'passbook-payments'], queryFn: api.getPassbookPayments, enabled: tab === 'payments' });
-  const roster = useQuery({ queryKey: ['fees', 'passbook-roster'], queryFn: api.getPassbookRoster, enabled: tab !== 'payments' });
+  const showRoster = tab === 'post' || tab === 'passbook';
+  const roster = useQuery({ queryKey: ['fees', 'passbook-roster'], queryFn: api.getPassbookRoster, enabled: showRoster });
   const passbook = useQuery({ queryKey: ['fees', 'passbook', studentId], queryFn: () => api.getStudentPassbook(studentId),
     enabled: tab === 'passbook' && Boolean(studentId) });
   const students = roster.data ?? [];
@@ -124,7 +126,7 @@ export function AdminFeesPage() {
     <AppShell title="Fee Passbooks" showBack backTo="/admin">
       <div className="space-y-4">
         <div className="flex flex-wrap gap-2">
-          {([['payments', 'Review Payments'], ['post', 'Post Charges or Credits'], ['passbook', 'Student Passbooks']] as const).map(([value, label]) =>
+          {([['payments', 'Review Payments'], ['post', 'Post Charges or Credits'], ['passbook', 'Student Passbooks'], ['reports', 'Reports']] as const).map(([value, label]) =>
             <Button key={value} size="sm" aria-pressed={tab === value} variant={tab === value ? 'primary' : 'outline'}
               onClick={() => setTab(value)}>{label}</Button>)}
         </div>
@@ -145,9 +147,10 @@ export function AdminFeesPage() {
             ))}
           </section>
         )}
-        {tab !== 'payments' && roster.isError && <ErrorBanner message="Could not load the student list." onRetry={() => void roster.refetch()} />}
-        {tab !== 'payments' && roster.isPending && <LoadingSkeleton />}
-        {tab !== 'payments' && roster.isSuccess && <Input label="Find students" value={search} onChange={(event) => setSearch(event.target.value)} />}
+        {showRoster && roster.isError && <ErrorBanner message="Could not load the student list." onRetry={() => void roster.refetch()} />}
+        {showRoster && roster.isPending && <LoadingSkeleton />}
+        {showRoster && roster.isSuccess && <Input label="Find students" value={search} onChange={(event) => setSearch(event.target.value)} />}
+        {tab === 'reports' && <PassbookReports onOpenStudent={(id) => { setSearch(''); setStudentId(id); setTab('passbook'); }} />}
         {tab === 'passbook' && (
           <section className="space-y-3">
             {roster.isSuccess && <Select label="Student passbook" value={studentId} onChange={(event) => setStudentId(event.target.value)}>
@@ -158,7 +161,7 @@ export function AdminFeesPage() {
             </Select>}
             {studentId && passbook.isPending && <LoadingSkeleton />}
             {passbook.isError && <ErrorBanner message="Could not load this passbook." onRetry={() => void passbook.refetch()} />}
-            {passbook.data && <FeePassbook key={studentId} entries={passbook.data.entries}
+            {passbook.data && <FeePassbook key={studentId} entries={passbook.data.entries} adminStudent={passbook.data.student}
               name={passbook.data.student.name} rollNumber={passbook.data.student.rollNumber} />}
           </section>
         )}
@@ -220,6 +223,7 @@ export function AdminFeesPage() {
         {payment && <form onSubmit={(event) => void review(event)} className="space-y-3">
           <p className="text-sm">{payment.rollNumber} · {payment.studentName}</p>
           <a className="text-sm font-medium text-teal-700 underline" href={payment.receiptUrl} target="_blank" rel="noreferrer">Open payment proof</a>
+          {payment.studentComment && <p className="break-words text-sm text-slate-700">Student note: {payment.studentComment}</p>}
           {payment.status === 'PENDING' && <Select label="Decision" value={reviewMode} disabled={busy}
             onChange={(event) => setReviewMode(event.target.value as typeof reviewMode)}>
             <option value="RECEIVED">Approve</option><option value="REJECTED">Decline</option>
@@ -237,7 +241,8 @@ export function AdminFeesPage() {
             <Input label="Official receipt number" type="number" min="1" max="999999999" step="1" disabled={busy}
               hint="Leave blank for the next available number." value={reviewNumber} onChange={(event) => setReviewNumber(event.target.value)} />
           </>}
-          {payment.status === 'PENDING' && <Input label={reviewMode === 'REJECTED' ? 'Reason for declining' : 'Note'} required={reviewMode === 'REJECTED'}
+          {payment.status === 'PENDING' && <Input label={reviewMode === 'REJECTED' ? 'Reason for declining' : 'Admin note'} required
+            hint="The student can see this note."
             disabled={busy} maxLength={400} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} />}
           {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
           <Button type="submit" loading={busy}>{payment.status === 'RECEIVED' ? 'Assign Payment' : reviewMode === 'RECEIVED' ? 'Approve and Issue Receipt' : 'Decline Payment'}</Button>

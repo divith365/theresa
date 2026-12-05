@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Download } from 'lucide-react';
 import {
   FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, FEE_ENTRY_COLOURS,
-  PASSBOOK_ENTRY_LABELS, passbookBalance, passbookRows, type FeeAccount, type PassbookEntry,
+  PASSBOOK_ENTRY_LABELS, passbookBalance, passbookRows, type FeeAccount, type PassbookEntry, type PassbookStudent,
 } from '../../../shared/feePassbook';
 import { useToast } from '../../context/ToastContext';
 import { formatDateDMY, formatINR, getISTDateKey } from '../../utils/date';
@@ -15,27 +15,40 @@ export function passbookBalanceLabel(paise: number) {
   return `${formatINR(Math.abs(paise) / 100)} ${paise > 0 ? 'due' : 'advance'}`;
 }
 
-export function FeePassbook({ entries, name, rollNumber }: { entries: PassbookEntry[]; name: string; rollNumber: string }) {
+export function FeePassbook({ entries, name, rollNumber, adminStudent }: {
+  entries: PassbookEntry[];
+  name: string;
+  rollNumber: string;
+  adminStudent?: PassbookStudent;
+}) {
   const [account, setAccount] = useState<FeeAccount>('COLLEGE');
-  const [downloading, setDownloading] = useState(false);
+  const [downloading, setDownloading] = useState<'pdf' | 'excel' | null>(null);
   const { showToast } = useToast();
   const selectedRows = passbookRows(entries, account);
-  async function exportPassbook() {
-    setDownloading(true);
+  async function exportPassbook(format: 'pdf' | 'excel') {
+    setDownloading(format);
     try {
-      await downloadFeePassbookPdf(entries, name, rollNumber);
+      if (format === 'pdf') await downloadFeePassbookPdf(entries, name, rollNumber);
+      else if (adminStudent) {
+        const { downloadPassbookExcel } = await import('../../utils/feePassbookExcel');
+        await downloadPassbookExcel({ student: adminStudent, entries });
+      }
     } catch {
       showToast('Could not download the passbook.', 'error');
     } finally {
-      setDownloading(false);
+      setDownloading(null);
     }
   }
   return (
     <section className="space-y-3" aria-label="Fee passbook">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold text-slate-900">{name} · {rollNumber}</h2>
-        <Button size="sm" variant="outline" loading={downloading}
-          leftIcon={<Download className="h-4 w-4" />} onClick={() => void exportPassbook()}>Download Passbook PDF</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" loading={downloading === 'pdf'} disabled={downloading !== null}
+            leftIcon={<Download className="h-4 w-4" />} onClick={() => void exportPassbook('pdf')}>Download Passbook PDF</Button>
+          {adminStudent && <Button size="sm" variant="outline" loading={downloading === 'excel'} disabled={downloading !== null}
+            onClick={() => void exportPassbook('excel')}>Download Passbook Excel</Button>}
+        </div>
       </div>
       <div className="grid gap-2 sm:grid-cols-3">
         {FEE_ACCOUNTS.map((value) => {
@@ -59,6 +72,8 @@ export function FeePassbook({ entries, name, rollNumber }: { entries: PassbookEn
               <div className="min-w-0">
                 <p className="font-medium text-slate-900 break-words">{row.reason}</p>
                 <p className="text-xs text-slate-600">{formatDateDMY(getISTDateKey(row.date))} · {PASSBOOK_ENTRY_LABELS[row.kind]}{row.period && ` · ${row.period}`}</p>
+                {row.studentNote && <p className="mt-1 break-words text-xs text-slate-700">Student note: {row.studentNote}</p>}
+                {row.adminNote && row.adminNote !== row.reason && <p className="mt-1 break-words text-xs text-slate-700">Admin note: {row.adminNote}</p>}
                 {row.receiptId && row.receiptNumber && <button type="button" className="mt-1 text-xs font-medium text-teal-700 underline"
                   onClick={() => void downloadOfficialFeeReceipt(row.receiptId!).catch((error) => showToast(error.message, 'error'))}>
                   Receipt #{row.receiptNumber}
