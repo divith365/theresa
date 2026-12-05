@@ -3,7 +3,7 @@ import { parseFeeAmount } from './feeAmounts';
 export const HOSTEL_COMPONENTS = ['ACCOMMODATION', 'FOOD'] as const;
 export type HostelComponent = typeof HOSTEL_COMPONENTS[number];
 export const HOSTEL_LABELS: Record<HostelComponent, string> = { ACCOMMODATION: 'Accommodation', FOOD: 'Food' };
-export const DEFAULT_RECEIPT_START = 2122;
+export const DEFAULT_RECEIPT_START = 1;
 export const MAX_RECEIPT_NUMBER = 999999999;
 
 export interface HostelAllocation {

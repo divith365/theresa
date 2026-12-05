@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, IndianRupee, Save } from 'lucide-react';
+import { ChevronRight, Copy, IndianRupee, Save } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
@@ -53,13 +53,14 @@ function FeeRateFields({ id, title, draft, saving, onChange }: {
   return (
     <fieldset disabled={saving} aria-labelledby={`${id}-heading`}
       className="min-w-0 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-      <div className="flex min-h-8 flex-wrap items-center justify-between gap-1.5">
+      <div className="flex min-h-9 items-center justify-between gap-1.5">
         <h3 id={`${id}-heading`} className={`text-xs font-bold uppercase tracking-wider ${id === 'college' ? 'text-teal-800' : 'text-sky-800'}`}>
           {title}
         </h3>
         <button type="button" onClick={() => onChange(copyYearOne)} disabled={!canCopy}
-          className="rounded-lg px-2 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50 disabled:opacity-50 disabled:hover:bg-transparent">
-          Copy Year 1 to all
+          aria-label={`Copy Year 1 to all years for ${title}`} title="Copy Year 1 to all"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-teal-700 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-50 disabled:hover:bg-transparent">
+          <Copy aria-hidden="true" className="h-4 w-4" />
         </button>
       </div>
       <div className="grid grid-cols-2 gap-2.5">
