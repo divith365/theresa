@@ -15,6 +15,11 @@ export async function createOfficialFeeReceiptPdf({ receipt, student }: Awaited<
   const margin = 20;
   const width = 170;
   const money = (amount: number) => `INR ${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  // A light diagonal mark distinguishes the college-issued PDF when printed or copied.
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(34);
+  doc.setTextColor(232, 238, 238);
+  doc.text('OFFICIAL RECEIPT', 105, 166, { align: 'center', angle: -32 });
   try {
     if (crest) doc.addImage(crest, 'JPEG', margin, 19, 19, 19);
   } catch {
@@ -26,6 +31,9 @@ export async function createOfficialFeeReceiptPdf({ receipt, student }: Awaited<
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
   doc.text('BSc Nursing', margin + 24, 33);
+  if (trustworkMark) {
+    try { doc.addImage(trustworkMark, 'PNG', margin + width - 27, 18, 27, 8.2); } catch { /* optional branding */ }
+  }
   doc.setDrawColor(15, 118, 110);
   doc.line(margin, 44, margin + width, 44);
   doc.setFontSize(15);
@@ -78,4 +86,62 @@ export async function downloadOfficialFeeReceipt(id: string) {
   const payment = await api.getOfficialFeeReceipt(id);
   const doc = await createOfficialFeeReceiptPdf(payment);
   doc.save(`Fee-Receipt-${payment.receipt.officialReceiptNumber}.pdf`);
+}
+
+export async function downloadOfficialReceiptWithProof(id: string) {
+  const payment = await api.getOfficialFeeReceipt(id);
+  const receiptDoc = await createOfficialFeeReceiptPdf(payment);
+  const proof = await api.getFeeReceiptProof(id);
+  const [{ PDFDocument, StandardFonts, rgb, degrees }, receiptBytes] = await Promise.all([
+    import('pdf-lib'), Promise.resolve(receiptDoc.output('arraybuffer')),
+  ]);
+  const combined = await PDFDocument.load(receiptBytes);
+  const bold = await combined.embedFont(StandardFonts.HelveticaBold);
+  const issuedDate = formatDateDMY(getISTDateKey(payment.receipt.issuedAt ?? payment.receipt.receivedDate ?? ''));
+  const stamp = `STUDENT SUBMITTED PROOF · VERIFIED BY COLLEGE · ${issuedDate} · RECEIPT #${payment.receipt.officialReceiptNumber}`;
+
+  if (proof.type === 'application/pdf' || payment.receipt.receiptType === 'PDF') {
+    const proofPdf = await PDFDocument.load(await proof.arrayBuffer());
+    const pages = await combined.copyPages(proofPdf, proofPdf.getPageIndices());
+    for (const page of pages) {
+      combined.addPage(page);
+      const { width, height } = page.getSize();
+      page.drawText(stamp, { x: 28, y: height - 28, size: 8, font: bold, color: rgb(0.55, 0.12, 0.16),
+        maxWidth: width - 56 });
+      page.drawText('VERIFIED', { x: width - 122, y: height * 0.48, size: 22, font: bold,
+        color: rgb(0.7, 0.12, 0.16), opacity: 0.22, rotate: degrees(-28) });
+    }
+  } else {
+    const bitmap = await createImageBitmap(proof);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Could not prepare the uploaded proof for PDF.');
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const jpeg = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) =>
+      blob ? resolve(blob) : reject(new Error('Could not prepare the uploaded proof for PDF.')), 'image/jpeg', 0.92));
+    const image = await combined.embedJpg(await jpeg.arrayBuffer());
+    const page = combined.addPage([595.28, 841.89]);
+    page.drawText(stamp, { x: 30, y: 810, size: 9, font: bold, color: rgb(0.55, 0.12, 0.16), maxWidth: 535 });
+    const scale = Math.min(535 / image.width, 740 / image.height);
+    const width = image.width * scale;
+    const height = image.height * scale;
+    page.drawImage(image, { x: (595.28 - width) / 2, y: 35 + (740 - height) / 2, width, height });
+    page.drawText('VERIFIED', { x: 190, y: 410, size: 32, font: bold, color: rgb(0.7, 0.12, 0.16),
+      opacity: 0.2, rotate: degrees(-28) });
+  }
+
+  const saved = await combined.save();
+  const blob = new Blob([saved.buffer.slice(saved.byteOffset, saved.byteOffset + saved.byteLength) as ArrayBuffer],
+    { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `Fee-Receipt-${payment.receipt.officialReceiptNumber}-with-proof.pdf`;
+  link.click();
+  URL.revokeObjectURL(url);
 }

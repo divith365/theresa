@@ -228,6 +228,31 @@ export async function handleFeeRoutes(
     return json(results.map((row) => ({ ...mapFeeReceipt(row), studentName: row.student_name, rollNumber: row.roll_number })),
       200, { 'Cache-Control': 'no-store' });
   }
+  if (path === '/api/v1/admin/passbooks/receipt-history' && method === 'GET') {
+    await requireFeeAccess(request, env, ['ADMIN']);
+    const query = new URL(request.url).searchParams.get('q')?.trim().toLowerCase() ?? '';
+    const { results } = await env.DB.prepare(
+      `SELECT ${FEE_RECEIPT_R_COLS}, r.semester_at_submission, s.name AS student_name,
+          s.roll_number, s.registration_number, u.phone
+       FROM student_fee_receipts r
+       JOIN students s ON s.id = r.student_id
+       JOIN users u ON u.id = r.user_id
+       WHERE r.status = 'RECEIVED' AND r.official_number IS NOT NULL
+         AND (? = '' OR lower(s.name) LIKE ? OR lower(s.roll_number) LIKE ?
+           OR lower(COALESCE(s.registration_number, '')) LIKE ? OR lower(u.phone) LIKE ?)
+       ORDER BY COALESCE(r.issued_at, r.reviewed_at, r.created_at) DESC, r.id DESC`
+    ).bind(query, `%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`)
+      .all<FeeReceiptDbRow & {
+        semester_at_submission: number | null;
+        student_name: string;
+        roll_number: string;
+        registration_number: string | null;
+        phone: string;
+      }>();
+    return json(results.map((row) => ({ ...mapFeeReceipt(row), semesterAtSubmission: row.semester_at_submission,
+      studentName: row.student_name, rollNumber: row.roll_number, registrationNumber: row.registration_number,
+      phone: row.phone })), 200, { 'Cache-Control': 'no-store' });
+  }
   if (path === '/api/v1/admin/passbooks/assign-payment' && method === 'POST') {
     const admin = await requireFeeAccess(request, env, ['ADMIN']);
     const { receiptId, account } = await readJson<{ receiptId?: string; account?: string }>(request);

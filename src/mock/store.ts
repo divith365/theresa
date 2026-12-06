@@ -3995,6 +3995,32 @@ export async function apiGetPassbookPayments() {
   }).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+export async function apiGetApprovedFeeReceipts(query: string) {
+  const { db } = requireMockFeeAccess('ADMIN');
+  const term = query.trim().toLowerCase();
+  return loadMockFeeReceipts().flatMap((receipt) => {
+    if (receipt.status !== 'RECEIVED' || !receipt.officialReceiptNumber) return [];
+    const student = db.students.find((item) => item.id === receipt.studentId);
+    const user = student && db.users.find((item) => item.id === student.userId);
+    if (!student || !user) return [];
+    const row = { ...receipt, studentName: student.name, rollNumber: student.rollNumber,
+      registrationNumber: student.registrationNumber ?? null, phone: user.phone,
+      semesterAtSubmission: receipt.semesterAtSubmission ?? student.semester ?? null };
+    if (term && ![row.studentName, row.rollNumber, row.registrationNumber ?? '', row.phone]
+      .some((value) => value.toLowerCase().includes(term))) return [];
+    return [row];
+  }).sort((a, b) => (b.issuedAt ?? b.reviewedAt ?? b.createdAt).localeCompare(a.issuedAt ?? a.reviewedAt ?? a.createdAt));
+}
+
+export async function apiGetFeeReceiptProof(id: string): Promise<Blob> {
+  requireMockFeeAccess('ADMIN');
+  const receipt = loadMockFeeReceipts().find((item) => item.id === id && item.status === 'RECEIVED');
+  if (!receipt) throw new ApiError(404, 'Approved receipt proof not found.');
+  const response = await fetch(receipt.receiptUrl);
+  if (!response.ok) throw new ApiError(404, 'Receipt proof file is missing.');
+  return response.blob();
+}
+
 export async function apiAssignHistoricalPayment(receiptId: string, account: FeeAccount): Promise<{ ok: true }> {
   requireMockFeeAccess('ADMIN');
   const receipts = loadMockFeeReceipts();

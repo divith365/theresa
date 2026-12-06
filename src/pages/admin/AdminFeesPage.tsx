@@ -15,15 +15,18 @@ import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useToast } from '../../context/ToastContext';
 import { formatDateDMY, formatINR, getISTDateKey } from '../../utils/date';
 import { matchesStudentSearch } from '../../utils/studentSearch';
+import { downloadOfficialFeeReceipt, downloadOfficialReceiptWithProof } from '../../utils/officialFeeReceipt';
 
 type Payment = Awaited<ReturnType<typeof api.getPassbookPayments>>[number];
-type Tab = 'payments' | 'post' | 'passbook' | 'reports';
+type Tab = 'payments' | 'history' | 'post' | 'passbook' | 'reports';
 
 export function AdminFeesPage() {
   const [params] = useSearchParams();
   const [tab, setTab] = useState<Tab>(params.has('studentId') || params.has('q') || params.get('view') === 'passbook' ? 'passbook' : 'payments');
   const [studentId, setStudentId] = useState(params.get('studentId') ?? '');
   const [search, setSearch] = useState(params.get('q') ?? '');
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyQuery, setHistoryQuery] = useState('');
   const [postingSearch, setPostingSearch] = useState('');
   const [postingSemester, setPostingSemester] = useState<number | 'ALL'>('ALL');
   const [selected, setSelected] = useState<string[]>([]);
@@ -49,6 +52,8 @@ export function AdminFeesPage() {
   const { showToast } = useToast();
   const modules = useModuleSettings();
   const payments = useQuery({ queryKey: ['fees', 'passbook-payments'], queryFn: api.getPassbookPayments, enabled: tab === 'payments' });
+  const receiptHistory = useQuery({ queryKey: ['fees', 'approved-receipt-history', historyQuery],
+    queryFn: () => api.getApprovedFeeReceipts(historyQuery), enabled: tab === 'history' });
   const showRoster = tab === 'post' || tab === 'passbook';
   const roster = useQuery({ queryKey: ['fees', 'passbook-roster'], queryFn: api.getPassbookRoster, enabled: showRoster });
   const passbook = useQuery({ queryKey: ['fees', 'passbook', studentId], queryFn: () => api.getStudentPassbook(studentId),
@@ -106,6 +111,11 @@ export function AdminFeesPage() {
   }, [defaultReviewNote, reviewNoteTouched]);
   const today = getISTDateKey(new Date().toISOString());
   const [billingYear, billingMonth] = period.split('-');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setHistoryQuery(historySearch.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [historySearch]);
 
   function changeAccount(next: FeeAccount) {
     setAccount(next);
@@ -186,7 +196,7 @@ export function AdminFeesPage() {
     <AppShell title="Fee Passbooks" showBack backTo="/admin">
       <div className="space-y-4">
         <div className="flex flex-wrap gap-2">
-          {([['payments', 'Review Payments'], ['post', 'Post Charges or Credits'], ['passbook', 'Student Passbooks'], ['reports', 'Reports']] as const).map(([value, label]) =>
+          {([['payments', 'Review Payments'], ['history', 'Approved History'], ['post', 'Post Charges or Credits'], ['passbook', 'Student Passbooks'], ['reports', 'Reports']] as const).map(([value, label]) =>
             <Button key={value} size="sm" aria-pressed={tab === value} variant={tab === value ? 'primary' : 'outline'}
               onClick={() => setTab(value)}>{label}</Button>)}
         </div>
@@ -204,6 +214,42 @@ export function AdminFeesPage() {
                 </div>
                 <Button size="sm" variant="outline" onClick={() => openPayment(item)}>{item.status === 'RECEIVED' ? 'Assign Account' : 'Review'}</Button>
               </div>
+            ))}
+          </section>
+        )}
+        {tab === 'history' && (
+          <section className="space-y-3">
+            <Input label="Find approved receipts by student" placeholder="Student name, roll no., reg no., or phone"
+              value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} />
+            {receiptHistory.isPending && <LoadingSkeleton />}
+            {receiptHistory.isError && <ErrorBanner message="Could not load approved receipt history." onRetry={() => void receiptHistory.refetch()} />}
+            {receiptHistory.isSuccess && !receiptHistory.data.length && <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+              {historyQuery ? 'No approved receipts match this student search.' : 'No approved receipts yet.'}
+            </p>}
+            {receiptHistory.data?.map((item) => (
+              <article key={item.id} className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 text-sm">
+                    <p className="font-semibold">{item.studentName} · {item.rollNumber}</p>
+                    <p className="text-xs text-slate-600">{item.registrationNumber ? `Reg ${item.registrationNumber} · ` : ''}Sem {item.semesterAtSubmission ?? '—'}{item.phone ? ` · ${item.phone}` : ''}</p>
+                    <p className="mt-1 text-slate-700">Receipt #{item.officialReceiptNumber} · {FEE_ACCOUNT_LABELS[item.account ?? 'COLLEGE']} · {formatINR(item.receivedAmount ?? 0)}</p>
+                    <p className="text-xs text-slate-600">Received {formatDateDMY(item.receivedDate ?? item.issuedAt ?? item.createdAt)} · Issued {formatDateDMY(item.issuedAt ?? item.receivedDate ?? item.createdAt)}</p>
+                    {item.adminComment && <p className="mt-1 break-words text-xs text-slate-600">Admin note: {item.adminComment}</p>}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={() => void downloadOfficialFeeReceipt(item.id)
+                    .catch((cause) => showToast(cause instanceof Error ? cause.message : 'Could not create receipt PDF.', 'error'))}>
+                    Official Receipt PDF
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => void downloadOfficialReceiptWithProof(item.id)
+                    .catch((cause) => showToast(cause instanceof Error ? cause.message : 'Could not create receipt with proof.', 'error'))}>
+                    Receipt + Verified Proof PDF
+                  </Button>
+                  <a className="inline-flex min-h-9 items-center rounded-lg px-3 text-sm font-medium text-teal-700 underline"
+                    href={item.receiptUrl} target="_blank" rel="noreferrer">View Original Proof</a>
+                </div>
+              </article>
             ))}
           </section>
         )}

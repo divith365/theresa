@@ -136,6 +136,24 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+async function httpBlob(path: string): Promise<Blob> {
+  const headers = new Headers();
+  const stored = getStoredSession();
+  if (stored?.token) headers.set('Authorization', `Bearer ${stored.token}`);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { headers, credentials: 'include' });
+  } catch {
+    throw new mock.ApiError(0, 'Could not download the receipt proof. Check your connection.');
+  }
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try { message = ((await response.json()) as { error?: string }).error || message; } catch { /* keep fallback */ }
+    throw new mock.ApiError(response.status, message);
+  }
+  return response.blob();
+}
+
 const delay = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
 async function runMock<T>(fn: () => Promise<T>): Promise<T> {
   await delay();
@@ -1115,6 +1133,19 @@ export const api = {
 
   getPassbookPayments: (): Promise<(StudentFeeReceipt & { studentName: string; rollNumber: string })[]> =>
     USE_MOCK ? runMock(mock.apiGetPassbookPayments) : http('/api/v1/admin/passbooks/payments'),
+
+  getApprovedFeeReceipts: (query: string): Promise<Array<StudentFeeReceipt & {
+    studentName: string; rollNumber: string; registrationNumber: string | null; phone: string;
+    semesterAtSubmission: number | null;
+  }>> => {
+    const params = new URLSearchParams({ q: query });
+    return USE_MOCK ? runMock(() => mock.apiGetApprovedFeeReceipts(query))
+      : http(`/api/v1/admin/passbooks/receipt-history?${params}`);
+  },
+
+  getFeeReceiptProof: (id: string): Promise<Blob> => USE_MOCK
+    ? runMock(() => mock.apiGetFeeReceiptProof(id))
+    : httpBlob(`/api/v1/fees/receipts/${encodeURIComponent(id)}/file?download=1`),
 
   assignHistoricalPassbookPayment: (receiptId: string, account: FeeAccount): Promise<{ ok: true }> =>
     USE_MOCK ? runMock(() => mock.apiAssignHistoricalPayment(receiptId, account)) : http('/api/v1/admin/passbooks/assign-payment', { method: 'POST', body: JSON.stringify({ receiptId, account }) }),
