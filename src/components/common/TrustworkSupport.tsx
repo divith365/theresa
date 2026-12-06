@@ -6,13 +6,13 @@ export function TrustworkSupport() {
   </>;
 
   return <>
-    <div className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-1 md:flex">
-      <img src="/images/trustwork-mark.jpg" alt="TrustWork" className="h-7 w-6 shrink-0 rounded object-cover" />
+    <div className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1 md:flex">
+      <img src="/images/trustwork-logo.png" alt="TrustWork Solutions" className="h-8 w-[106px] shrink-0 object-contain" />
       <div className="max-w-[116px] text-[9px] leading-3">{contacts}</div>
     </div>
     <details className="relative md:hidden">
-      <summary aria-label="TrustWork support contacts" title="TrustWork support" className="flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-lg border border-slate-200 bg-white p-1">
-        <img src="/images/trustwork-mark.jpg" alt="TrustWork" className="h-7 w-6 rounded object-cover" />
+      <summary aria-label="TrustWork support contacts" title="TrustWork support" className="flex h-9 min-w-[92px] cursor-pointer list-none items-center justify-center rounded-lg border border-slate-200 bg-white px-1.5">
+        <img src="/images/trustwork-logo.png" alt="TrustWork Solutions" className="h-7 w-[84px] object-contain" />
       </summary>
       <div className="absolute right-0 top-11 z-50 w-52 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 shadow-lg">
         {contacts}
