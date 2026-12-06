@@ -13,7 +13,25 @@ export async function loadPdfImage(path: string) {
 }
 
 export function loadTrustworkMark() {
-  return loadPdfImage('/images/trustwork-mark.jpg');
+  return loadPdfImage('/images/trustwork-logo.png');
+}
+
+function drawMailIcon(doc: jsPDF, x: number, y: number) {
+  doc.setDrawColor('#1e3a5f');
+  doc.setLineWidth(0.25);
+  doc.rect(x, y - 2, 2.7, 1.8);
+  doc.line(x, y - 2, x + 1.35, y - 1);
+  doc.line(x + 2.7, y - 2, x + 1.35, y - 1);
+}
+
+function drawPhoneIcon(doc: jsPDF, x: number, y: number) {
+  doc.setDrawColor('#1e3a5f');
+  doc.setLineWidth(0.55);
+  doc.line(x + 0.3, y - 1.9, x + 0.9, y - 1.3);
+  doc.line(x + 0.9, y - 1.3, x + 1.5, y - 0.7);
+  doc.line(x + 1.5, y - 0.7, x + 2.1, y - 0.1);
+  doc.line(x + 0.3, y - 1.9, x + 0.8, y - 2.2);
+  doc.line(x + 2.1, y - 0.1, x + 2.4, y - 0.6);
 }
 
 export function addTrustworkFooters(doc: jsPDF, mark: Uint8Array | null, margin: number, details: string[] = []) {
@@ -33,23 +51,34 @@ export function addTrustworkFooters(doc: jsPDF, mark: Uint8Array | null, margin:
     let drawn = false;
     if (mark) {
       try {
-        doc.addImage(mark, 'JPEG', margin, pageHeight - 14.5, 9.5, 10);
+        doc.addImage(mark, 'PNG', margin, pageHeight - 14, 23, 6.95);
         drawn = true;
       } catch {
         // Keep the wordmark and contact information if the image cannot be embedded.
       }
     }
-    const x = margin + (drawn ? 12 : 0);
     const y = pageHeight - 8;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor('#0f172a');
-    doc.text('TrustWork', x, y);
     doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
     doc.setTextColor('#1e3a5f');
-    const websiteX = x + 17;
+    let websiteX = margin;
+    if (drawn) websiteX += 26;
+    else {
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor('#0f172a');
+      doc.text('TrustWork', websiteX, y);
+      websiteX += 17;
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor('#1e3a5f');
+    }
     doc.textWithLink('trustwork.co.in', websiteX, y, { url: 'https://trustwork.co.in' });
-    doc.textWithLink('9353010107', websiteX + 23, y, { url: 'tel:+919353010107' });
+    const emailIconX = websiteX + doc.getTextWidth('trustwork.co.in') + 3;
+    drawMailIcon(doc, emailIconX, y - 0.1);
+    const emailX = emailIconX + 3.5;
+    doc.textWithLink('support@trustwork.co.in', emailX, y, { url: 'mailto:support@trustwork.co.in' });
+    const phoneIconX = emailX + doc.getTextWidth('support@trustwork.co.in') + 3;
+    drawPhoneIcon(doc, phoneIconX, y - 0.1);
+    doc.textWithLink('9353010107', phoneIconX + 3.3, y, { url: 'tel:+919353010107' });
     doc.setTextColor('#475569');
     doc.text(`Page ${page} of ${pages}`, pageWidth - margin, y, { align: 'right' });
   }

@@ -1,8 +1,14 @@
+import { Mail, Phone } from 'lucide-react';
+
 export function TrustworkSupport() {
   const contacts = <>
     <a href="https://trustwork.co.in" target="_blank" rel="noreferrer" className="block truncate font-semibold text-slate-800 hover:text-teal-800">trustwork.co.in</a>
-    <a href="mailto:support@trustwork.co.in" className="block truncate text-slate-600 hover:text-teal-800">support@trustwork.co.in</a>
-    <a href="tel:+919353010107" className="block truncate text-slate-600 hover:text-teal-800">9353010107</a>
+    <a href="mailto:support@trustwork.co.in" className="flex items-center gap-1 truncate text-slate-600 hover:text-teal-800">
+      <Mail aria-hidden="true" className="h-2.5 w-2.5 shrink-0" />support@trustwork.co.in
+    </a>
+    <a href="tel:+919353010107" className="flex items-center gap-1 truncate text-slate-600 hover:text-teal-800">
+      <Phone aria-hidden="true" className="h-2.5 w-2.5 shrink-0" />9353010107
+    </a>
   </>;
 
   return <>
