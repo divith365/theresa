@@ -1,9 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import { useModuleSettings } from '../../api/hooks';
-import { BILLING_MONTHS, FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, formatPassbookPeriod, type FeeAccount, type PassbookPosting, type PassbookPostingKind } from '../../../shared/feePassbook';
+import { BILLING_MONTHS, FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, formatPassbookPeriod, passbookBalance, type FeeAccount, type PassbookPosting, type PassbookPostingKind } from '../../../shared/feePassbook';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
 import { FeePassbook } from '../../components/fees/FeePassbook';
 import { PassbookReports } from '../../components/fees/PassbookReports';
@@ -39,6 +39,7 @@ export function AdminFeesPage() {
   const [reviewDate, setReviewDate] = useState('');
   const [reviewNumber, setReviewNumber] = useState('');
   const [reviewNote, setReviewNote] = useState('');
+  const [reviewNoteTouched, setReviewNoteTouched] = useState(false);
   const [reviewAccount, setReviewAccount] = useState<FeeAccount | ''>('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -51,6 +52,11 @@ export function AdminFeesPage() {
   const roster = useQuery({ queryKey: ['fees', 'passbook-roster'], queryFn: api.getPassbookRoster, enabled: showRoster });
   const passbook = useQuery({ queryKey: ['fees', 'passbook', studentId], queryFn: () => api.getStudentPassbook(studentId),
     enabled: tab === 'passbook' && Boolean(studentId) });
+  const reviewPassbook = useQuery({
+    queryKey: ['fees', 'review-passbook', payment?.studentId],
+    queryFn: () => api.getStudentPassbook(payment!.studentId),
+    enabled: Boolean(payment && payment.status === 'PENDING' && reviewMode === 'RECEIVED'),
+  });
   const students = roster.data ?? [];
   const q = search.trim().toLowerCase();
   const enabledSemesters = modules.data?.activeSemesters ?? [];
@@ -71,6 +77,32 @@ export function AdminFeesPage() {
   const postingIds = new Set(posting?.studentIds);
   const selectionNames = students.filter((student) => postingIds.has(student.id));
   const reviewNeedsAccount = payment && !payment.account && !payment.hostelAllocations?.length;
+  const defaultReviewNote = useMemo(() => {
+    const entries = reviewPassbook.data?.entries;
+    if (!payment || !entries || payment.status !== 'PENDING' || reviewMode !== 'RECEIVED') return '';
+    let allocations: Array<{ account: FeeAccount; amountPaise: number }> = [];
+    if (payment.hostelAllocations?.length) {
+      allocations = payment.hostelAllocations.map((item) => ({ account: item.component, amountPaise: Math.round(item.amount * 100) }));
+    } else {
+      const account = payment.account ?? reviewAccount;
+      if (!account) return '';
+      try {
+        allocations = [{ account, amountPaise: Math.round(parseFeeAmount(reviewAmount) * 100) }];
+      } catch {
+        return '';
+      }
+    }
+    return allocations.map(({ account, amountPaise }) => {
+      const afterPayment = passbookBalance(entries, account) - amountPaise;
+      const label = FEE_ACCOUNT_LABELS[account];
+      if (afterPayment > 0) return `${label} balance due after approval: ${formatINR(afterPayment / 100)}`;
+      if (afterPayment < 0) return `${label} advance after approval: ${formatINR(Math.abs(afterPayment) / 100)}`;
+      return `${label} balance after approval: settled`;
+    }).join(' · ');
+  }, [reviewPassbook.data?.entries, payment, reviewMode, reviewAccount, reviewAmount]);
+  useEffect(() => {
+    if (!reviewNoteTouched && defaultReviewNote) setReviewNote(defaultReviewNote);
+  }, [defaultReviewNote, reviewNoteTouched]);
   const today = getISTDateKey(new Date().toISOString());
   const [billingYear, billingMonth] = period.split('-');
 
@@ -115,6 +147,7 @@ export function AdminFeesPage() {
     setReviewDate(item.paymentDate ?? today);
     setReviewNumber('');
     setReviewNote('');
+    setReviewNoteTouched(false);
     setReviewAccount('');
     setError('');
   }
@@ -285,7 +318,11 @@ export function AdminFeesPage() {
           <a className="text-sm font-medium text-teal-700 underline" href={payment.receiptUrl} target="_blank" rel="noreferrer">Open payment proof</a>
           {payment.studentComment && <p className="break-words text-sm text-slate-700">Student note: {payment.studentComment}</p>}
           {payment.status === 'PENDING' && <Select label="Decision" value={reviewMode} disabled={busy}
-            onChange={(event) => setReviewMode(event.target.value as typeof reviewMode)}>
+            onChange={(event) => {
+              setReviewMode(event.target.value as typeof reviewMode);
+              setReviewNote('');
+              setReviewNoteTouched(false);
+            }}>
             <option value="RECEIVED">Approve</option><option value="REJECTED">Decline</option>
           </Select>}
           {reviewMode === 'RECEIVED' && reviewNeedsAccount && <Select label="Hostel account" value={reviewAccount}
@@ -293,6 +330,8 @@ export function AdminFeesPage() {
             <option value="">Choose an account</option><option value="ACCOMMODATION">Hostel Accommodation</option><option value="FOOD">Hostel Food</option>
           </Select>}
           {payment.status === 'PENDING' && reviewMode === 'RECEIVED' && <>
+            {reviewPassbook.isPending && <p className="text-xs text-slate-500">Calculating the student&apos;s balance after this payment…</p>}
+            {reviewPassbook.isError && <ErrorBanner message="Could not calculate the current balance. Enter the admin note manually or retry." onRetry={() => void reviewPassbook.refetch()} />}
             {payment.hostelAllocations?.length ? <p className="text-sm">Historical split · {payment.hostelAllocations.map((item) =>
               `${FEE_ACCOUNT_LABELS[item.component]} ${formatINR(item.amount)}`).join(' · ')}</p> : null}
             <Input label="Verified amount (₹)" type="number" min="0.01" step="0.01" required disabled={busy || Boolean(payment.hostelAllocations?.length)}
@@ -302,8 +341,11 @@ export function AdminFeesPage() {
               hint="Leave blank for the next available number." value={reviewNumber} onChange={(event) => setReviewNumber(event.target.value)} />
           </>}
           {payment.status === 'PENDING' && <Input label={reviewMode === 'REJECTED' ? 'Reason for declining' : 'Admin note'} required
-            hint="The student can see this note."
-            disabled={busy} maxLength={400} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} />}
+            hint={reviewMode === 'RECEIVED' ? 'Prefilled with the balance after approval. Editable; the student can see this note.' : 'The student can see this note.'}
+            disabled={busy} maxLength={400} value={reviewNote} onChange={(event) => {
+              setReviewNote(event.target.value);
+              setReviewNoteTouched(true);
+            }} />}
           {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
           <Button type="submit" loading={busy}>{payment.status === 'RECEIVED' ? 'Assign Payment' : reviewMode === 'RECEIVED' ? 'Approve and Issue Receipt' : 'Decline Payment'}</Button>
         </form>}
