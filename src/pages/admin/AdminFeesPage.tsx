@@ -25,6 +25,7 @@ export function AdminFeesPage() {
   const [tab, setTab] = useState<Tab>(params.has('studentId') || params.has('q') || params.get('view') === 'passbook' ? 'passbook' : 'payments');
   const [studentId, setStudentId] = useState(params.get('studentId') ?? '');
   const [search, setSearch] = useState(params.get('q') ?? '');
+  const [paymentSearch, setPaymentSearch] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [historyQuery, setHistoryQuery] = useState('');
   const [postingSearch, setPostingSearch] = useState('');
@@ -65,6 +66,12 @@ export function AdminFeesPage() {
   });
   const students = roster.data ?? [];
   const q = search.trim().toLowerCase();
+  const paymentQuery = paymentSearch.trim().toLowerCase();
+  const visiblePayments = (payments.data ?? []).filter((item) => [
+    item.studentName, item.rollNumber, item.registrationNumber ?? '', item.phone,
+    item.account ? FEE_ACCOUNT_LABELS[item.account] : 'hostel',
+    item.officialReceiptNumber ? `receipt ${item.officialReceiptNumber}` : '',
+  ].some((value) => value.toLowerCase().includes(paymentQuery)));
   const enabledSemesters = modules.data?.activeSemesters ?? [];
   useEffect(() => {
     if (modules.isSuccess && postingSemester !== 'ALL' && !enabledSemesters.includes(postingSemester)) {
@@ -202,10 +209,13 @@ export function AdminFeesPage() {
         </div>
         {tab === 'payments' && (
           <section className="space-y-3">
+            <Input label="Find student payments" placeholder="Student name, roll no., reg no., or phone"
+              value={paymentSearch} onChange={(event) => setPaymentSearch(event.target.value)} />
             {payments.isPending && <LoadingSkeleton />}
             {payments.isError && <ErrorBanner message="Could not load payments." onRetry={() => void payments.refetch()} />}
             {payments.data?.length === 0 && <p className="text-sm text-slate-600">No payments awaiting review or assignment.</p>}
-            {payments.data?.map((item) => (
+            {payments.data?.length && !visiblePayments.length && <p className="text-sm text-slate-600">No payments match that student search.</p>}
+            {visiblePayments.map((item) => (
               <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3">
                 <div className="text-sm">
                   <p className="font-semibold">{item.rollNumber} · {item.studentName}</p>
@@ -259,10 +269,6 @@ export function AdminFeesPage() {
         {tab === 'reports' && <PassbookReports onOpenStudent={(id) => { setSearch(''); setStudentId(id); setTab('passbook'); }} />}
         {tab === 'passbook' && (
           <section className="space-y-3">
-            {roster.isSuccess && !q && <Select label="Student passbook" value={studentId} onChange={(event) => setStudentId(event.target.value)}>
-              <option value="">Choose a student</option>
-              {students.map((student) => <option key={student.id} value={student.id}>{student.rollNumber} · {student.name}</option>)}
-            </Select>}
             {roster.isSuccess && q && <div className="overflow-hidden rounded-xl border border-slate-200 bg-white" aria-live="polite">
               <p className="border-b border-slate-100 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
                 {matches.length} matching {matches.length === 1 ? 'student' : 'students'}

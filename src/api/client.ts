@@ -1131,7 +1131,7 @@ export const api = {
   postPassbookEntries: (posting: PassbookPosting): Promise<{ posted: number; selected: number }> =>
     USE_MOCK ? runMock(() => mock.apiPostPassbookEntries(posting)) : http('/api/v1/admin/passbooks', { method: 'POST', body: JSON.stringify(posting) }),
 
-  getPassbookPayments: (): Promise<(StudentFeeReceipt & { studentName: string; rollNumber: string })[]> =>
+  getPassbookPayments: (): Promise<(StudentFeeReceipt & { studentName: string; rollNumber: string; registrationNumber: string | null; phone: string })[]> =>
     USE_MOCK ? runMock(mock.apiGetPassbookPayments) : http('/api/v1/admin/passbooks/payments'),
 
   getApprovedFeeReceipts: (query: string): Promise<Array<StudentFeeReceipt & {

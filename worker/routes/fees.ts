@@ -218,14 +218,17 @@ export async function handleFeeRoutes(
       console.error('Fee attachment cleanup failed:', error);
     }));
     const { results } = await env.DB.prepare(
-      `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number
+      `SELECT ${FEE_RECEIPT_R_COLS}, s.name AS student_name, s.roll_number,
+          s.registration_number, u.phone
        FROM student_fee_receipts r JOIN students s ON s.id = r.student_id
+       JOIN users u ON u.id = r.user_id
        WHERE r.status = 'PENDING'
          OR (r.status = 'RECEIVED' AND r.fee_type = 'HOSTEL' AND r.passbook_account IS NULL
            AND COALESCE(json_array_length(r.hostel_allocations), 0) = 0)
        ORDER BY r.created_at, r.id`
-    ).all<FeeReceiptDbRow & { student_name: string; roll_number: string }>();
-    return json(results.map((row) => ({ ...mapFeeReceipt(row), studentName: row.student_name, rollNumber: row.roll_number })),
+    ).all<FeeReceiptDbRow & { student_name: string; roll_number: string; registration_number: string | null; phone: string }>();
+    return json(results.map((row) => ({ ...mapFeeReceipt(row), studentName: row.student_name,
+      rollNumber: row.roll_number, registrationNumber: row.registration_number, phone: row.phone })),
       200, { 'Cache-Control': 'no-store' });
   }
   if (path === '/api/v1/admin/passbooks/receipt-history' && method === 'GET') {

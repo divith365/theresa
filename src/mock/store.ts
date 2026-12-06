@@ -3991,7 +3991,9 @@ export async function apiGetPassbookPayments() {
   return loadMockFeeReceipts().flatMap((receipt) => {
     const student = db.students.find((item) => item.id === receipt.studentId);
     if (!student || (receipt.status !== 'PENDING' && !(receipt.status === 'RECEIVED' && !receipt.account && !receipt.hostelAllocations?.length))) return [];
-    return [{ ...receipt, studentName: student.name, rollNumber: student.rollNumber }];
+    const user = db.users.find((item) => item.id === student.userId);
+    return [{ ...receipt, studentName: student.name, rollNumber: student.rollNumber,
+      registrationNumber: student.registrationNumber ?? null, phone: user?.phone ?? '' }];
   }).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
