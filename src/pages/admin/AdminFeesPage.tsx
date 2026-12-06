@@ -206,7 +206,7 @@ export function AdminFeesPage() {
         )}
         {showRoster && roster.isError && <ErrorBanner message="Could not load the student list." onRetry={() => void roster.refetch()} />}
         {showRoster && roster.isPending && <LoadingSkeleton />}
-        {tab === 'passbook' && roster.isSuccess && <Input label="Find students" placeholder="Name, roll no., reg no., phone, or semester" value={search} onChange={(event) => setSearch(event.target.value)} />}
+        {tab === 'passbook' && roster.isSuccess && <Input label="Find students" placeholder="Name, roll no., reg no., or phone" value={search} onChange={(event) => setSearch(event.target.value)} />}
         {tab === 'reports' && <PassbookReports onOpenStudent={(id) => { setSearch(''); setStudentId(id); setTab('passbook'); }} />}
         {tab === 'passbook' && (
           <section className="space-y-3">
