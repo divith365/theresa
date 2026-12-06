@@ -40,6 +40,9 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
   const outstandingRows = useMemo<PassbookOutstandingRow[]>(() => outstandingReport?.students.flatMap(({ student, accounts }) =>
     FEE_ACCOUNTS.filter((account) => (outstandingAccount === 'ALL' || outstandingAccount === account) && accounts[account].due > 0)
       .map((account) => ({ student, account, duePaise: accounts[account].due }))) ?? [], [outstandingReport, outstandingAccount]);
+  const noDueStudents = useMemo(() => outstandingReport?.students.filter(({ accounts }) =>
+    FEE_ACCOUNTS.filter((account) => outstandingAccount === 'ALL' || outstandingAccount === account)
+      .every((account) => accounts[account].due === 0)) ?? [], [outstandingReport, outstandingAccount]);
   const money = (amount: number) => formatINR(amount / 100);
 
   async function download(format: 'excel' | 'pdf') {
@@ -96,12 +99,13 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
       </div>
       {query.isPending && <LoadingSkeleton />}
       {query.isError && <ErrorBanner message="Could not load the fee report." onRetry={() => void query.refetch()} />}
-      <details open className="group rounded-2xl border border-amber-200 bg-amber-50/40 p-3 sm:p-4" aria-label="Outstanding fee dues">
+      <details className="group rounded-2xl border border-amber-200 bg-amber-50/40 p-3 sm:p-4" aria-label="Outstanding fee dues">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
           <div>
           <h2 className="font-semibold text-slate-900">Outstanding Dues</h2>
           <p className="mt-1 text-xs text-slate-600">Only students with a positive balance are included. Cleared accounts and advances are excluded.</p>
           </div>
+          {outstandingReport && <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">{outstandingRows.length} balances</span>}
           <span className="shrink-0 text-xs font-semibold text-teal-700 group-open:hidden">Expand</span>
           <span className="hidden shrink-0 text-xs font-semibold text-teal-700 group-open:inline">Collapse</span>
         </summary>
@@ -149,6 +153,39 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
             </table>
           </div>
         ) : <p className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-600">No outstanding balances for these filters.</p>)}
+        </div>
+      </details>
+      <details className="group rounded-2xl border border-emerald-200 bg-emerald-50/40 p-3 sm:p-4" aria-label="Students with no outstanding dues">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
+          <div>
+            <h2 className="font-semibold text-slate-900">Students With No Dues</h2>
+            <p className="mt-1 text-xs text-slate-600">Students with no balance due in the selected account(s).</p>
+          </div>
+          {outstandingReport && <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-900">{noDueStudents.length} students</span>}
+          <span className="shrink-0 text-xs font-semibold text-teal-700 group-open:hidden">Expand</span>
+          <span className="hidden shrink-0 text-xs font-semibold text-teal-700 group-open:inline">Collapse</span>
+        </summary>
+        <div className="mt-3 space-y-3">
+          {outstandingQuery.isPending && <LoadingSkeleton rows={2} />}
+          {outstandingQuery.isError && <ErrorBanner message="Could not load students with no dues." onRetry={() => void outstandingQuery.refetch()} />}
+          {outstandingReport && !outstandingQuery.isError && (noDueStudents.length ? (
+            <div className="overflow-x-auto rounded-xl border border-emerald-200 bg-white">
+              <table className="w-full min-w-[600px] text-left text-sm">
+                <thead className="bg-emerald-50 text-xs text-slate-600">
+                  <tr><th className="px-3 py-2">Semester</th><th className="px-3 py-2">Reg No.</th><th className="px-3 py-2">Roll No.</th><th className="px-3 py-2">Student</th><th className="px-3 py-2" /></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {noDueStudents.map(({ student }) => <tr key={student.id}>
+                    <td className="px-3 py-2">Sem {student.semester}</td>
+                    <td className="px-3 py-2">{student.registrationNumber || '—'}</td>
+                    <td className="px-3 py-2">{student.rollNumber}</td>
+                    <td className="px-3 py-2 font-medium">{student.name}</td>
+                    <td className="px-3 py-2 text-right"><Button size="sm" variant="outline" onClick={() => onOpenStudent(student.id)}>Passbook</Button></td>
+                  </tr>)}
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-600">No students with cleared balances for these filters.</p>)}
         </div>
       </details>
       {report && <>
