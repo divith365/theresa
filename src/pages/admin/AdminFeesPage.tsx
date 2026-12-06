@@ -214,7 +214,7 @@ export function AdminFeesPage() {
             {payments.isPending && <LoadingSkeleton />}
             {payments.isError && <ErrorBanner message="Could not load payments." onRetry={() => void payments.refetch()} />}
             {payments.data?.length === 0 && <p className="text-sm text-slate-600">No payments awaiting review or assignment.</p>}
-            {payments.data?.length && !visiblePayments.length && <p className="text-sm text-slate-600">No payments match that student search.</p>}
+            {payments.data && payments.data.length > 0 && !visiblePayments.length && <p className="text-sm text-slate-600">No payments match that student search.</p>}
             {visiblePayments.map((item) => (
               <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3">
                 <div className="text-sm">
