@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Award, IndianRupee } from 'lucide-react';
+import { ArrowRight, Award, Eye, EyeOff, IndianRupee } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
@@ -19,6 +19,9 @@ const accountTone: Record<FeeAccount, string> = {
 
 export function StudentDashboardPage() {
   const { session } = useAuth();
+  const [hiddenFeeAmounts, setHiddenFeeAmounts] = useState<Record<FeeAccount, boolean>>({
+    COLLEGE: false, ACCOMMODATION: false, FOOD: false,
+  });
   const settings = useModuleSettings();
   const feeEnabled = settings.data?.feeManagementEnabled === true && settings.data.studentFeeEnabled;
   const marksEnabled = settings.data?.marksEnabled === true;
@@ -54,16 +57,27 @@ export function StudentDashboardPage() {
           <Link to="/student/fee" className="inline-flex min-h-9 items-center gap-1 text-sm font-semibold text-teal-700">Open passbook <ArrowRight className="h-4 w-4" /></Link>
         </div>
         {fees.isPending ? <LoadingSkeleton rows={2} /> : fees.isError ? <ErrorBanner message="Could not load your fee summary." onRetry={() => void fees.refetch()} /> : fees.data && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
             {FEE_ACCOUNTS.map((account) => {
               const balance = fees.data!.entries.filter((entry) => entry.account === account && !entry.historical)
                 .reduce((sum, entry) => sum + entry.amountPaise, 0) / 100;
               const last = latestPayments[account];
-              return <article key={account} className={`rounded-2xl border p-4 ${accountTone[account]}`}>
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-800"><IndianRupee className="h-4 w-4" />{FEE_ACCOUNT_LABELS[account]}</div>
-                <p className="mt-3 text-xs text-slate-500">{balance < 0 ? 'Advance balance' : 'Balance due'}</p>
-                <p className="text-xl font-bold tabular-nums text-slate-900">{formatINR(Math.abs(balance))}</p>
-                <p className="mt-2 text-xs text-slate-600">{last ? `Last paid ${formatINR(Math.abs(last.amountPaise) / 100)} · ${formatDateDMY(last.date)}` : 'No payments recorded yet'}</p>
+              const hidden = hiddenFeeAmounts[account];
+              return <article key={account} className={`relative min-w-0 rounded-xl border p-2 sm:rounded-2xl sm:p-4 ${accountTone[account]}`}>
+                <button type="button" onClick={() => setHiddenFeeAmounts((current) => ({ ...current, [account]: !current[account] }))}
+                  aria-label={`${hidden ? 'Show' : 'Hide'} ${FEE_ACCOUNT_LABELS[account]} amounts`}
+                  title={`${hidden ? 'Show' : 'Hide'} amounts`}
+                  className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 sm:right-2 sm:top-2">
+                  {hidden ? <EyeOff aria-hidden="true" className="h-3.5 w-3.5" /> : <Eye aria-hidden="true" className="h-3.5 w-3.5" />}
+                </button>
+                <div className="flex min-h-8 items-start gap-1 pr-5 text-[10px] font-semibold leading-tight text-slate-800 sm:items-center sm:gap-2 sm:pr-7 sm:text-sm">
+                  <IndianRupee className="mt-0.5 h-3 w-3 shrink-0 sm:mt-0 sm:h-4 sm:w-4" />{FEE_ACCOUNT_LABELS[account]}
+                </div>
+                <p className="mt-2 text-[9px] leading-tight text-slate-500 sm:mt-3 sm:text-xs">{balance < 0 ? 'Advance balance' : 'Balance due'}</p>
+                <p className="text-sm font-bold tabular-nums text-slate-900 sm:text-xl">{hidden ? '••••' : formatINR(Math.abs(balance))}</p>
+                <p className="mt-1 break-words text-[9px] leading-tight text-slate-600 sm:mt-2 sm:text-xs">
+                  {last ? `Last paid ${hidden ? '••••' : formatINR(Math.abs(last.amountPaise) / 100)} · ${formatDateDMY(last.date)}` : 'No payments recorded yet'}
+                </p>
               </article>;
             })}
           </div>

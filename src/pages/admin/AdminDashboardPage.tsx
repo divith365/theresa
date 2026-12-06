@@ -94,14 +94,11 @@ export function AdminDashboardPage() {
 
         {feeManagementEnabled && (
           <section className="space-y-2" aria-label="Fee overview">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Fee Overview</h2>
-                <p className="mt-1 text-xs text-slate-500">Collected and pending balances by enabled semester and account</p>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Fee Overview</h2>
               <button type="button" aria-expanded={feeGraphsOpen} onClick={() => setFeeGraphsOpen((open) => !open)}
-                className="min-h-10 rounded-xl border border-teal-200 bg-white px-3 text-sm font-semibold text-teal-800 hover:bg-teal-50">
-                {feeGraphsOpen ? 'Hide graphs' : 'Show graphs'}
+                className="min-h-8 shrink-0 rounded-lg border border-teal-200 bg-white px-2.5 text-xs font-semibold text-teal-800 hover:bg-teal-50 sm:min-h-10 sm:rounded-xl sm:px-3 sm:text-sm">
+                {feeGraphsOpen ? 'Hide graph' : 'Show graph'}
               </button>
             </div>
             {feeOverview.isPending || modulesQuery.isPending ? <LoadingSkeleton rows={2} /> : feeOverview.data && modulesQuery.data && (
