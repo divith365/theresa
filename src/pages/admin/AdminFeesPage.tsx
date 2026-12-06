@@ -28,6 +28,7 @@ export function AdminFeesPage() {
   const [postingSemester, setPostingSemester] = useState<number | 'ALL'>('ALL');
   const [selected, setSelected] = useState<string[]>([]);
   const [account, setAccount] = useState<FeeAccount>('COLLEGE');
+  const [targetAccount, setTargetAccount] = useState<FeeAccount>('ACCOMMODATION');
   const [kind, setKind] = useState<PassbookPostingKind>('BILL');
   const [period, setPeriod] = useState('');
   const [amount, setAmount] = useState('');
@@ -108,6 +109,7 @@ export function AdminFeesPage() {
 
   function changeAccount(next: FeeAccount) {
     setAccount(next);
+    if (next === targetAccount) setTargetAccount(FEE_ACCOUNTS.find((value) => value !== next)!);
     setPeriod(next === 'FOOD' ? today.slice(0, 7) : '');
   }
 
@@ -117,6 +119,7 @@ export function AdminFeesPage() {
     setError('');
     setPosting({
       operationId: crypto.randomUUID(), account, kind, amount, reason: reason.trim(), period,
+      ...(kind === 'TRANSFER' ? { targetAccount } : {}),
       semester: postingSemester === 'ALL' ? undefined : postingSemester,
       studentIds: activeSelection,
     });
@@ -245,13 +248,19 @@ export function AdminFeesPage() {
               </p>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
-              <Select label="Fee account" value={account} onChange={(event) => changeAccount(event.target.value as FeeAccount)}>
+              <Select label={kind === 'TRANSFER' ? 'Source account' : 'Fee account'} value={account} onChange={(event) => changeAccount(event.target.value as FeeAccount)}>
                 {FEE_ACCOUNTS.map((value) => <option key={value} value={value}>{FEE_ACCOUNT_LABELS[value]}</option>)}
               </Select>
               <Select label="Entry type" value={kind} onChange={(event) => setKind(event.target.value as PassbookPostingKind)}>
                 <option value="BILL">Scheduled fee charge</option><option value="CHARGE">Other charge</option>
                 <option value="CREDIT">Credit adjustment or waiver</option><option value="REFUND">Record refund paid</option>
+                <option value="TRANSFER">Transfer advance</option>
               </Select>
+              {kind === 'TRANSFER' && <Select label="Destination account" value={targetAccount}
+                onChange={(event) => setTargetAccount(event.target.value as FeeAccount)}>
+                {FEE_ACCOUNTS.filter((value) => value !== account).map((value) =>
+                  <option key={value} value={value}>{FEE_ACCOUNT_LABELS[value]}</option>)}
+              </Select>}
               {kind === 'BILL' && (account === 'FOOD' ? (
                 <fieldset>
                   <legend className="mb-1.5 text-sm font-medium text-slate-700">Billing month</legend>
@@ -313,9 +322,11 @@ export function AdminFeesPage() {
       </div>
       <Modal open={Boolean(posting)} onClose={() => { if (!busy) setPosting(null); }} title="Confirm Passbook Posting">
         {posting && <div className="space-y-3">
-          <p className="text-sm">{FEE_ACCOUNT_LABELS[posting.account]} · {formatINR(parseFeeAmount(posting.amount))} per student
+          <p className="text-sm">{posting.kind === 'TRANSFER'
+            ? `${FEE_ACCOUNT_LABELS[posting.account]} → ${FEE_ACCOUNT_LABELS[posting.targetAccount!]}`
+            : FEE_ACCOUNT_LABELS[posting.account]} · {formatINR(parseFeeAmount(posting.amount))} per student
             {posting.period && posting.kind === 'BILL' && ` · ${formatPassbookPeriod(posting.account, posting.period)}`}</p>
-          <p className="text-sm font-semibold">{posting.kind === 'CREDIT' ? 'Credit' : posting.kind === 'REFUND' ? 'Refund paid' : 'Charge'} · {posting.reason}</p>
+          <p className="text-sm font-semibold">{posting.kind === 'TRANSFER' ? 'Advance transfer' : posting.kind === 'CREDIT' ? 'Credit' : posting.kind === 'REFUND' ? 'Refund paid' : 'Charge'} · {posting.reason}</p>
           <p className="text-sm">{posting.semester && `Semester ${posting.semester} · `}{posting.studentIds.length} selected · {formatINR(parseFeeAmount(posting.amount) * posting.studentIds.length)} before skips</p>
           <ul className="max-h-40 list-inside list-disc overflow-auto text-sm">
             {selectionNames.map((student) => <li key={student.id}>{student.rollNumber} · {student.name} · Sem {student.semester}</li>)}
@@ -323,6 +334,7 @@ export function AdminFeesPage() {
           {posting.kind === 'BILL' && <p className="text-sm text-slate-600">Charges already posted for this account and period will be skipped.</p>}
           {posting.kind === 'CREDIT' && <p className="text-sm text-slate-600">This credit reduces the amount due. Any excess becomes advance credit in this fee account.</p>}
           {posting.kind === 'REFUND' && <p className="text-sm text-slate-600">Record this only after sending the refund. Every selected account needs sufficient advance credit.</p>}
+          {posting.kind === 'TRANSFER' && <p className="text-sm text-slate-600">Each selected student must have enough advance credit in the source account. Matching entries will appear in both account passbooks.</p>}
           {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
           <Button loading={busy} onClick={() => void post()}>Post Entries</Button>
         </div>}

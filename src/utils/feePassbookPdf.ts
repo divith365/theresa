@@ -1,6 +1,6 @@
 import {
   FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, FEE_ENTRY_COLOURS,
-  PASSBOOK_ENTRY_LABELS, formatPassbookPeriod, passbookBalance, passbookRows, type StudentPassbook,
+  passbookEntryLabel, formatPassbookPeriod, passbookBalance, passbookRows, type StudentPassbook,
 } from '../../shared/feePassbook';
 import { formatDateDMY, getISTDateKey } from './date';
 import { addTrustworkFooters, COLLEGE_ADDRESS, COLLEGE_NAME, loadPdfImage, loadTrustworkMark } from './pdfBranding';
@@ -106,7 +106,7 @@ export async function createFeePassbookPdf({ student, entries }: StudentPassbook
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
       const description = doc.splitTextToSize(row.reason, 62) as string[];
-      const reference = [row.historical ? 'Historical payment' : PASSBOOK_ENTRY_LABELS[row.kind],
+      const reference = [row.historical ? 'Historical payment' : passbookEntryLabel(row),
         formatPassbookPeriod(row.account, row.period), row.receiptNumber ? `Receipt #${row.receiptNumber}` : null].filter(Boolean).join(' / ');
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);

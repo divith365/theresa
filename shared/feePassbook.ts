@@ -14,12 +14,13 @@ export const FEE_ACCOUNT_COLOURS = {
 
 export const FEE_ENTRY_COLOURS = { debit: '#9f1239', credit: '#166534' } as const;
 
-export type PassbookPostingKind = 'BILL' | 'CHARGE' | 'CREDIT' | 'REFUND';
+export type PassbookPostingKind = 'BILL' | 'CHARGE' | 'CREDIT' | 'REFUND' | 'TRANSFER';
+export type PassbookEntryKind = 'BILL' | 'CHARGE' | 'CREDIT' | 'REFUND' | 'TRANSFER_OUT' | 'TRANSFER_IN' | 'PAYMENT';
 
 export interface PassbookEntry {
   id: string;
   account: FeeAccount;
-  kind: PassbookPostingKind | 'PAYMENT';
+  kind: PassbookEntryKind;
   amountPaise: number;
   date: string;
   reason: string;
@@ -29,6 +30,7 @@ export interface PassbookEntry {
   studentNote?: string | null;
   adminNote?: string | null;
   historical?: boolean;
+  relatedAccount?: FeeAccount | null;
 }
 
 export interface PassbookStudent {
@@ -67,6 +69,7 @@ export interface PassbookPosting {
   kind: PassbookPostingKind;
   amount: string;
   reason: string;
+  targetAccount?: FeeAccount;
   period?: string;
   semester?: number;
   studentIds: string[];
@@ -77,8 +80,15 @@ export function passbookBalance(entries: PassbookEntry[], account: FeeAccount): 
 }
 
 export const PASSBOOK_ENTRY_LABELS: Record<PassbookEntry['kind'], string> = {
-  BILL: 'Fee charge', CHARGE: 'Other charge', CREDIT: 'Credit adjustment', REFUND: 'Refund paid', PAYMENT: 'Payment',
+  BILL: 'Fee charge', CHARGE: 'Other charge', CREDIT: 'Credit adjustment', REFUND: 'Refund paid',
+  TRANSFER_OUT: 'Advance transfer out', TRANSFER_IN: 'Advance transfer in', PAYMENT: 'Payment',
 };
+
+export function passbookEntryLabel(entry: Pick<PassbookEntry, 'kind' | 'relatedAccount'>) {
+  if (entry.kind === 'TRANSFER_OUT' && entry.relatedAccount) return `Transfer to ${FEE_ACCOUNT_LABELS[entry.relatedAccount]}`;
+  if (entry.kind === 'TRANSFER_IN' && entry.relatedAccount) return `Transfer from ${FEE_ACCOUNT_LABELS[entry.relatedAccount]}`;
+  return PASSBOOK_ENTRY_LABELS[entry.kind];
+}
 
 export function passbookRows(entries: PassbookEntry[], account: FeeAccount) {
   let balance = 0;

@@ -4036,12 +4036,35 @@ export async function apiPostPassbookEntries(input: PassbookPosting) {
   if (input.kind === 'REFUND' && targets.some((id) => passbookBalance(mockPassbookEntries(id), input.account) > -amountPaise)) {
     throw new ApiError(409, 'Every selected student needs enough advance credit for the refund.');
   }
+  if (input.kind === 'TRANSFER') {
+    if (!input.targetAccount || !FEE_ACCOUNTS.includes(input.targetAccount) || input.targetAccount === input.account) {
+      throw new ApiError(400, 'Choose a different target account for the advance transfer.');
+    }
+    if (targets.some((id) => passbookBalance(mockPassbookEntries(id), input.account) > -amountPaise)) {
+      throw new ApiError(409, `Every selected student needs enough advance credit in ${input.account}.`);
+    }
+  }
   const date = new Date().toISOString();
-  for (const studentId of targets) postings.push({
-    id: input.operationId + ':' + studentId, studentId, operationId: input.operationId,
-    account: input.account, kind: input.kind, amountPaise: input.kind === 'CREDIT' ? -amountPaise : amountPaise,
-    date, reason: input.reason, period, receiptId: null, receiptNumber: null,
-  });
+  for (const studentId of targets) {
+    if (input.kind === 'TRANSFER') {
+      postings.push({
+        id: input.operationId + ':' + studentId + ':OUT', studentId, operationId: input.operationId,
+        account: input.account, kind: 'TRANSFER_OUT', amountPaise, date, reason: input.reason, period: null,
+        receiptId: null, receiptNumber: null, relatedAccount: input.targetAccount!,
+      });
+      postings.push({
+        id: input.operationId + ':' + studentId + ':IN', studentId, operationId: input.operationId,
+        account: input.targetAccount!, kind: 'TRANSFER_IN', amountPaise: -amountPaise, date, reason: input.reason, period: null,
+        receiptId: null, receiptNumber: null, relatedAccount: input.account,
+      });
+    } else {
+      postings.push({
+        id: input.operationId + ':' + studentId, studentId, operationId: input.operationId,
+        account: input.account, kind: input.kind, amountPaise: input.kind === 'CREDIT' ? -amountPaise : amountPaise,
+        date, reason: input.reason, period, receiptId: null, receiptNumber: null,
+      });
+    }
+  }
   localStorage.setItem(MOCK_PASSBOOK_KEY, JSON.stringify(postings));
   return { posted: targets.length, selected: selected.length };
 }

@@ -7,7 +7,7 @@ import { getAppModuleSettings } from '../settings';
 const STUDENT_FIELDS = 's.id, s.name, s.roll_number AS rollNumber, s.registration_number AS registrationNumber, u.phone AS phone, s.semester';
 const ACTIVE_STUDENTS = 'FROM students s JOIN users u ON u.id = s.user_id AND u.is_active = 1';
 const ENTRY_FIELDS = `e.id AS entryId, e.account, e.kind, e.amount_paise AS amountPaise, e.posted_at AS date,
-  e.reason, e.period, e.receipt_id AS receiptId, e.receipt_number AS receiptNumber, e.historical,
+  e.reason, e.period, e.receipt_id AS receiptId, e.receipt_number AS receiptNumber, e.historical, e.related_account AS relatedAccount,
   r.student_comment AS studentNote, CASE WHEN e.kind = 'PAYMENT' THEN r.admin_comment ELSE e.reason END AS adminNote`;
 type EntryRow = Omit<PassbookEntry, 'id' | 'historical'> & { entryId: string; historical: number };
 function mapEntry({ entryId, historical, ...fields }: EntryRow): PassbookEntry {
@@ -69,6 +69,68 @@ export async function getPassbookOverview(db: D1Database) {
   return { semesters };
 }
 
+async function postAdvanceTransfers(db: D1Database, adminId: string, input: {
+  operationId: string;
+  sourceAccount: FeeAccount;
+  targetAccount: FeeAccount;
+  amountPaise: number;
+  reason: string;
+  studentIds: string[];
+  semester: number | null;
+  activeSemesters: number[];
+}) {
+  const { results: transferResults } = await db.prepare(`
+    WITH selected AS (SELECT value AS id FROM json_each(?)),
+    eligible AS (
+      SELECT s.id ${ACTIVE_STUDENTS} JOIN selected sel ON sel.id = s.id
+      WHERE s.semester IN (SELECT value FROM json_each(?)) AND (? IS NULL OR s.semester = ?)
+    ), new_students AS (
+      SELECT e.id FROM eligible e WHERE NOT EXISTS (
+        SELECT 1 FROM fee_passbook_transfers t WHERE t.student_id = e.id AND t.operation_id = ?
+      )
+    ), insufficient AS (
+      SELECT n.id FROM new_students n WHERE COALESCE((
+        SELECT SUM(amount_paise) FROM fee_passbook_entries
+        WHERE student_id = n.id AND account = ? AND historical = 0
+      ), 0) > -?
+    )
+    INSERT INTO fee_passbook_transfers
+      (operation_id, student_id, source_account, target_account, amount_paise, reason, transferred_at, transferred_by)
+    SELECT ?, n.id, ?, ?, ?, ?, ?, ? FROM new_students n
+    WHERE (SELECT COUNT(*) FROM eligible) = (SELECT COUNT(*) FROM selected)
+      AND NOT EXISTS (SELECT 1 FROM insufficient)
+      AND NOT EXISTS (SELECT 1 FROM fee_passbook_transfers WHERE operation_id = ?)
+    ON CONFLICT DO NOTHING
+    RETURNING student_id`)
+    .bind(JSON.stringify(input.studentIds), JSON.stringify(input.activeSemesters), input.semester, input.semester,
+      input.operationId, input.sourceAccount, input.amountPaise, input.operationId, input.sourceAccount,
+      input.targetAccount, input.amountPaise, input.reason, new Date().toISOString(), adminId, input.operationId)
+    .all<{ student_id: string }>();
+
+  if (transferResults.length) return { posted: transferResults.length, selected: input.studentIds.length };
+  const prior = await db.prepare('SELECT COUNT(*) AS total FROM fee_passbook_transfers WHERE operation_id = ?')
+    .bind(input.operationId).first<{ total: number }>();
+  if (prior?.total) return { posted: 0, selected: input.studentIds.length };
+
+  const eligible = await db.prepare(`SELECT COUNT(*) AS total ${ACTIVE_STUDENTS} JOIN json_each(?) j ON j.value = s.id
+    WHERE s.semester IN (SELECT value FROM json_each(?)) AND (? IS NULL OR s.semester = ?)`)
+    .bind(JSON.stringify(input.studentIds), JSON.stringify(input.activeSemesters), input.semester, input.semester)
+    .first<{ total: number }>();
+  if (eligible?.total !== input.studentIds.length) {
+    throw new HttpError(409, 'A selected student is inactive, moved semesters, or is in a disabled semester. Refresh the list and try again.');
+  }
+  const insufficient = await db.prepare(`SELECT COUNT(*) AS total FROM students s
+    WHERE s.id IN (SELECT value FROM json_each(?)) AND COALESCE((
+      SELECT SUM(amount_paise) FROM fee_passbook_entries
+      WHERE student_id = s.id AND account = ? AND historical = 0
+    ), 0) > -?`)
+    .bind(JSON.stringify(input.studentIds), input.sourceAccount, input.amountPaise).first<{ total: number }>();
+  if ((insufficient?.total ?? 0) > 0) {
+    throw new HttpError(409, `Every selected student needs at least ${input.amountPaise / 100} in advance credit in ${input.sourceAccount}.`);
+  }
+  return { posted: 0, selected: input.studentIds.length };
+}
+
 export async function handleAdminPassbooks(request: Request, env: Env, adminId: string) {
   const db = env.DB;
   if (request.method === 'GET') {
@@ -90,8 +152,12 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
   const amount = parseFeeAmount(body.amount);
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
   const period = kind === 'BILL' && typeof body.period === 'string' ? body.period.trim() : null;
-  if (!isFeeAccount(account) || (kind !== 'BILL' && kind !== 'CHARGE' && kind !== 'CREDIT' && kind !== 'REFUND')) {
+  if (!isFeeAccount(account) || (kind !== 'BILL' && kind !== 'CHARGE' && kind !== 'CREDIT' && kind !== 'REFUND' && kind !== 'TRANSFER')) {
     throw new HttpError(400, 'Choose a fee account and entry type.');
+  }
+  const targetAccount = isFeeAccount(body.targetAccount) ? body.targetAccount : undefined;
+  if (kind === 'TRANSFER' && (!targetAccount || targetAccount === account)) {
+    throw new HttpError(400, 'Choose a different target account for the advance transfer.');
   }
   if (semester !== null && (typeof semester !== 'number' || !Number.isInteger(semester) || semester < 1 || semester > 8)) {
     throw new HttpError(400, 'Choose a valid semester.');
@@ -115,6 +181,12 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
     throw new HttpError(400, `Semester ${semester} is disabled for fee postings.`);
   }
   const amountPaise = Math.round(amount * 100);
+  if (kind === 'TRANSFER') {
+    const result = await postAdvanceTransfers(db, adminId, {
+      operationId, sourceAccount: account, targetAccount: targetAccount!, amountPaise, reason, studentIds, semester, activeSemesters,
+    });
+    return json(result, 201);
+  }
   // One statement checks the full selection and posts it atomically. A refund requires existing advance credit.
   const result = await db.prepare(
     `WITH selected AS (SELECT value AS id FROM json_each(?)),
