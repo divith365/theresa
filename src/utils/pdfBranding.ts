@@ -1,4 +1,5 @@
 import type { jsPDF } from 'jspdf';
+import { getStoredSession } from '../api/client';
 
 export const COLLEGE_NAME = "St. Theresa's College of Nursing";
 export const COLLEGE_ADDRESS = 'Dr. Rajkumar Road, Bangalore-10';
@@ -14,6 +15,19 @@ export async function loadPdfImage(path: string) {
 
 export function loadTrustworkMark() {
   return loadPdfImage('/images/trustwork-logo.png');
+}
+
+export function getPdfGenerationLabel() {
+  const session = getStoredSession();
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: 'numeric', minute: '2-digit', hour12: true,
+  }).formatToParts(new Date());
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? '';
+  const generatedAt = `${part('day')}-${part('month')}-${part('year')} ${part('hour')}:${part('minute')} ${part('dayPeriod').toUpperCase()}`;
+  const generatedBy = session?.name?.trim() || 'Unknown user';
+  const role = session?.userType === 'ADMIN' ? 'Admin' : session?.userType === 'STUDENT' ? 'Student' : 'Teacher';
+  return `Generated ${generatedAt} IST · ${generatedBy} (${role})`;
 }
 
 function drawMailIcon(doc: jsPDF, x: number, y: number) {
@@ -38,6 +52,7 @@ export function addTrustworkFooters(doc: jsPDF, mark: Uint8Array | null, margin:
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const pages = doc.getNumberOfPages();
+  const generatedLabel = getPdfGenerationLabel();
   for (let page = 1; page <= pages; page++) {
     doc.setPage(page);
     doc.setDrawColor('#cbd5e1');
@@ -46,8 +61,16 @@ export function addTrustworkFooters(doc: jsPDF, mark: Uint8Array | null, margin:
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor('#475569');
-    details.forEach((line, index) => doc.text(line, margin, pageHeight - 22 - (details.length - 1 - index) * 4.5,
+    details.forEach((line, index) => doc.text(line, margin, pageHeight - 27 - (details.length - 1 - index) * 4.5,
       { maxWidth: pageWidth - margin * 2 }));
+    doc.setFontSize(5.5);
+    doc.setTextColor('#64748b');
+    let fittedGeneratedLabel = generatedLabel;
+    const generatedLabelWidth = pageWidth - margin * 2;
+    while (fittedGeneratedLabel.length > 24 && doc.getTextWidth(fittedGeneratedLabel) > generatedLabelWidth) {
+      fittedGeneratedLabel = `${fittedGeneratedLabel.slice(0, -5).trimEnd()}…`;
+    }
+    doc.text(fittedGeneratedLabel, margin, pageHeight - 22);
     let drawn = false;
     if (mark) {
       try {

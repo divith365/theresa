@@ -199,6 +199,40 @@ export async function handleFeeRoutes(
   env: Env,
   ctx?: ExecutionContext,
 ): Promise<Response | null> {
+  if (path === '/api/v1/fees/pdf-download-log' && method === 'POST') {
+    const user = await requireFeeAccess(request, env, ['ADMIN', 'STUDENT']);
+    const body = await readJson<{ document?: unknown; studentId?: unknown; semester?: unknown; account?: unknown; count?: unknown }>(request);
+    const allowedDocuments = new Set(['STUDENT_PASSBOOK', 'OFFICIAL_RECEIPT', 'RECEIPT_WITH_PROOF', 'PASSBOOK_REPORT', 'OUTSTANDING_DUES', 'NO_DUES_REPORT']);
+    if (typeof body.document !== 'string' || !allowedDocuments.has(body.document)) {
+      throw new HttpError(400, 'Choose a valid PDF document.');
+    }
+    const details = {
+      document: body.document,
+      semester: typeof body.semester === 'string' || typeof body.semester === 'number' ? String(body.semester).slice(0, 20) : undefined,
+      account: typeof body.account === 'string' ? body.account.slice(0, 30) : undefined,
+      count: typeof body.count === 'number' && Number.isInteger(body.count) ? Math.max(0, Math.min(body.count, 10000)) : undefined,
+    };
+    if (user.userType === 'STUDENT') {
+      const student = await env.DB.prepare('SELECT id FROM students WHERE user_id = ?').bind(user.id).first<{ id: string }>();
+      if (!student) throw new HttpError(404, 'Student profile not found.');
+      await recordStudentActivity(env.DB, {
+        studentId: student.id, actorUserId: user.id, actorName: user.name, actorRole: user.userType,
+        category: 'FEE', action: `${body.document}_PDF_DOWNLOADED`, summary: `Downloaded ${body.document.replaceAll('_', ' ').toLowerCase()} PDF`, details,
+      });
+    } else {
+      let targetUserId: string | null = null;
+      let targetName: string | null = null;
+      if (typeof body.studentId === 'string' && body.studentId.length <= 80) {
+        const target = await env.DB.prepare('SELECT s.name, s.user_id FROM students s WHERE s.id = ?').bind(body.studentId)
+          .first<{ name: string; user_id: string }>();
+        if (!target) throw new HttpError(404, 'Student not found.');
+        targetUserId = target.user_id;
+        targetName = target.name;
+      }
+      await recordAdminAction(env.DB, user.id, `${body.document}_PDF_DOWNLOADED`, targetUserId, targetName, details);
+    }
+    return json({ ok: true });
+  }
   if (path === '/api/v1/admin/passbooks' && (method === 'GET' || method === 'POST')) {
     const admin = await requireFeeAccess(request, env, ['ADMIN']);
     return handleAdminPassbooks(request, env, admin.id);

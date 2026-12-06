@@ -69,6 +69,7 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
       } else {
         const { downloadPassbookReportPdf } = await import('../../utils/feePassbookReportPdf');
         await downloadPassbookReportPdf(query.data, scope);
+        await api.logPdfDownload({ document: 'PASSBOOK_REPORT', semester: scope, count: query.data.length }).catch(() => undefined);
       }
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not download the report.', 'error');
@@ -87,6 +88,7 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
       } else {
         const { downloadPassbookOutstandingPdf } = await import('../../utils/feeOutstandingPdf');
         await downloadPassbookOutstandingPdf(outstandingRows, outstandingScope, outstandingAccount);
+        await api.logPdfDownload({ document: 'OUTSTANDING_DUES', semester: outstandingScope, account: outstandingAccount, count: outstandingRows.length }).catch(() => undefined);
       }
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not download the outstanding dues report.', 'error');
@@ -105,6 +107,7 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
       } else {
         const { downloadPassbookNoDuesPdf } = await import('../../utils/feeNoDuesPdf');
         await downloadPassbookNoDuesPdf(noDuePassbooks, noDueScope, noDueAccount);
+        await api.logPdfDownload({ document: 'NO_DUES_REPORT', semester: noDueScope, account: noDueAccount, count: noDuePassbooks.length }).catch(() => undefined);
       }
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not download the no-dues report.', 'error');

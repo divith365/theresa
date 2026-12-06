@@ -1131,6 +1131,11 @@ export const api = {
   getPassbookReport: (semester: PassbookReportScope): Promise<StudentPassbook[]> =>
     USE_MOCK ? runMock(() => mock.apiGetPassbookReport(semester)) : http(`/api/v1/admin/passbooks/report?semester=${semester}`),
 
+  logPdfDownload: (details: { document: string; studentId?: string; semester?: string | number; account?: string; count?: number }) =>
+    USE_MOCK ? Promise.resolve() : http<{ ok: true }>('/api/v1/fees/pdf-download-log', {
+      method: 'POST', body: JSON.stringify(details),
+    }),
+
   postPassbookEntries: (posting: PassbookPosting): Promise<{ posted: number; selected: number }> =>
     USE_MOCK ? runMock(() => mock.apiPostPassbookEntries(posting)) : http('/api/v1/admin/passbooks', { method: 'POST', body: JSON.stringify(posting) }),
 

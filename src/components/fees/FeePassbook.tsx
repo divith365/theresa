@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Download } from 'lucide-react';
+import { api } from '../../api/client';
 import {
   FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, FEE_ENTRY_COLOURS,
   passbookEntryLabel, formatPassbookPeriod, passbookBalance, passbookRows, type FeeAccount, type PassbookEntry, type PassbookStudent,
@@ -29,7 +30,10 @@ export function FeePassbook({ entries, student, admin = false }: {
   async function exportPassbook(format: 'pdf' | 'excel') {
     setDownloading(format);
     try {
-      if (format === 'pdf') await downloadFeePassbookPdf({ entries, student });
+      if (format === 'pdf') {
+        await downloadFeePassbookPdf({ entries, student });
+        await api.logPdfDownload({ document: 'STUDENT_PASSBOOK', studentId: student.id, semester: student.semester }).catch(() => undefined);
+      }
       else if (admin) {
         const { downloadPassbookExcel } = await import('../../utils/feePassbookExcel');
         await downloadPassbookExcel({ student, entries });

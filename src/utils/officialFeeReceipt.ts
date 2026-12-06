@@ -2,7 +2,7 @@ import { HOSTEL_LABELS } from '../../shared/hostelFees';
 import { FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, passbookBalance } from '../../shared/feePassbook';
 import { api } from '../api/client';
 import { formatDateDMY, formatMonthYYYYMM, getISTDateKey } from './date';
-import { addTrustworkFooters, COLLEGE_NAME, loadPdfImage, loadTrustworkMark } from './pdfBranding';
+import { addTrustworkFooters, COLLEGE_NAME, getPdfGenerationLabel, loadPdfImage, loadTrustworkMark } from './pdfBranding';
 
 export async function createOfficialFeeReceiptPdf({ receipt, student, entries }: Awaited<ReturnType<typeof api.getOfficialFeeReceipt>>) {
   if (receipt.status !== 'RECEIVED' || !receipt.officialReceiptNumber || !receipt.receivedDate) {
@@ -114,6 +114,7 @@ export async function downloadOfficialFeeReceipt(id: string) {
   const payment = await api.getOfficialFeeReceipt(id);
   const doc = await createOfficialFeeReceiptPdf(payment);
   doc.save(`Fee-Receipt-${payment.receipt.officialReceiptNumber}.pdf`);
+  await api.logPdfDownload({ document: 'OFFICIAL_RECEIPT', studentId: payment.receipt.studentId }).catch(() => undefined);
 }
 
 export async function downloadOfficialReceiptWithProof(id: string) {
@@ -149,6 +150,8 @@ export async function downloadOfficialReceiptWithProof(id: string) {
     page.drawText(verifiedDate, { x: width - 80, y: height - 45, size: 6.5, font: bold, color: rgb(0.38, 0.08, 0.12) });
     page.drawText('COLLEGE VERIFIED COPY', { x: width * 0.19, y: height * 0.48, size: 20, font: bold,
       color: rgb(0.7, 0.12, 0.16), opacity: 0.16, rotate: degrees(-28) });
+    page.drawText(getPdfGenerationLabel(), { x: 18, y: 18, size: 5.5, font: bold,
+      color: rgb(0.38, 0.42, 0.48), maxWidth: width - 36 });
   };
 
   if (proof.type === 'application/pdf' || payment.receipt.receiptType === 'PDF') {
@@ -189,4 +192,5 @@ export async function downloadOfficialReceiptWithProof(id: string) {
   link.download = `Fee-Receipt-${payment.receipt.officialReceiptNumber}-with-proof.pdf`;
   link.click();
   URL.revokeObjectURL(url);
+  await api.logPdfDownload({ document: 'RECEIPT_WITH_PROOF', studentId: payment.receipt.studentId }).catch(() => undefined);
 }
