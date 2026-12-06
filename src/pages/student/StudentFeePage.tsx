@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Upload } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
@@ -89,7 +90,9 @@ export function StudentFeePage() {
   ) ?? [];
   return (
     <AppShell title="Fee Passbook" showBack backTo="/"
-      headerRight={<Button size="sm" onClick={startUpload}>Upload Payment Proof</Button>}>
+      headerRight={<Button size="sm" leftIcon={<Upload className="h-4 w-4" />} onClick={startUpload}>
+        <span className="sm:hidden">Upload Proof</span><span className="hidden sm:inline">Upload Payment Proof</span>
+      </Button>}>
       <div className="space-y-5">
         {fees.isPending && <LoadingSkeleton />}
         {fees.isError && <ErrorBanner message="Could not load your fee passbook." onRetry={() => void fees.refetch()} />}

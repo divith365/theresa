@@ -27,7 +27,8 @@ export function StudentsPage() {
   const activeSemesters = moduleSettings?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
   const showFeeSummaries = session?.userType === 'ADMIN' && moduleSettings?.feeManagementEnabled === true;
   const { showToast } = useToast();
-  const [year, setYear] = useState(1);
+  const [year, setYear] = useState<number | 'ALL'>(1);
+  const defaultStudentSemester = year === 'ALL' ? (activeSemesters[0] ?? 1) : year;
   const [search, setSearch] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
   const [sort, setSort] = useState<StudentSort>('roll_asc');
@@ -39,7 +40,7 @@ export function StudentsPage() {
   const [uploadOpen, setUploadOpen] = useState(false);
 
   useEffect(() => {
-    if (activeSemesters.length && !activeSemesters.includes(year)) {
+    if (year !== 'ALL' && activeSemesters.length && !activeSemesters.includes(year)) {
       setYear(activeSemesters[0]);
       setPage(1);
     }
@@ -54,7 +55,7 @@ export function StudentsPage() {
   }, [search]);
 
   const query = useQuery({
-    queryKey: queryKeys.students({ year, q: debouncedQ, sort, page }),
+    queryKey: queryKeys.students({ semester: year, q: debouncedQ, sort, page }),
     queryFn: () => api.getStudents({ year, q: debouncedQ, sort, page, pageSize: 25 }),
   });
 
@@ -134,12 +135,13 @@ export function StudentsPage() {
           <select
             value={year}
             onChange={(e) => {
-              setYear(Number(e.target.value));
+              setYear(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value));
               setPage(1);
             }}
             aria-label="Select semester"
             className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900"
           >
+            <option value="ALL">All Semesters</option>
             {activeSemesters.map((semester) => (
                 <option key={semester} value={semester}>BSc Nursing – Semester {semester}</option>
               ))}
@@ -185,7 +187,7 @@ export function StudentsPage() {
             title={debouncedQ ? 'No matching students' : 'No students yet'}
             description={
               debouncedQ
-                ? `No students in Semester ${year} match "${debouncedQ}".`
+                ? `No students in ${year === 'ALL' ? 'any semester' : `Semester ${year}`} match "${debouncedQ}".`
                 : 'Add a student manually or bulk upload from Excel.'
             }
             action={
@@ -330,9 +332,9 @@ export function StudentsPage() {
         )}
       </div>
 
-      <StudentFormModal open={addOpen} onClose={() => setAddOpen(false)} defaultYear={year} />
+      <StudentFormModal open={addOpen} onClose={() => setAddOpen(false)} defaultYear={defaultStudentSemester} />
       {manageOpen && session?.userType === 'ADMIN' && <RosterAccountManager userType="STUDENT" onClose={() => setManageOpen(false)} />}
-      <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="STUDENTS" defaultSemester={year} />
+      <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="STUDENTS" defaultSemester={defaultStudentSemester} />
     </AppShell>
   );
 }

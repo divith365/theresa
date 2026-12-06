@@ -133,7 +133,11 @@ export async function handleStudentRoutes(
   if (path === '/api/v1/students' && method === 'GET') {
     const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
     const url = new URL(request.url);
-    const year = Number(url.searchParams.get('year') ?? 1) || 1;
+    const semesterParam = url.searchParams.get('year');
+    const semesterFilter = semesterParam ? Number(semesterParam) : null;
+    if (semesterParam && (!Number.isInteger(semesterFilter) || semesterFilter! < 1 || semesterFilter! > 8)) {
+      throw new HttpError(400, 'Choose a valid semester.');
+    }
     const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
     const sort = url.searchParams.get('sort') ?? 'roll_asc';
     const page = Math.max(1, Number(url.searchParams.get('page') ?? 1) || 1);
@@ -147,9 +151,9 @@ export async function handleStudentRoutes(
        FROM students s
        JOIN users u ON u.id = s.user_id
        LEFT JOIN student_contact_details sc ON sc.student_id = s.id
-       WHERE u.is_active = 1 AND s.semester = ?`
+       WHERE u.is_active = 1 AND (? IS NULL OR s.semester = ?)`
     )
-      .bind(year)
+      .bind(semesterFilter, semesterFilter)
       .all<StudentRow>();
 
     let list = rows.results.map(mapStudent);

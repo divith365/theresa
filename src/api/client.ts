@@ -346,7 +346,7 @@ export const api = {
 
   // Students
   getStudents: (params?: {
-    year?: number;
+    year?: number | 'ALL';
     q?: string;
     sort?: 'roll_asc' | 'roll_desc' | 'name_asc' | 'name_desc';
     page?: number;
@@ -354,7 +354,7 @@ export const api = {
   }): Promise<PaginatedResult<StudentRecord>> => {
     if (USE_MOCK) return runMock(() => mock.apiGetStudents(params));
     const qs = new URLSearchParams();
-    if (params?.year) qs.set('year', String(params.year));
+    if (params?.year && params.year !== 'ALL') qs.set('year', String(params.year));
     if (params?.q) qs.set('q', params.q);
     if (params?.sort) qs.set('sort', params.sort);
     if (params?.page) qs.set('page', String(params.page));

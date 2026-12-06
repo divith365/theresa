@@ -1113,7 +1113,7 @@ function attachMockAdminFeeSummaries(
 }
 
 export async function apiGetStudents(params?: {
-  year?: number;
+  year?: number | 'ALL';
   q?: string;
   sort?: 'roll_asc' | 'roll_desc' | 'name_asc' | 'name_desc';
   page?: number;
@@ -1126,7 +1126,7 @@ export async function apiGetStudents(params?: {
   const page = Math.max(1, params?.page ?? 1);
   const pageSize = params?.pageSize ?? 25;
 
-  let list = db.students.filter((s) => s.isActive && (s.semester ?? 1) === year);
+  let list = db.students.filter((s) => s.isActive && (year === 'ALL' || (s.semester ?? 1) === year));
 
   if (q) {
     list = list.filter(

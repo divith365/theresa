@@ -221,7 +221,7 @@ export async function exportStudentsToExcel(
     year: number;
     status: string;
   }>,
-  year: number
+  year: number | 'ALL'
 ) {
   const XLSX = await getXlsx();
   const headers = [
@@ -265,8 +265,10 @@ export async function exportStudentsToExcel(
     { wch: 14 },
   ];
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, `Students Semester ${year}`);
-  XLSX.writeFile(wb, `st_theresa_students_semester${year}.xlsx`, { bookType: 'xlsx' });
+  const scope = year === 'ALL' ? 'All Semesters' : `Semester ${year}`;
+  const filenameScope = year === 'ALL' ? 'all_semesters' : `semester${year}`;
+  XLSX.utils.book_append_sheet(wb, ws, `Students ${scope}`);
+  XLSX.writeFile(wb, `st_theresa_students_${filenameScope}.xlsx`, { bookType: 'xlsx' });
 }
 
 export async function exportMarksGridToExcel(params: {

@@ -56,7 +56,9 @@ export function FeePassbook({ entries, student, admin = false }: {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" loading={downloading === 'pdf'} disabled={downloading !== null}
-            leftIcon={<Download className="h-4 w-4" />} onClick={() => void exportPassbook('pdf')}>Download Passbook PDF</Button>
+            leftIcon={<Download className="h-4 w-4" />} onClick={() => void exportPassbook('pdf')}>
+            <span className="sm:hidden">Passbook</span><span className="hidden sm:inline">Download Passbook PDF</span>
+          </Button>
           {admin && <Button size="sm" variant="outline" loading={downloading === 'excel'} disabled={downloading !== null}
             onClick={() => void exportPassbook('excel')}>Download Passbook Excel</Button>}
         </div>
