@@ -134,15 +134,24 @@ async function postAdvanceTransfers(db: D1Database, adminId: string, input: {
 export async function handleAdminPassbooks(request: Request, env: Env, adminId: string) {
   const db = env.DB;
   if (request.method === 'GET') {
-    const studentId = new URL(request.url).searchParams.get('studentId');
+    const url = new URL(request.url);
+    const studentId = url.searchParams.get('studentId');
     if (studentId) {
       const student = await db.prepare(`SELECT ${STUDENT_FIELDS} FROM students s LEFT JOIN users u ON u.id = s.user_id WHERE s.id = ?`)
         .bind(studentId).first<PassbookStudent>();
       if (!student) throw new HttpError(404, 'Student not found.');
       return json({ student, entries: await getPassbook(db, studentId) }, 200, { 'Cache-Control': 'no-store' });
     }
-    const { results } = await db.prepare(`SELECT ${STUDENT_FIELDS} ${ACTIVE_STUDENTS} ORDER BY s.semester, s.roll_number`)
-      .all<PassbookStudent>();
+    const semesterParam = url.searchParams.get('semester') ?? 'ALL';
+    const semester = semesterParam === 'ALL' ? null : Number(semesterParam);
+    const { activeSemesters } = await getAppModuleSettings(db);
+    if (semester !== null && (!Number.isInteger(semester) || !activeSemesters.includes(semester))) {
+      throw new HttpError(400, 'Choose an enabled semester.');
+    }
+    const { results } = await db.prepare(`SELECT ${STUDENT_FIELDS} ${ACTIVE_STUDENTS}
+      WHERE s.semester IN (SELECT value FROM json_each(?)) AND (? IS NULL OR s.semester = ?)
+      ORDER BY s.semester, s.roll_number`)
+      .bind(JSON.stringify(activeSemesters), semester, semester).all<PassbookStudent>();
     return json(results, 200, { 'Cache-Control': 'no-store' });
   }
 

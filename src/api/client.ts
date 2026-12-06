@@ -1120,7 +1120,10 @@ export const api = {
       ? runMock(() => mock.apiDeleteMyFeeReceipt(id))
       : http<void>(`/api/v1/me/fees/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  getPassbookRoster: (): Promise<PassbookStudent[]> => USE_MOCK ? runMock(mock.apiGetPassbookRoster) : http('/api/v1/admin/passbooks'),
+  getPassbookRoster: (semester: number | 'ALL' = 'ALL'): Promise<PassbookStudent[]> => {
+    const params = new URLSearchParams({ semester: String(semester) });
+    return USE_MOCK ? runMock(() => mock.apiGetPassbookRoster(semester)) : http(`/api/v1/admin/passbooks?${params}`);
+  },
 
   getStudentPassbook: (studentId: string): Promise<StudentPassbook> =>
     USE_MOCK ? runMock(() => mock.apiGetStudentPassbook(studentId)) : http(`/api/v1/admin/passbooks?studentId=${encodeURIComponent(studentId)}`),
@@ -1131,15 +1134,16 @@ export const api = {
   postPassbookEntries: (posting: PassbookPosting): Promise<{ posted: number; selected: number }> =>
     USE_MOCK ? runMock(() => mock.apiPostPassbookEntries(posting)) : http('/api/v1/admin/passbooks', { method: 'POST', body: JSON.stringify(posting) }),
 
-  getPassbookPayments: (): Promise<(StudentFeeReceipt & { studentName: string; rollNumber: string; registrationNumber: string | null; phone: string })[]> =>
-    USE_MOCK ? runMock(mock.apiGetPassbookPayments) : http('/api/v1/admin/passbooks/payments'),
+  getPassbookPayments: (semester: number | 'ALL'): Promise<(StudentFeeReceipt & { studentName: string; rollNumber: string; semester: number; registrationNumber: string | null; phone: string })[]> =>
+    USE_MOCK ? runMock(() => mock.apiGetPassbookPayments(semester))
+      : http(`/api/v1/admin/passbooks/payments?semester=${semester}`),
 
-  getApprovedFeeReceipts: (query: string): Promise<Array<StudentFeeReceipt & {
-    studentName: string; rollNumber: string; registrationNumber: string | null; phone: string;
+  getApprovedFeeReceipts: (query: string, semester: number | 'ALL'): Promise<Array<StudentFeeReceipt & {
+    studentName: string; rollNumber: string; semester: number; registrationNumber: string | null; phone: string;
     semesterAtSubmission: number | null;
   }>> => {
-    const params = new URLSearchParams({ q: query });
-    return USE_MOCK ? runMock(() => mock.apiGetApprovedFeeReceipts(query))
+    const params = new URLSearchParams({ q: query, semester: String(semester) });
+    return USE_MOCK ? runMock(() => mock.apiGetApprovedFeeReceipts(query, semester))
       : http(`/api/v1/admin/passbooks/receipt-history?${params}`);
   },
 

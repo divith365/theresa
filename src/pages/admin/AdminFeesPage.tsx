@@ -28,8 +28,9 @@ export function AdminFeesPage() {
   const [paymentSearch, setPaymentSearch] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [historyQuery, setHistoryQuery] = useState('');
+  const [studentSemesterFilter, setStudentSemesterFilter] = useState<number | 'ALL' | 'CHOOSE'>('CHOOSE');
   const [postingSearch, setPostingSearch] = useState('');
-  const [postingSemester, setPostingSemester] = useState<number | 'ALL'>('ALL');
+  const [postingSemester, setPostingSemester] = useState<number | 'ALL' | 'CHOOSE'>('CHOOSE');
   const [selected, setSelected] = useState<string[]>([]);
   const [account, setAccount] = useState<FeeAccount>('COLLEGE');
   const [targetAccount, setTargetAccount] = useState<FeeAccount>('ACCOMMODATION');
@@ -52,11 +53,18 @@ export function AdminFeesPage() {
   const client = useQueryClient();
   const { showToast } = useToast();
   const modules = useModuleSettings();
-  const payments = useQuery({ queryKey: ['fees', 'passbook-payments'], queryFn: api.getPassbookPayments, enabled: tab === 'payments' });
-  const receiptHistory = useQuery({ queryKey: ['fees', 'approved-receipt-history', historyQuery],
-    queryFn: () => api.getApprovedFeeReceipts(historyQuery), enabled: tab === 'history' });
+  const enabledSemesters = modules.data?.activeSemesters ?? [];
+  const payments = useQuery({ queryKey: ['fees', 'passbook-payments', studentSemesterFilter],
+    queryFn: () => api.getPassbookPayments(studentSemesterFilter === 'CHOOSE' ? 'ALL' : studentSemesterFilter),
+    enabled: tab === 'payments' && studentSemesterFilter !== 'CHOOSE' });
+  const receiptHistory = useQuery({ queryKey: ['fees', 'approved-receipt-history', historyQuery, studentSemesterFilter],
+    queryFn: () => api.getApprovedFeeReceipts(historyQuery, studentSemesterFilter === 'CHOOSE' ? 'ALL' : studentSemesterFilter),
+    enabled: tab === 'history' && studentSemesterFilter !== 'CHOOSE' });
   const showRoster = tab === 'post' || tab === 'passbook';
-  const roster = useQuery({ queryKey: ['fees', 'passbook-roster'], queryFn: api.getPassbookRoster, enabled: showRoster });
+  const rosterSemester = tab === 'post' ? postingSemester : studentSemesterFilter;
+  const roster = useQuery({ queryKey: ['fees', 'passbook-roster', rosterSemester],
+    queryFn: () => api.getPassbookRoster(rosterSemester === 'CHOOSE' ? 'ALL' : rosterSemester),
+    enabled: showRoster && rosterSemester !== 'CHOOSE' });
   const passbook = useQuery({ queryKey: ['fees', 'passbook', studentId], queryFn: () => api.getStudentPassbook(studentId),
     enabled: tab === 'passbook' && Boolean(studentId) });
   const reviewPassbook = useQuery({
@@ -67,20 +75,22 @@ export function AdminFeesPage() {
   const students = roster.data ?? [];
   const q = search.trim().toLowerCase();
   const paymentQuery = paymentSearch.trim().toLowerCase();
+  const searchableStudents = students.filter((student) => enabledSemesters.includes(student.semester));
   const visiblePayments = (payments.data ?? []).filter((item) => [
     item.studentName, item.rollNumber, item.registrationNumber ?? '', item.phone,
     item.account ? FEE_ACCOUNT_LABELS[item.account] : 'hostel',
     item.officialReceiptNumber ? `receipt ${item.officialReceiptNumber}` : '',
-  ].some((value) => value.toLowerCase().includes(paymentQuery)));
-  const enabledSemesters = modules.data?.activeSemesters ?? [];
+  ].some((value) => value.toLowerCase().includes(paymentQuery)) &&
+    (studentSemesterFilter === 'ALL' || (typeof studentSemesterFilter === 'number' && item.semester === studentSemesterFilter)));
   useEffect(() => {
-    if (modules.isSuccess && postingSemester !== 'ALL' && !enabledSemesters.includes(postingSemester)) {
-      setPostingSemester('ALL');
+    if (modules.isSuccess && typeof postingSemester === 'number' && !enabledSemesters.includes(postingSemester)) {
+      setPostingSemester('CHOOSE');
       setSelected([]);
     }
   }, [modules.isSuccess, enabledSemesters, postingSemester]);
-  const matches = students.filter((student) => matchesStudentSearch(student, q));
-  const cohort = students.filter((student) => postingSemester === 'ALL'
+  const matches = searchableStudents.filter((student) => matchesStudentSearch(student, q) &&
+    (studentSemesterFilter === 'ALL' || (typeof studentSemesterFilter === 'number' && student.semester === studentSemesterFilter)));
+  const cohort = students.filter((student) => postingSemester === 'CHOOSE' ? false : postingSemester === 'ALL'
     ? enabledSemesters.includes(student.semester)
     : student.semester === postingSemester && enabledSemesters.includes(student.semester));
   const postingQuery = postingSearch.trim().toLowerCase();
@@ -124,6 +134,21 @@ export function AdminFeesPage() {
     return () => window.clearTimeout(timer);
   }, [historySearch]);
 
+  useEffect(() => {
+    if (modules.isSuccess && typeof studentSemesterFilter === 'number' && !enabledSemesters.includes(studentSemesterFilter)) {
+      setStudentSemesterFilter('CHOOSE');
+    }
+  }, [modules.isSuccess, enabledSemesters, studentSemesterFilter]);
+
+  function renderStudentSemesterFilter() {
+    return <Select label="Semester" value={studentSemesterFilter} onChange={(event) =>
+      setStudentSemesterFilter(event.target.value === 'CHOOSE' ? 'CHOOSE' : event.target.value === 'ALL' ? 'ALL' : Number(event.target.value))}>
+      <option value="CHOOSE">Choose semester</option>
+      <option value="ALL">All enabled semesters</option>
+      {enabledSemesters.map((semester) => <option key={semester} value={semester}>Semester {semester}</option>)}
+    </Select>;
+  }
+
   function changeAccount(next: FeeAccount) {
     setAccount(next);
     if (next === targetAccount) setTargetAccount(FEE_ACCOUNTS.find((value) => value !== next)!);
@@ -137,7 +162,7 @@ export function AdminFeesPage() {
     setPosting({
       operationId: crypto.randomUUID(), account, kind, amount, reason: reason.trim(), period,
       ...(kind === 'TRANSFER' ? { targetAccount } : {}),
-      semester: postingSemester === 'ALL' ? undefined : postingSemester,
+      semester: typeof postingSemester === 'number' ? postingSemester : undefined,
       studentIds: activeSelection,
     });
   }
@@ -209,9 +234,13 @@ export function AdminFeesPage() {
         </div>
         {tab === 'payments' && (
           <section className="space-y-3">
-            <Input label="Find student payments" placeholder="Student name, roll no., reg no., or phone"
-              value={paymentSearch} onChange={(event) => setPaymentSearch(event.target.value)} />
-            {payments.isPending && <LoadingSkeleton />}
+            <div className="grid grid-cols-2 gap-2 sm:gap-3">
+              <Input label="Find student payments" placeholder="Name, roll no., reg no., or phone"
+                value={paymentSearch} onChange={(event) => setPaymentSearch(event.target.value)} />
+              {renderStudentSemesterFilter()}
+            </div>
+            {studentSemesterFilter === 'CHOOSE' && <p className="text-sm text-slate-600">Choose an enabled semester to load payment submissions.</p>}
+            {payments.isPending && studentSemesterFilter !== 'CHOOSE' && <LoadingSkeleton />}
             {payments.isError && <ErrorBanner message="Could not load payments." onRetry={() => void payments.refetch()} />}
             {payments.data?.length === 0 && <p className="text-sm text-slate-600">No payments awaiting review or assignment.</p>}
             {payments.data && payments.data.length > 0 && !visiblePayments.length && <p className="text-sm text-slate-600">No payments match that student search.</p>}
@@ -229,9 +258,13 @@ export function AdminFeesPage() {
         )}
         {tab === 'history' && (
           <section className="space-y-3">
-            <Input label="Find approved receipts by student" placeholder="Student name, roll no., reg no., or phone"
-              value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} />
-            {receiptHistory.isPending && <LoadingSkeleton />}
+            <div className="grid grid-cols-2 gap-2 sm:gap-3">
+              <Input label="Find approved receipts" placeholder="Name, roll no., reg no., or phone"
+                value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} />
+              {renderStudentSemesterFilter()}
+            </div>
+            {studentSemesterFilter === 'CHOOSE' && <p className="text-sm text-slate-600">Choose an enabled semester to load approved receipts.</p>}
+            {receiptHistory.isPending && studentSemesterFilter !== 'CHOOSE' && <LoadingSkeleton />}
             {receiptHistory.isError && <ErrorBanner message="Could not load approved receipt history." onRetry={() => void receiptHistory.refetch()} />}
             {receiptHistory.isSuccess && !receiptHistory.data.length && <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
               {historyQuery ? 'No approved receipts match this student search.' : 'No approved receipts yet.'}
@@ -264,12 +297,16 @@ export function AdminFeesPage() {
           </section>
         )}
         {showRoster && roster.isError && <ErrorBanner message="Could not load the student list." onRetry={() => void roster.refetch()} />}
-        {showRoster && roster.isPending && <LoadingSkeleton />}
-        {tab === 'passbook' && roster.isSuccess && <Input label="Find students" placeholder="Name, roll no., reg no., or phone" value={search} onChange={(event) => setSearch(event.target.value)} />}
+        {showRoster && roster.isPending && rosterSemester !== 'CHOOSE' && <LoadingSkeleton />}
+        {tab === 'passbook' && <div className="grid grid-cols-2 gap-2 sm:gap-3">
+          <Input label="Find students" placeholder="Name, roll no., reg no., or phone" value={search} onChange={(event) => setSearch(event.target.value)} />
+          {renderStudentSemesterFilter()}
+        </div>}
         {tab === 'reports' && <PassbookReports onOpenStudent={(id) => { setSearch(''); setStudentId(id); setTab('passbook'); }} />}
         {tab === 'passbook' && (
           <section className="space-y-3">
-            {roster.isSuccess && q && <div className="overflow-hidden rounded-xl border border-slate-200 bg-white" aria-live="polite">
+            {studentSemesterFilter === 'CHOOSE' && <p className="text-sm text-slate-600">Choose an enabled semester to load students.</p>}
+            {roster.isSuccess && (q || typeof studentSemesterFilter === 'number') && <div className="overflow-hidden rounded-xl border border-slate-200 bg-white" aria-live="polite">
               <p className="border-b border-slate-100 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
                 {matches.length} matching {matches.length === 1 ? 'student' : 'students'}
               </p>
@@ -291,7 +328,7 @@ export function AdminFeesPage() {
             {passbook.data && <FeePassbook key={studentId} entries={passbook.data.entries} student={passbook.data.student} admin />}
           </section>
         )}
-        {tab === 'post' && roster.isSuccess && (
+        {tab === 'post' && modules.isSuccess && (
           <form onSubmit={preparePosting} className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
             {modules.data && !modules.data.studentFeeEnabled && (
               <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
@@ -337,10 +374,12 @@ export function AdminFeesPage() {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <Select label="Semester" value={postingSemester} onChange={(event) => {
-                setPostingSemester(event.target.value === 'ALL' ? 'ALL' : Number(event.target.value));
+                const value = event.target.value;
+                setPostingSemester(value === 'CHOOSE' ? 'CHOOSE' : value === 'ALL' ? 'ALL' : Number(value));
                 setSelected([]);
                 setPostingSearch('');
               }}>
+                <option value="CHOOSE">Choose semester</option>
                 <option value="ALL">All enabled semesters</option>
                 {enabledSemesters.map((semester) =>
                   <option key={semester} value={semester}>Semester {semester}</option>)}
@@ -350,20 +389,21 @@ export function AdminFeesPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" size="sm" variant="outline" disabled={!visibleCohort.length}
                 onClick={() => setSelected((current) => [...new Set([...current, ...visibleCohort.map((student) => student.id)])])}>
-                {postingQuery ? 'Select matching students' : postingSemester === 'ALL'
+                {postingSemester === 'CHOOSE' ? 'Choose semester first' : postingQuery ? 'Select matching students' : postingSemester === 'ALL'
                   ? 'Select all students in enabled semesters' : `Select all in Semester ${postingSemester}`}
               </Button>
               <Button type="button" size="sm" variant="outline" disabled={!selected.length}
                 onClick={() => setSelected([])}>Clear selection</Button>
               <span className="text-sm">{activeSelection.length} selected</span>
             </div>
+            {postingSemester === 'CHOOSE' && <p className="text-sm text-slate-600">Choose an enabled semester to load students.</p>}
             <div className="max-h-60 divide-y divide-slate-100 overflow-auto rounded-lg border border-slate-200">
               {visibleCohort.map((student) => <label key={student.id} className="flex items-center gap-2 p-2 text-sm">
                 <input type="checkbox" checked={selectedIds.has(student.id)} onChange={(event) =>
                   setSelected(event.target.checked ? [...selected, student.id] : selected.filter((id) => id !== student.id))} />
                 {student.rollNumber} · {student.name} · Sem {student.semester}
               </label>)}
-              {!visibleCohort.length && <p className="p-2 text-sm text-slate-600">
+              {!visibleCohort.length && postingSemester !== 'CHOOSE' && <p className="p-2 text-sm text-slate-600">
                 {postingQuery ? 'No students match your search.' : 'No active students in this selection.'}
               </p>}
             </div>

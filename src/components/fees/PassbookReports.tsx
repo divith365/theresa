@@ -18,6 +18,7 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
   const [outstandingAccount, setOutstandingAccount] = useState<FeeAccount | 'ALL'>('ALL');
   const [noDueScope, setNoDueScope] = useState<PassbookReportScope>('ALL');
   const [noDueAccount, setNoDueAccount] = useState<FeeAccount | 'ALL'>('ALL');
+  const [expandedSemester, setExpandedSemester] = useState<number | null>(null);
   const [downloading, setDownloading] = useState<'pdf' | 'excel' | null>(null);
   const { showToast } = useToast();
   const moduleSettings = useModuleSettings();
@@ -28,6 +29,7 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
     if (outstandingScope !== 'ALL' && !enabledSemesters.includes(outstandingScope)) setOutstandingScope('ALL');
     if (noDueScope !== 'ALL' && !enabledSemesters.includes(noDueScope)) setNoDueScope('ALL');
   }, [moduleSettings.isSuccess, enabledSemesters, scope, outstandingScope, noDueScope]);
+  useEffect(() => setExpandedSemester(null), [scope]);
   const query = useQuery({
     queryKey: ['fees', 'passbook-report', scope, enabledSemesters],
     queryFn: () => api.getPassbookReport(scope),
@@ -260,17 +262,32 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
             </div>;
           })}
         </div>
-        {report.semesters.map(([semester, group]) => (
-          <details key={semester} open={scope !== 'ALL'} className="rounded-xl border border-slate-200 bg-white">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Semester {semester} · {group.count} students</summary>
-            <div className="border-t border-slate-200 px-4 py-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {report.semesters.map(([semester, group]) => (
+            <button key={semester} type="button" aria-expanded={expandedSemester === semester}
+              onClick={() => setExpandedSemester((current) => current === semester ? null : semester)}
+              className={`min-h-11 rounded-xl border px-3 py-2 text-left text-sm font-semibold transition-colors ${expandedSemester === semester
+                ? 'border-teal-700 bg-teal-700 text-white' : 'border-slate-200 bg-white text-slate-800 hover:border-teal-600 hover:bg-teal-50'}`}>
+              Semester {semester} · {group.count} {group.count === 1 ? 'student' : 'students'}
+            </button>
+          ))}
+        </div>
+        {expandedSemester !== null && (() => {
+          const group = report.semesters.find(([semester]) => semester === expandedSemester)?.[1];
+          if (!group) return null;
+          return <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+              <h3 className="text-sm font-semibold">Semester {expandedSemester} · {group.count} {group.count === 1 ? 'student' : 'students'}</h3>
+              <Button size="sm" variant="outline" onClick={() => setExpandedSemester(null)}>Collapse</Button>
+            </div>
+            <div className="border-y border-slate-200 px-4 py-2">
               {FEE_ACCOUNTS.map((account) => <p key={account} className="py-1 text-sm">
                 <strong style={{ color: FEE_ACCOUNT_COLOURS[account].accent }}>{FEE_ACCOUNT_LABELS[account]}</strong>
                 {' · '}{money(group.totals[account].due)} due · {money(group.totals[account].advance)} advance
               </p>)}
             </div>
-            <ul className="divide-y divide-slate-200 border-t border-slate-200">
-              {report.students.filter(({ student }) => student.semester === semester).map(({ student, accounts }) =>
+            <ul className="divide-y divide-slate-200">
+              {report.students.filter(({ student }) => student.semester === expandedSemester).map(({ student, accounts }) =>
                 <li key={student.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
                   <div>
                     <p className="font-medium">{student.rollNumber} · {student.name}</p>
@@ -283,8 +300,8 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
                   <Button size="sm" variant="outline" onClick={() => onOpenStudent(student.id)}>Open Passbook</Button>
                 </li>)}
             </ul>
-          </details>
-        ))}
+          </div>;
+        })()}
       </>}
     </section>
   );

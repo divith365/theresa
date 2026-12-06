@@ -3961,9 +3961,12 @@ export async function apiDeleteMyFeeReceipt(id: string): Promise<void> {
   localStorage.setItem(MOCK_FEE_RECEIPTS_KEY, JSON.stringify(list.filter((r) => r.id !== id)));
 }
 
-export async function apiGetPassbookRoster() {
+export async function apiGetPassbookRoster(semester: number | 'ALL' = 'ALL') {
   const { db } = requireMockFeeAccess('ADMIN');
-  return db.students.filter((student) => student.isActive)
+  const activeSemesters = loadMockModuleSettings().activeSemesters;
+  if (semester !== 'ALL' && !activeSemesters.includes(semester)) throw new ApiError(400, 'Choose an enabled semester.');
+  return db.students.filter((student) => student.isActive && activeSemesters.includes(student.semester ?? 1) &&
+    (semester === 'ALL' || (student.semester ?? 1) === semester))
     .map(({ id, name, rollNumber, registrationNumber, semester, userId }) => ({ id, name, rollNumber, registrationNumber,
       phone: db.users.find((user) => user.id === userId)?.phone ?? null, semester: semester ?? 1 }));
 }
@@ -3986,28 +3989,34 @@ export async function apiGetPassbookReport(semester: PassbookReportScope) {
     .map((student) => ({ student, entries: mockPassbookEntries(student.id) }));
 }
 
-export async function apiGetPassbookPayments() {
+export async function apiGetPassbookPayments(semester: number | 'ALL') {
   const { db } = requireMockFeeAccess('ADMIN');
+  const activeSemesters = loadMockModuleSettings().activeSemesters;
+  if (semester !== 'ALL' && !activeSemesters.includes(semester)) throw new ApiError(400, 'Choose an enabled semester.');
   return loadMockFeeReceipts().flatMap((receipt) => {
     const student = db.students.find((item) => item.id === receipt.studentId);
-    if (!student || (receipt.status !== 'PENDING' && !(receipt.status === 'RECEIVED' && !receipt.account && !receipt.hostelAllocations?.length))) return [];
+    if (!student || !activeSemesters.includes(student.semester ?? 1) ||
+      (semester !== 'ALL' && (student.semester ?? 1) !== semester) ||
+      (receipt.status !== 'PENDING' && !(receipt.status === 'RECEIVED' && !receipt.account && !receipt.hostelAllocations?.length))) return [];
     const user = db.users.find((item) => item.id === student.userId);
     return [{ ...receipt, studentName: student.name, rollNumber: student.rollNumber,
-      registrationNumber: student.registrationNumber ?? null, phone: user?.phone ?? '' }];
+      semester: student.semester ?? 1, registrationNumber: student.registrationNumber ?? null, phone: user?.phone ?? '' }];
   }).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
-export async function apiGetApprovedFeeReceipts(query: string) {
+export async function apiGetApprovedFeeReceipts(query: string, semester: number | 'ALL') {
   const { db } = requireMockFeeAccess('ADMIN');
   const term = query.trim().toLowerCase();
+  const activeSemesters = loadMockModuleSettings().activeSemesters;
   return loadMockFeeReceipts().flatMap((receipt) => {
     if (receipt.status !== 'RECEIVED' || !receipt.officialReceiptNumber) return [];
     const student = db.students.find((item) => item.id === receipt.studentId);
     const user = student && db.users.find((item) => item.id === student.userId);
-    if (!student || !user) return [];
+    if (!student || !user || !activeSemesters.includes(student.semester ?? 1) ||
+      (semester !== 'ALL' && (student.semester ?? 1) !== semester)) return [];
     const row = { ...receipt, studentName: student.name, rollNumber: student.rollNumber,
       registrationNumber: student.registrationNumber ?? null, phone: user.phone,
-      semesterAtSubmission: receipt.semesterAtSubmission ?? student.semester ?? null };
+      semester: student.semester ?? 1, semesterAtSubmission: receipt.semesterAtSubmission ?? student.semester ?? null };
     if (term && ![row.studentName, row.rollNumber, row.registrationNumber ?? '', row.phone]
       .some((value) => value.toLowerCase().includes(term))) return [];
     return [row];
