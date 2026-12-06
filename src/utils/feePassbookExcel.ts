@@ -1,6 +1,6 @@
 import type { WorkBook, WorkSheet } from 'xlsx';
 import {
-  FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, passbookEntryLabel, formatPassbookPeriod, passbookRows, type FeeAccount,
+  FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, passbookBalance, passbookEntryLabel, formatPassbookPeriod, passbookRows, type FeeAccount,
   type PassbookEntry, type PassbookOutstandingRow, type PassbookReportScope, type StudentPassbook,
 } from '../../shared/feePassbook';
 import { summarizePassbooks, type AccountTotals } from '../../shared/passbookReport';
@@ -128,4 +128,39 @@ export async function downloadPassbookOutstandingExcel(
   const accountLabel = account === 'ALL' ? 'All-Accounts' : FEE_ACCOUNT_LABELS[account].replace(/\s+/g, '-');
   const semesterLabel = scope === 'ALL' ? 'All-Enabled-Semesters' : `Semester-${scope}`;
   writeFile(await createPassbookOutstandingWorkbook(rows, scope, account), `Outstanding-Fees-${semesterLabel}-${accountLabel}.xlsx`);
+}
+
+export async function createPassbookNoDuesWorkbook(
+  passbooks: StudentPassbook[], scope: PassbookReportScope, account: FeeAccount | 'ALL',
+): Promise<WorkBook> {
+  const { utils } = await import('xlsx');
+  const selectedAccounts = account === 'ALL' ? FEE_ACCOUNTS : [account];
+  const accountLabel = account === 'ALL' ? 'All three accounts' : FEE_ACCOUNT_LABELS[account];
+  const semesterLabel = scope === 'ALL' ? 'All enabled semesters' : `Semester ${scope}`;
+  const accountStatus = (entries: PassbookEntry[], selected: FeeAccount) => {
+    const balance = passbookBalance(entries, selected);
+    return balance < 0 ? `Advance INR ${(Math.abs(balance) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}` : 'Cleared';
+  };
+  const headers = ['Semester', 'Reg No.', 'Roll No.', 'Student', ...selectedAccounts.map((value) => FEE_ACCOUNT_LABELS[value])];
+  const sheet = utils.aoa_to_sheet([
+    ['Students With No Dues', accountLabel, semesterLabel, formatDateDMY(getISTDateKey(new Date().toISOString()))],
+    [`${passbooks.length} students with no positive balance due in the selected account(s).`],
+    headers,
+    ...passbooks.map(({ student, entries }) => [student.semester, student.registrationNumber ?? '', student.rollNumber,
+      student.name, ...selectedAccounts.map((selected) => accountStatus(entries, selected))]),
+  ]);
+  sheet['!cols'] = [12, 18, 16, 30, ...selectedAccounts.map(() => 26)].map((wch) => ({ wch }));
+  applyTable(utils, sheet, 2, passbooks.length, [], headers.length);
+  const book = utils.book_new();
+  utils.book_append_sheet(book, sheet, 'No Dues');
+  return book;
+}
+
+export async function downloadPassbookNoDuesExcel(
+  passbooks: StudentPassbook[], scope: PassbookReportScope, account: FeeAccount | 'ALL',
+) {
+  const { writeFile } = await import('xlsx');
+  const accountLabel = account === 'ALL' ? 'All-Accounts' : FEE_ACCOUNT_LABELS[account].replace(/\s+/g, '-');
+  const semesterLabel = scope === 'ALL' ? 'All-Enabled-Semesters' : `Semester-${scope}`;
+  writeFile(await createPassbookNoDuesWorkbook(passbooks, scope, account), `No-Dues-Students-${semesterLabel}-${accountLabel}.xlsx`);
 }

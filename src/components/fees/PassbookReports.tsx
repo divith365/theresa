@@ -16,6 +16,8 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
   const [scope, setScope] = useState<PassbookReportScope>('ALL');
   const [outstandingScope, setOutstandingScope] = useState<PassbookReportScope>('ALL');
   const [outstandingAccount, setOutstandingAccount] = useState<FeeAccount | 'ALL'>('ALL');
+  const [noDueScope, setNoDueScope] = useState<PassbookReportScope>('ALL');
+  const [noDueAccount, setNoDueAccount] = useState<FeeAccount | 'ALL'>('ALL');
   const [downloading, setDownloading] = useState<'pdf' | 'excel' | null>(null);
   const { showToast } = useToast();
   const moduleSettings = useModuleSettings();
@@ -24,7 +26,8 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
     if (!moduleSettings.isSuccess) return;
     if (scope !== 'ALL' && !enabledSemesters.includes(scope)) setScope('ALL');
     if (outstandingScope !== 'ALL' && !enabledSemesters.includes(outstandingScope)) setOutstandingScope('ALL');
-  }, [moduleSettings.isSuccess, enabledSemesters, scope, outstandingScope]);
+    if (noDueScope !== 'ALL' && !enabledSemesters.includes(noDueScope)) setNoDueScope('ALL');
+  }, [moduleSettings.isSuccess, enabledSemesters, scope, outstandingScope, noDueScope]);
   const query = useQuery({
     queryKey: ['fees', 'passbook-report', scope, enabledSemesters],
     queryFn: () => api.getPassbookReport(scope),
@@ -37,12 +40,21 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
     enabled: moduleSettings.isSuccess,
   });
   const outstandingReport = useMemo(() => outstandingQuery.data ? summarizePassbooks(outstandingQuery.data) : null, [outstandingQuery.data]);
+  const noDueQuery = useQuery({
+    queryKey: ['fees', 'passbook-no-dues', noDueScope, enabledSemesters],
+    queryFn: () => api.getPassbookReport(noDueScope),
+    enabled: moduleSettings.isSuccess,
+  });
+  const noDueReport = useMemo(() => noDueQuery.data ? summarizePassbooks(noDueQuery.data) : null, [noDueQuery.data]);
   const outstandingRows = useMemo<PassbookOutstandingRow[]>(() => outstandingReport?.students.flatMap(({ student, accounts }) =>
     FEE_ACCOUNTS.filter((account) => (outstandingAccount === 'ALL' || outstandingAccount === account) && accounts[account].due > 0)
       .map((account) => ({ student, account, duePaise: accounts[account].due }))) ?? [], [outstandingReport, outstandingAccount]);
-  const noDueStudents = useMemo(() => outstandingReport?.students.filter(({ accounts }) =>
-    FEE_ACCOUNTS.filter((account) => outstandingAccount === 'ALL' || outstandingAccount === account)
-      .every((account) => accounts[account].due === 0)) ?? [], [outstandingReport, outstandingAccount]);
+  const noDueStudents = useMemo(() => noDueReport?.students.filter(({ accounts }) =>
+    FEE_ACCOUNTS.filter((account) => noDueAccount === 'ALL' || noDueAccount === account)
+      .every((account) => accounts[account].due === 0)) ?? [], [noDueReport, noDueAccount]);
+  const noDueStudentIds = useMemo(() => new Set(noDueStudents.map(({ student }) => student.id)), [noDueStudents]);
+  const noDuePassbooks = useMemo(() => noDueQuery.data?.filter(({ student }) => noDueStudentIds.has(student.id)) ?? [],
+    [noDueQuery.data, noDueStudentIds]);
   const money = (amount: number) => formatINR(amount / 100);
 
   async function download(format: 'excel' | 'pdf') {
@@ -81,22 +93,27 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
     }
   }
 
+  async function downloadNoDues(format: 'excel' | 'pdf') {
+    if (!noDuePassbooks.length || downloading) return;
+    setDownloading(format);
+    try {
+      if (format === 'excel') {
+        const { downloadPassbookNoDuesExcel } = await import('../../utils/feePassbookExcel');
+        await downloadPassbookNoDuesExcel(noDuePassbooks, noDueScope, noDueAccount);
+      } else {
+        const { downloadPassbookNoDuesPdf } = await import('../../utils/feeNoDuesPdf');
+        await downloadPassbookNoDuesPdf(noDuePassbooks, noDueScope, noDueAccount);
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not download the no-dues report.', 'error');
+    } finally {
+      setDownloading(null);
+    }
+  }
+
   return (
     <section className="space-y-4">
       {moduleSettings.isError && <ErrorBanner message="Could not load enabled semesters." onRetry={() => void moduleSettings.refetch()} />}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <Select label="Semester" value={scope} onChange={(event) => setScope(event.target.value === 'ALL' ? 'ALL' : Number(event.target.value))}>
-          <option value="ALL">All enabled semesters</option>
-          {enabledSemesters.map((semester) =>
-            <option key={semester} value={semester}>Semester {semester}</option>)}
-        </Select>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" disabled={!report?.students.length || !!downloading}
-            loading={downloading === 'excel'} onClick={() => void download('excel')}>Export Excel</Button>
-          <Button size="sm" variant="outline" disabled={!report?.students.length || !!downloading}
-            loading={downloading === 'pdf'} onClick={() => void download('pdf')}>Export PDF</Button>
-        </div>
-      </div>
       {query.isPending && <LoadingSkeleton />}
       {query.isError && <ErrorBanner message="Could not load the fee report." onRetry={() => void query.refetch()} />}
       <details className="group rounded-2xl border border-amber-200 bg-amber-50/40 p-3 sm:p-4" aria-label="Outstanding fee dues">
@@ -170,9 +187,30 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
           <span className="hidden shrink-0 text-xs font-semibold text-teal-700 group-open:inline">Collapse</span>
         </summary>
         <div className="mt-3 space-y-3">
-          {outstandingQuery.isPending && <LoadingSkeleton rows={2} />}
-          {outstandingQuery.isError && <ErrorBanner message="Could not load students with no dues." onRetry={() => void outstandingQuery.refetch()} />}
-          {outstandingReport && !outstandingQuery.isError && (noDueStudents.length ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Select label="Semester" value={noDueScope} onChange={(event) => setNoDueScope(event.target.value === 'ALL' ? 'ALL' : Number(event.target.value))}>
+              <option value="ALL">All enabled semesters</option>
+              {enabledSemesters.map((semester) => <option key={semester} value={semester}>Semester {semester}</option>)}
+            </Select>
+            <Select label="Fee account" value={noDueAccount} onChange={(event) => setNoDueAccount(event.target.value as FeeAccount | 'ALL')}>
+              <option value="ALL">All three accounts</option>
+              {FEE_ACCOUNTS.map((account) => <option key={account} value={account}>{FEE_ACCOUNT_LABELS[account]}</option>)}
+            </Select>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {noDueQuery.isPending ? <span className="text-sm text-slate-600">Loading balances...</span> : noDueReport && (
+              <p className="text-sm font-medium text-slate-700">{noDueStudents.length} students with no balance due · {noDueAccount === 'ALL' ? 'All three accounts' : FEE_ACCOUNT_LABELS[noDueAccount]}</p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" disabled={!noDuePassbooks.length || !!downloading}
+                loading={downloading === 'excel'} onClick={() => void downloadNoDues('excel')}>Export No-Dues Excel</Button>
+              <Button size="sm" variant="outline" disabled={!noDuePassbooks.length || !!downloading}
+                loading={downloading === 'pdf'} onClick={() => void downloadNoDues('pdf')}>Export No-Dues PDF</Button>
+            </div>
+          </div>
+          {noDueQuery.isPending && <LoadingSkeleton rows={2} />}
+          {noDueQuery.isError && <ErrorBanner message="Could not load students with no dues." onRetry={() => void noDueQuery.refetch()} />}
+          {noDueReport && !noDueQuery.isError && (noDueStudents.length ? (
             <div className="overflow-x-auto rounded-xl border border-emerald-200 bg-white">
               <table className="w-full min-w-[600px] text-left text-sm">
                 <thead className="bg-emerald-50 text-xs text-slate-600">
@@ -192,6 +230,18 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
           ) : <p className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-600">No students with cleared balances for these filters.</p>)}
         </div>
       </details>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <Select label="Semester" value={scope} onChange={(event) => setScope(event.target.value === 'ALL' ? 'ALL' : Number(event.target.value))}>
+          <option value="ALL">All enabled semesters</option>
+          {enabledSemesters.map((semester) => <option key={semester} value={semester}>Semester {semester}</option>)}
+        </Select>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" disabled={!report?.students.length || !!downloading}
+            loading={downloading === 'excel'} onClick={() => void download('excel')}>Export Excel</Button>
+          <Button size="sm" variant="outline" disabled={!report?.students.length || !!downloading}
+            loading={downloading === 'pdf'} onClick={() => void download('pdf')}>Export PDF</Button>
+        </div>
+      </div>
       {report && <>
         <p className="text-sm text-slate-600">{report.students.length} active {report.students.length === 1 ? 'student' : 'students'} · Current semester</p>
         <div className="grid gap-2 md:grid-cols-3">
