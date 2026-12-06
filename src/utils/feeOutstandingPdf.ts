@@ -14,7 +14,7 @@ export async function createPassbookOutstandingPdf(
   const muted = '#475569';
   const teal = '#115e59';
   const accountLabel = account === 'ALL' ? 'All fee accounts' : FEE_ACCOUNT_LABELS[account];
-  const semesterLabel = scope === 'ALL' ? 'All semesters' : `Semester ${scope}`;
+  const semesterLabel = scope === 'ALL' ? 'All enabled semesters' : `Semester ${scope}`;
   const totalDue = rows.reduce((sum, row) => sum + row.duePaise, 0) / 100;
   const text = (value: string, x: number, y: number, size = 9, colour = ink, bold = false, align: 'left' | 'right' = 'left') => {
     doc.setFont('helvetica', bold ? 'bold' : 'normal');
@@ -77,6 +77,6 @@ export async function downloadPassbookOutstandingPdf(
 ) {
   const pdf = await createPassbookOutstandingPdf(rows, scope, account);
   const accountLabel = account === 'ALL' ? 'All-Accounts' : FEE_ACCOUNT_LABELS[account].replace(/\s+/g, '-');
-  const semesterLabel = scope === 'ALL' ? 'All-Semesters' : `Semester-${scope}`;
+  const semesterLabel = scope === 'ALL' ? 'All-Enabled-Semesters' : `Semester-${scope}`;
   pdf.save(`Outstanding-Fees-${semesterLabel}-${accountLabel}.pdf`);
 }

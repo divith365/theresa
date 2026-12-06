@@ -36,6 +36,7 @@ export interface PassbookStudent {
   name: string;
   rollNumber: string;
   registrationNumber: string | null;
+  phone?: string | null;
   semester: number;
 }
 

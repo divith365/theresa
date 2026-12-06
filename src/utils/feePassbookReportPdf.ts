@@ -10,7 +10,7 @@ export async function createPassbookReportPdf(passbooks: StudentPassbook[], scop
   const [{ jsPDF }, trustworkMark] = await Promise.all([import('jspdf'), loadTrustworkMark()]);
   const doc = new jsPDF({ orientation: 'landscape', format: 'a4', compress: true });
   const report = summarizePassbooks(passbooks);
-  const title = scope === 'ALL' ? 'All semesters' : `Semester ${scope}`;
+  const title = scope === 'ALL' ? 'All enabled semesters' : `Semester ${scope}`;
   const margin = 14;
   const right = 283;
   const bottom = 182;
@@ -115,5 +115,5 @@ export async function createPassbookReportPdf(passbooks: StudentPassbook[], scop
 
 export async function downloadPassbookReportPdf(passbooks: StudentPassbook[], scope: PassbookReportScope) {
   const pdf = await createPassbookReportPdf(passbooks, scope);
-  pdf.save(`Fee-Passbooks-${scope === 'ALL' ? 'All-Semesters' : `Semester-${scope}`}.pdf`);
+  pdf.save(`Fee-Passbooks-${scope === 'ALL' ? 'All-Enabled-Semesters' : `Semester-${scope}`}.pdf`);
 }

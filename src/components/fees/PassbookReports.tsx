@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
+import { useModuleSettings } from '../../api/hooks';
 import { FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, type FeeAccount, type PassbookOutstandingRow, type PassbookReportScope } from '../../../shared/feePassbook';
 import { summarizePassbooks } from '../../../shared/passbookReport';
 import { useToast } from '../../context/ToastContext';
@@ -17,11 +18,23 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
   const [outstandingAccount, setOutstandingAccount] = useState<FeeAccount | 'ALL'>('ALL');
   const [downloading, setDownloading] = useState<'pdf' | 'excel' | null>(null);
   const { showToast } = useToast();
-  const query = useQuery({ queryKey: ['fees', 'passbook-report', scope], queryFn: () => api.getPassbookReport(scope) });
+  const moduleSettings = useModuleSettings();
+  const enabledSemesters = moduleSettings.data?.activeSemesters ?? [];
+  useEffect(() => {
+    if (!moduleSettings.isSuccess) return;
+    if (scope !== 'ALL' && !enabledSemesters.includes(scope)) setScope('ALL');
+    if (outstandingScope !== 'ALL' && !enabledSemesters.includes(outstandingScope)) setOutstandingScope('ALL');
+  }, [moduleSettings.isSuccess, enabledSemesters, scope, outstandingScope]);
+  const query = useQuery({
+    queryKey: ['fees', 'passbook-report', scope, enabledSemesters],
+    queryFn: () => api.getPassbookReport(scope),
+    enabled: moduleSettings.isSuccess,
+  });
   const report = useMemo(() => query.data ? summarizePassbooks(query.data) : null, [query.data]);
   const outstandingQuery = useQuery({
-    queryKey: ['fees', 'passbook-outstanding', outstandingScope],
+    queryKey: ['fees', 'passbook-outstanding', outstandingScope, enabledSemesters],
     queryFn: () => api.getPassbookReport(outstandingScope),
+    enabled: moduleSettings.isSuccess,
   });
   const outstandingReport = useMemo(() => outstandingQuery.data ? summarizePassbooks(outstandingQuery.data) : null, [outstandingQuery.data]);
   const outstandingRows = useMemo<PassbookOutstandingRow[]>(() => outstandingReport?.students.flatMap(({ student, accounts }) =>
@@ -67,10 +80,11 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
 
   return (
     <section className="space-y-4">
+      {moduleSettings.isError && <ErrorBanner message="Could not load enabled semesters." onRetry={() => void moduleSettings.refetch()} />}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <Select label="Semester" value={scope} onChange={(event) => setScope(event.target.value === 'ALL' ? 'ALL' : Number(event.target.value))}>
-          <option value="ALL">All semesters</option>
-          {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) =>
+          <option value="ALL">All enabled semesters</option>
+          {enabledSemesters.map((semester) =>
             <option key={semester} value={semester}>Semester {semester}</option>)}
         </Select>
         <div className="flex flex-wrap gap-2">
@@ -89,8 +103,8 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <Select label="Semester" value={outstandingScope} onChange={(event) => setOutstandingScope(event.target.value === 'ALL' ? 'ALL' : Number(event.target.value))}>
-            <option value="ALL">All semesters</option>
-            {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) =>
+            <option value="ALL">All enabled semesters</option>
+            {enabledSemesters.map((semester) =>
               <option key={semester} value={semester}>Semester {semester}</option>)}
           </Select>
           <Select label="Fee account" value={outstandingAccount} onChange={(event) => setOutstandingAccount(event.target.value as FeeAccount | 'ALL')}>

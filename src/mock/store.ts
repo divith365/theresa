@@ -3964,20 +3964,24 @@ export async function apiDeleteMyFeeReceipt(id: string): Promise<void> {
 export async function apiGetPassbookRoster() {
   const { db } = requireMockFeeAccess('ADMIN');
   return db.students.filter((student) => student.isActive)
-    .map(({ id, name, rollNumber, registrationNumber, semester }) => ({ id, name, rollNumber, registrationNumber, semester: semester ?? 1 }));
+    .map(({ id, name, rollNumber, registrationNumber, semester, userId }) => ({ id, name, rollNumber, registrationNumber,
+      phone: db.users.find((user) => user.id === userId)?.phone ?? null, semester: semester ?? 1 }));
 }
 
 export async function apiGetStudentPassbook(studentId: string) {
   const { db } = requireMockFeeAccess('ADMIN');
   const student = db.students.find((item) => item.id === studentId);
   if (!student) throw new ApiError(404, 'Student not found.');
-  return { student: { id: student.id, name: student.name, rollNumber: student.rollNumber, registrationNumber: student.registrationNumber, semester: student.semester ?? 1 },
+  return { student: { id: student.id, name: student.name, rollNumber: student.rollNumber, registrationNumber: student.registrationNumber,
+    phone: db.users.find((user) => user.id === student.userId)?.phone ?? null, semester: student.semester ?? 1 },
     entries: mockPassbookEntries(studentId) };
 }
 
 export async function apiGetPassbookReport(semester: PassbookReportScope) {
   const roster = await apiGetPassbookRoster();
-  return roster.filter((student) => semester === 'ALL' || student.semester === semester)
+  const activeSemesters = loadMockModuleSettings().activeSemesters;
+  if (semester !== 'ALL' && !activeSemesters.includes(semester)) throw new ApiError(400, `Semester ${semester} is disabled for fee reports.`);
+  return roster.filter((student) => activeSemesters.includes(student.semester) && (semester === 'ALL' || student.semester === semester))
     .sort((a, b) => a.semester - b.semester || a.rollNumber.localeCompare(b.rollNumber))
     .map((student) => ({ student, entries: mockPassbookEntries(student.id) }));
 }
@@ -4010,18 +4014,22 @@ export async function apiPostPassbookEntries(input: PassbookPosting) {
   const postings = loadMockPostings();
   const period = input.kind === 'BILL' ? input.period?.trim().toUpperCase() ?? null : null;
   const semester = input.semester;
+  const activeSemesters = loadMockModuleSettings().activeSemesters;
   if (semester !== undefined && (!Number.isInteger(semester) || semester < 1 || semester > 8)) {
     throw new ApiError(400, 'Choose a valid semester.');
+  }
+  if (semester !== undefined && !activeSemesters.includes(semester)) {
+    throw new ApiError(400, `Semester ${semester} is disabled for fee postings.`);
   }
   if (!(amount > 0) || amount > 100_000_000 || !input.reason.trim() || input.reason.trim().length > 200) throw new ApiError(400, 'Enter a valid amount and reason.');
   if (input.kind === 'BILL' && (!period || !(input.account === 'FOOD' ? /^\d{4}-(0[1-9]|1[0-2])$/.test(period) : /^[A-Z0-9][A-Z0-9-]{0,29}$/.test(period)))) {
     throw new ApiError(400, 'Enter a valid billing period.');
   }
-  const eligible = new Set(db.students.filter((student) => student.isActive &&
+  const eligible = new Set(db.students.filter((student) => student.isActive && activeSemesters.includes(student.semester ?? 1) &&
     (semester === undefined || student.semester === semester)).map((student) => student.id));
   if (!selected.length || selected.some((id) => !eligible.has(id))) {
-    throw new ApiError(409, semester === undefined ? 'Select active students.'
-      : 'A selected student became inactive or changed semester. Refresh the list and try again.');
+    throw new ApiError(409, semester === undefined ? 'Select active students in enabled semesters.'
+      : 'A selected student became inactive, moved semesters, or is in a disabled semester. Refresh the list and try again.');
   }
   const targets = selected.filter((studentId) => !postings.some((entry) => entry.studentId === studentId &&
     (entry.operationId === input.operationId || (input.kind === 'BILL' && entry.kind === 'BILL' && entry.account === input.account && entry.period === period))));

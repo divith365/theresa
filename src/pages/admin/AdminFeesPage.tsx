@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
@@ -14,6 +14,7 @@ import { Modal } from '../../components/ui/Modal';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useToast } from '../../context/ToastContext';
 import { formatDateDMY, formatINR, getISTDateKey } from '../../utils/date';
+import { matchesStudentSearch } from '../../utils/studentSearch';
 
 type Payment = Awaited<ReturnType<typeof api.getPassbookPayments>>[number];
 type Tab = 'payments' | 'post' | 'passbook' | 'reports';
@@ -52,11 +53,19 @@ export function AdminFeesPage() {
     enabled: tab === 'passbook' && Boolean(studentId) });
   const students = roster.data ?? [];
   const q = search.trim().toLowerCase();
-  const matches = students.filter((student) => !q || (student.name + ' ' + student.rollNumber + ' semester ' + student.semester).toLowerCase().includes(q));
-  const cohort = students.filter((student) => postingSemester === 'ALL' || student.semester === postingSemester);
+  const enabledSemesters = modules.data?.activeSemesters ?? [];
+  useEffect(() => {
+    if (modules.isSuccess && postingSemester !== 'ALL' && !enabledSemesters.includes(postingSemester)) {
+      setPostingSemester('ALL');
+      setSelected([]);
+    }
+  }, [modules.isSuccess, enabledSemesters, postingSemester]);
+  const matches = students.filter((student) => matchesStudentSearch(student, q));
+  const cohort = students.filter((student) => postingSemester === 'ALL'
+    ? enabledSemesters.includes(student.semester)
+    : student.semester === postingSemester && enabledSemesters.includes(student.semester));
   const postingQuery = postingSearch.trim().toLowerCase();
-  const visibleCohort = cohort.filter((student) => !postingQuery ||
-    [student.name, student.rollNumber, student.registrationNumber].some((value) => value?.toLowerCase().includes(postingQuery)));
+  const visibleCohort = cohort.filter((student) => matchesStudentSearch(student, postingQuery));
   const selectedIds = new Set(selected);
   const activeSelection = cohort.filter((student) => selectedIds.has(student.id)).map((student) => student.id);
   const postingIds = new Set(posting?.studentIds);
@@ -164,7 +173,7 @@ export function AdminFeesPage() {
         )}
         {showRoster && roster.isError && <ErrorBanner message="Could not load the student list." onRetry={() => void roster.refetch()} />}
         {showRoster && roster.isPending && <LoadingSkeleton />}
-        {tab === 'passbook' && roster.isSuccess && <Input label="Find students" value={search} onChange={(event) => setSearch(event.target.value)} />}
+        {tab === 'passbook' && roster.isSuccess && <Input label="Find students" placeholder="Name, roll no., reg no., phone, or semester" value={search} onChange={(event) => setSearch(event.target.value)} />}
         {tab === 'reports' && <PassbookReports onOpenStudent={(id) => { setSearch(''); setStudentId(id); setTab('passbook'); }} />}
         {tab === 'passbook' && (
           <section className="space-y-3">
@@ -223,17 +232,17 @@ export function AdminFeesPage() {
                 setSelected([]);
                 setPostingSearch('');
               }}>
-                <option value="ALL">All semesters</option>
-                {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) =>
+                <option value="ALL">All enabled semesters</option>
+                {enabledSemesters.map((semester) =>
                   <option key={semester} value={semester}>Semester {semester}</option>)}
               </Select>
-              <Input label="Find students" value={postingSearch} onChange={(event) => setPostingSearch(event.target.value)} />
+              <Input label="Find students" placeholder="Name, roll no., reg no., phone, or semester" value={postingSearch} onChange={(event) => setPostingSearch(event.target.value)} />
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" size="sm" variant="outline" disabled={!visibleCohort.length}
                 onClick={() => setSelected((current) => [...new Set([...current, ...visibleCohort.map((student) => student.id)])])}>
                 {postingQuery ? 'Select matching students' : postingSemester === 'ALL'
-                  ? 'Select all active students' : `Select all in Semester ${postingSemester}`}
+                  ? 'Select all students in enabled semesters' : `Select all in Semester ${postingSemester}`}
               </Button>
               <Button type="button" size="sm" variant="outline" disabled={!selected.length}
                 onClick={() => setSelected([])}>Clear selection</Button>

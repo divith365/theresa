@@ -58,7 +58,7 @@ export async function createPassbookReportWorkbook(passbooks: StudentPassbook[],
   const { utils } = await import('xlsx');
   const book = utils.book_new();
   const report = summarizePassbooks(passbooks);
-  const label = scope === 'ALL' ? 'All semesters' : `Semester ${scope}`;
+  const label = scope === 'ALL' ? 'All enabled semesters' : `Semester ${scope}`;
   const summaryRows = report.semesters.flatMap(([semester, group]) => FEE_ACCOUNTS.map((account) =>
     [`Semester ${semester}`, group.count, FEE_ACCOUNT_LABELS[account], ...amounts(group.totals[account])]));
   if (scope === 'ALL') summaryRows.push(...FEE_ACCOUNTS.map((account) =>
@@ -95,7 +95,7 @@ export async function downloadPassbookExcel(passbook: StudentPassbook) {
 
 export async function downloadPassbookReportExcel(passbooks: StudentPassbook[], scope: PassbookReportScope) {
   const { writeFile } = await import('xlsx');
-  writeFile(await createPassbookReportWorkbook(passbooks, scope), `Fee-Passbooks-${scope === 'ALL' ? 'All-Semesters' : `Semester-${scope}`}.xlsx`);
+  writeFile(await createPassbookReportWorkbook(passbooks, scope), `Fee-Passbooks-${scope === 'ALL' ? 'All-Enabled-Semesters' : `Semester-${scope}`}.xlsx`);
 }
 
 export async function createPassbookOutstandingWorkbook(
@@ -103,7 +103,7 @@ export async function createPassbookOutstandingWorkbook(
 ): Promise<WorkBook> {
   const { utils } = await import('xlsx');
   const accountLabel = account === 'ALL' ? 'All fee accounts' : FEE_ACCOUNT_LABELS[account];
-  const semesterLabel = scope === 'ALL' ? 'All semesters' : `Semester ${scope}`;
+  const semesterLabel = scope === 'ALL' ? 'All enabled semesters' : `Semester ${scope}`;
   const totalDue = rows.reduce((sum, row) => sum + row.duePaise, 0) / 100;
   const sheet = utils.aoa_to_sheet([
     ['Outstanding Fee Dues', accountLabel, semesterLabel, formatDateDMY(getISTDateKey(new Date().toISOString()))],
@@ -126,6 +126,6 @@ export async function downloadPassbookOutstandingExcel(
 ) {
   const { writeFile } = await import('xlsx');
   const accountLabel = account === 'ALL' ? 'All-Accounts' : FEE_ACCOUNT_LABELS[account].replace(/\s+/g, '-');
-  const semesterLabel = scope === 'ALL' ? 'All-Semesters' : `Semester-${scope}`;
+  const semesterLabel = scope === 'ALL' ? 'All-Enabled-Semesters' : `Semester-${scope}`;
   writeFile(await createPassbookOutstandingWorkbook(rows, scope, account), `Outstanding-Fees-${semesterLabel}-${accountLabel}.xlsx`);
 }

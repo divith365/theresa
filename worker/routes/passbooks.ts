@@ -2,8 +2,9 @@ import { FEE_ACCOUNTS, type FeeAccount, type PassbookEntry, type PassbookStudent
 import { parseFeeAmount } from '../../shared/feeAmounts';
 import { json, readJson } from '../helpers';
 import { HttpError, type Env } from '../types';
+import { getAppModuleSettings } from '../settings';
 
-const STUDENT_FIELDS = 's.id, s.name, s.roll_number AS rollNumber, s.registration_number AS registrationNumber, s.semester';
+const STUDENT_FIELDS = 's.id, s.name, s.roll_number AS rollNumber, s.registration_number AS registrationNumber, u.phone AS phone, s.semester';
 const ACTIVE_STUDENTS = 'FROM students s JOIN users u ON u.id = s.user_id AND u.is_active = 1';
 const ENTRY_FIELDS = `e.id AS entryId, e.account, e.kind, e.amount_paise AS amountPaise, e.posted_at AS date,
   e.reason, e.period, e.receipt_id AS receiptId, e.receipt_number AS receiptNumber, e.historical,
@@ -28,16 +29,20 @@ export async function getPassbook(db: D1Database, studentId: string) {
 
 export async function getPassbookReport(db: D1Database, semester: string): Promise<StudentPassbook[]> {
   if (semester !== 'ALL' && !/^[1-8]$/.test(semester)) throw new HttpError(400, 'Choose a valid semester.');
+  const { activeSemesters } = await getAppModuleSettings(db);
+  if (semester !== 'ALL' && !activeSemesters.includes(Number(semester))) {
+    throw new HttpError(400, `Semester ${semester} is disabled for fee reports.`);
+  }
   const { results } = await db.prepare(`SELECT ${STUDENT_FIELDS}, ${ENTRY_FIELDS} ${ACTIVE_STUDENTS}
     LEFT JOIN fee_passbook_entries e ON e.student_id = s.id
     LEFT JOIN student_fee_receipts r ON r.id = e.receipt_id
-    WHERE (? IS NULL OR s.semester = ?)
+    WHERE s.semester IN (SELECT value FROM json_each(?)) AND (? IS NULL OR s.semester = ?)
     ORDER BY s.semester, s.roll_number, s.id, e.posted_at, e.id`)
-    .bind(semester === 'ALL' ? null : Number(semester), Number(semester === 'ALL' ? 0 : semester))
+    .bind(JSON.stringify(activeSemesters), semester === 'ALL' ? null : Number(semester), Number(semester === 'ALL' ? 0 : semester))
     .all<PassbookStudent & EntryRow>();
   const passbooks = new Map<string, StudentPassbook>();
-  for (const { id, name, rollNumber, registrationNumber, semester, ...entry } of results) {
-    const passbook = passbooks.get(id) ?? { student: { id, name, rollNumber, registrationNumber, semester }, entries: [] };
+  for (const { id, name, rollNumber, registrationNumber, phone, semester, ...entry } of results) {
+    const passbook = passbooks.get(id) ?? { student: { id, name, rollNumber, registrationNumber, phone, semester }, entries: [] };
     if (entry.entryId) passbook.entries.push(mapEntry(entry));
     passbooks.set(id, passbook);
   }
@@ -69,7 +74,7 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
   if (request.method === 'GET') {
     const studentId = new URL(request.url).searchParams.get('studentId');
     if (studentId) {
-      const student = await db.prepare(`SELECT ${STUDENT_FIELDS} FROM students s WHERE s.id = ?`)
+      const student = await db.prepare(`SELECT ${STUDENT_FIELDS} FROM students s LEFT JOIN users u ON u.id = s.user_id WHERE s.id = ?`)
         .bind(studentId).first<PassbookStudent>();
       if (!student) throw new HttpError(404, 'Student not found.');
       return json({ student, entries: await getPassbook(db, studentId) }, 200, { 'Cache-Control': 'no-store' });
@@ -105,13 +110,17 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
     throw new HttpError(400, 'Select at least one active student.');
   }
   const studentIds = [...new Set(body.studentIds)];
+  const { activeSemesters } = await getAppModuleSettings(db);
+  if (semester !== null && !activeSemesters.includes(semester)) {
+    throw new HttpError(400, `Semester ${semester} is disabled for fee postings.`);
+  }
   const amountPaise = Math.round(amount * 100);
   // One statement checks the full selection and posts it atomically. A refund requires existing advance credit.
   const result = await db.prepare(
     `WITH selected AS (SELECT value AS id FROM json_each(?)),
      eligible AS (
        SELECT s.id ${ACTIVE_STUDENTS} JOIN selected sel ON sel.id = s.id
-       WHERE (? IS NULL OR s.semester = ?)
+       WHERE s.semester IN (SELECT value FROM json_each(?)) AND (? IS NULL OR s.semester = ?)
      ), new_students AS (
        SELECT id FROM eligible e WHERE NOT EXISTS (
          SELECT 1 FROM fee_passbook_postings p WHERE p.student_id = e.id AND p.operation_id = ?
@@ -126,7 +135,7 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
          ), 0) > -?
        ))
      ON CONFLICT DO NOTHING`
-  ).bind(JSON.stringify(studentIds), semester, semester, operationId, operationId, account, kind, amountPaise,
+  ).bind(JSON.stringify(studentIds), JSON.stringify(activeSemesters), semester, semester, operationId, operationId, account, kind, amountPaise,
     period?.toUpperCase() ?? null, reason, new Date().toISOString(), adminId, kind, account, amountPaise).run();
 
   if (!result.meta.changes) {
@@ -134,12 +143,12 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
       .bind(operationId).first<{ total: number }>();
     if (!prior?.total) {
       const eligible = await db.prepare(`SELECT COUNT(*) AS total ${ACTIVE_STUDENTS} JOIN json_each(?) j ON j.value = s.id
-        WHERE (? IS NULL OR s.semester = ?)`)
-        .bind(JSON.stringify(studentIds), semester, semester).first<{ total: number }>();
+        WHERE s.semester IN (SELECT value FROM json_each(?)) AND (? IS NULL OR s.semester = ?)`)
+        .bind(JSON.stringify(studentIds), JSON.stringify(activeSemesters), semester, semester).first<{ total: number }>();
       if (eligible?.total !== studentIds.length) {
         throw new HttpError(409, semester === null
-          ? 'The selection includes a student who is inactive. Refresh the list and try again.'
-          : 'A selected student became inactive or changed semester. Refresh the list and try again.');
+          ? 'The selection includes an inactive student or a student in a disabled semester. Refresh the list and try again.'
+          : 'A selected student became inactive, moved semesters, or is in a disabled semester. Refresh the list and try again.');
       }
       if (kind === 'REFUND') throw new HttpError(409, 'Every selected student needs enough advance credit in this account for the refund.');
     }
