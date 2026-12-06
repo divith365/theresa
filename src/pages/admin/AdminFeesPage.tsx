@@ -228,7 +228,7 @@ export function AdminFeesPage() {
     <AppShell title="Fee Passbooks" showBack backTo="/admin">
       <div className="space-y-4">
         <div className="flex flex-wrap gap-2">
-          {([['payments', 'Review Payments'], ['history', 'Approved History'], ['post', 'Post Charges or Credits'], ['passbook', 'Student Passbooks'], ['reports', 'Reports']] as const).map(([value, label]) =>
+          {([['post', 'Post Charges or Credits'], ['payments', 'Review Payments'], ['history', 'Approved History'], ['passbook', 'Student Passbooks'], ['reports', 'Reports']] as const).map(([value, label]) =>
             <Button key={value} size="sm" aria-pressed={tab === value} variant={tab === value ? 'primary' : 'outline'}
               onClick={() => setTab(value)}>{label}</Button>)}
         </div>
