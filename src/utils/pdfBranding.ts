@@ -78,8 +78,18 @@ export function addTrustworkFooters(doc: jsPDF, mark: Uint8Array | null, margin:
     doc.textWithLink('support@trustwork.co.in', emailX, y, { url: 'mailto:support@trustwork.co.in' });
     const phoneIconX = emailX + doc.getTextWidth('support@trustwork.co.in') + 3;
     drawPhoneIcon(doc, phoneIconX, y - 0.1);
-    doc.textWithLink('9353010107', phoneIconX + 3.3, y, { url: 'tel:+919353010107' });
+    const phoneX = phoneIconX + 3.3;
+    doc.textWithLink('9353010107', phoneX, y, { url: 'tel:+919353010107' });
+    const pageLabel = `Page ${page} of ${pages}`;
+    const privacyX = phoneX + doc.getTextWidth('9353010107') + 3;
+    const pageStart = pageWidth - margin - doc.getTextWidth(pageLabel);
+    const privacyText = 'Confidential | Authorized use only';
+    const availableWidth = pageStart - privacyX - 2;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.5);
+    doc.setTextColor('#7e22ce');
+    if (doc.getTextWidth(privacyText) <= availableWidth) doc.text(privacyText, privacyX, y);
     doc.setTextColor('#475569');
-    doc.text(`Page ${page} of ${pages}`, pageWidth - margin, y, { align: 'right' });
+    doc.text(pageLabel, pageWidth - margin, y, { align: 'right' });
   }
 }
