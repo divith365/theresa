@@ -150,19 +150,6 @@ const ACADEMIC_MODULES: ModuleCardConfig[] = [{
   iconBgClass: 'bg-indigo-50 text-indigo-700',
 }];
 
-const FEATURE_LABELS: Array<{ key: ModuleFeatureKey; label: string }> = [
-  { key: 'attendanceEnabled', label: 'Teacher Attendance' },
-  { key: 'leaveEnabled', label: 'Teacher Leave & Holidays' },
-  { key: 'allowWfh', label: 'Work From Home' },
-  { key: 'teacherNotificationsEnabled', label: 'Teacher Notices' },
-  { key: 'studentAttendanceEnabled', label: 'Student Attendance' },
-  { key: 'feeManagementEnabled', label: 'Fee Management' },
-  { key: 'studentFeeEnabled', label: 'Student Fee & Payments' },
-  { key: 'studentNotificationsEnabled', label: 'Student Notices' },
-  { key: 'accountLockControlsEnabled', label: 'Manual Account Lock Controls' },
-  { key: 'marksEnabled', label: 'Marks & Results' },
-];
-
 function SettingsSection({ title, icon: Icon, children, headerControl }: {
   title: string;
   icon: typeof Users;
@@ -311,6 +298,20 @@ export function AdminSettingsPage() {
     }
   };
 
+  const handleFeatureAccessToggle = async (key: ModuleFeatureKey, nextVal: boolean, label: string) => {
+    setUpdatingKey(key);
+    try {
+      const updated = await api.setFeatureEntitlement(key, nextVal);
+      queryClient.setQueryData(queryKeys.moduleSettings, updated);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.moduleSettings });
+      showToast(`${label} ${nextVal ? 'made available to' : 'disabled for'} the College Admin.`);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Failed to update feature access.', 'error');
+    } finally {
+      setUpdatingKey(null);
+    }
+  };
+
   const handleGroupToggle = async (items: ModuleCardConfig[], nextVal: boolean, heading: string) => {
     const eligible = items.filter((item) => settings.featureEntitlements[item.key]);
     if (!session?.isSuperAdmin && eligible.length === 0) return;
@@ -351,15 +352,15 @@ export function AdminSettingsPage() {
     const headerControl = (
       <div className="flex shrink-0 items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
       <span className="text-[10px] font-semibold text-slate-500 sm:text-xs">
-        <span className="sm:hidden">All</span>
-        <span className="hidden sm:inline">{session?.isSuperAdmin ? 'Allow all' : 'Enable all'}</span>
+        <span className="sm:hidden">{session?.isSuperAdmin ? 'Admin access' : 'All'}</span>
+        <span className="hidden sm:inline">{session?.isSuperAdmin ? 'College Admin access' : 'Enable all'}</span>
       </span>
       <button
         type="button"
         role="switch"
         aria-checked={groupEnabled}
-        aria-label={`${session?.isSuperAdmin ? 'Make' : 'Enable'} all ${heading} features ${groupEnabled ? 'off' : 'on'}`}
-        title={session?.isSuperAdmin ? 'Grant or remove all features in this section' : 'Enable or disable all features available to this college'}
+        aria-label={`${session?.isSuperAdmin ? 'Grant or remove College Admin access to all' : 'Enable or disable all'} ${heading} features`}
+        title={session?.isSuperAdmin ? 'Grant or remove College Admin access to all features in this section' : 'Enable or disable all features available to this college'}
         disabled={groupDisabled}
         onClick={(event) => {
           event.preventDefault();
@@ -380,7 +381,11 @@ export function AdminSettingsPage() {
           const Icon = item.icon;
           const notEntitled = !settings.featureEntitlements[item.key];
           const unavailable = notEntitled || (item.key === 'studentFeeEnabled' && !settings.feeManagementEnabled);
-          const enabled = !unavailable && settings[item.key];
+          const active = !unavailable && settings[item.key];
+          const enabled = session?.isSuperAdmin ? !notEntitled : active;
+          const badgeText = session?.isSuperAdmin
+            ? (notEntitled ? 'Locked for Admin' : 'Available to Admin')
+            : enabled ? (item.enabledText ?? 'Enabled') : (item.disabledText ?? 'Disabled');
           return (
             <div
               key={item.key}
@@ -396,13 +401,14 @@ export function AdminSettingsPage() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-sm font-bold text-slate-900">{item.title}</p>
-                      <Badge tone={enabled ? 'emerald' : 'slate'}>
-                        {enabled ? (item.enabledText ?? 'Enabled') : (item.disabledText ?? 'Disabled')}
-                      </Badge>
+                      <Badge tone={enabled ? 'emerald' : 'slate'}>{badgeText}</Badge>
                     </div>
                     <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                      {notEntitled ? 'Unavailable. Contact Super Admin to enable this feature.' : item.key === 'studentFeeEnabled' && !settings.feeManagementEnabled ? 'Turn on Fee Management to allow student fee access.' : item.description}
+                      {session?.isSuperAdmin
+                        ? `${item.description} College Admin can ${notEntitled ? 'control it after access is granted.' : 'turn it on or off in Portal Settings.'}`
+                        : notEntitled ? 'Unavailable. Contact Super Admin to enable this feature.' : item.key === 'studentFeeEnabled' && !settings.feeManagementEnabled ? 'Turn on Fee Management to allow student fee access.' : item.description}
                     </p>
+                    {session?.isSuperAdmin && <p className="mt-1 text-[11px] font-medium text-slate-500">Portal status: {active ? 'On' : 'Off'}</p>}
                   </div>
                 </div>
 
@@ -410,9 +416,11 @@ export function AdminSettingsPage() {
                   type="button"
                   role="switch"
                   aria-checked={enabled}
-                  aria-label={`Toggle ${item.title}`}
-                  disabled={updatingKey !== null || unavailable}
-                  onClick={() => void handleToggle(item.key, !enabled, item.title)}
+                  aria-label={session?.isSuperAdmin ? `Allow College Admin access to ${item.title}` : `Toggle ${item.title}`}
+                  disabled={updatingKey !== null || (!session?.isSuperAdmin && unavailable)}
+                  onClick={() => void (session?.isSuperAdmin
+                    ? handleFeatureAccessToggle(item.key, !enabled, item.title)
+                    : handleToggle(item.key, !enabled, item.title))}
                   className={`relative mt-0.5 inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 disabled:opacity-50 ${
                     enabled ? 'bg-teal-700' : 'bg-slate-300'
                   }`}
@@ -471,31 +479,7 @@ export function AdminSettingsPage() {
             {renderSection('Student Portal Modules', GraduationCap, STUDENT_MODULES)}
             {renderSection('Account Security Settings', ShieldCheck, ACCOUNT_MODULES)}
             {renderSection('Academic Portal Modules', BookOpen, ACADEMIC_MODULES)}
-            {session?.isSuperAdmin && <SettingsSection title="Super Admin · Feature Access" icon={ShieldCheck}>
-              <div className="space-y-2">
-                {FEATURE_LABELS.map(({ key, label }) => (
-                  <label key={key} className="flex min-h-12 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2">
-                    <span className="text-sm font-medium text-slate-800">{label}</span>
-                    <input
-                      type="checkbox"
-                      checked={settings.featureEntitlements[key]}
-                      disabled={updatingKey !== null}
-                      onChange={async (event) => {
-                        setUpdatingKey(key);
-                        try {
-                          const updated = await api.setFeatureEntitlement(key, event.target.checked);
-                          queryClient.setQueryData(queryKeys.moduleSettings, updated);
-                          void queryClient.invalidateQueries({ queryKey: queryKeys.moduleSettings });
-                          showToast(`${label} ${event.target.checked ? 'made available' : 'disabled for the college'}.`);
-                        } catch (err) {
-                          showToast(err instanceof ApiError ? err.message : 'Failed to update feature access.', 'error');
-                        } finally { setUpdatingKey(null); }
-                      }}
-                      className="h-5 w-5 accent-teal-700"
-                    />
-                  </label>
-                ))}
-              </div>
+            {session?.isSuperAdmin && <SettingsSection title="College Admin Accounts" icon={Users}>
               <SuperAdminAccountPanel />
             </SettingsSection>}
           </>
