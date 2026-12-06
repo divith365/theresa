@@ -33,8 +33,9 @@ export function AdminDashboardPage() {
   const [feeGraphsOpen, setFeeGraphsOpen] = useState(false);
 
   const modulesQuery = useModuleSettings();
-  const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
-  const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
+  // Do not briefly show teacher actions before portal feature settings load.
+  const attendanceEnabled = modulesQuery.data?.attendanceEnabled === true;
+  const leaveEnabled = modulesQuery.data?.leaveEnabled === true;
   const notificationsEnabled = isNotificationsEnabledForRole(modulesQuery.data, 'ADMIN');
   const feeManagementEnabled = modulesQuery.data?.feeManagementEnabled === true;
   const statsQuery = useQuery({

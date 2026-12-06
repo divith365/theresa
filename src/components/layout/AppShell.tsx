@@ -57,8 +57,8 @@ export function AppShell({
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [dismissInstall, setDismissInstall] = useState(false);
   const moduleSettingsQuery = useModuleSettings(Boolean(session));
-  const attendanceEnabled = moduleSettingsQuery.data?.attendanceEnabled ?? true;
-  const leaveEnabled = moduleSettingsQuery.data?.leaveEnabled ?? true;
+  const attendanceEnabled = moduleSettingsQuery.data?.attendanceEnabled === true;
+  const leaveEnabled = moduleSettingsQuery.data?.leaveEnabled === true;
   const marksEnabled = moduleSettingsQuery.data?.marksEnabled ?? true;
   const studentAttendanceEnabled = moduleSettingsQuery.data?.studentAttendanceEnabled ?? true;
   const feeManagementEnabled = moduleSettingsQuery.data?.feeManagementEnabled === true;
