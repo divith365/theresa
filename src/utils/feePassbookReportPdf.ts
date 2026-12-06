@@ -1,13 +1,15 @@
 import { FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, type PassbookReportScope, type StudentPassbook } from '../../shared/feePassbook';
 import { summarizePassbooks } from '../../shared/passbookReport';
 import { formatDateDMY, getISTDateKey } from './date';
-import { addTrustworkFooters, COLLEGE_NAME, loadTrustworkMark } from './pdfBranding';
+import { addTrustworkFooters, COLLEGE_NAME, loadPdfImage, loadTrustworkMark } from './pdfBranding';
 
 const number = (paise: number) => (paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const balance = (paise: number) => paise === 0 ? 'Settled' : `${number(Math.abs(paise))} ${paise > 0 ? 'due' : 'advance'}`;
 
 export async function createPassbookReportPdf(passbooks: StudentPassbook[], scope: PassbookReportScope) {
-  const [{ jsPDF }, trustworkMark] = await Promise.all([import('jspdf'), loadTrustworkMark()]);
+  const [{ jsPDF }, trustworkMark, crest] = await Promise.all([
+    import('jspdf'), loadTrustworkMark(), loadPdfImage('/images/college-logo.jpg'),
+  ]);
   const doc = new jsPDF({ orientation: 'landscape', format: 'a4', compress: true });
   const report = summarizePassbooks(passbooks);
   const title = scope === 'ALL' ? 'All enabled semesters' : `Semester ${scope}`;
@@ -40,7 +42,11 @@ export async function createPassbookReportPdf(passbooks: StudentPassbook[], scop
   const detailColumns = [20, 65, 174, 227, 277];
 
   function header(section: string, detail: boolean) {
-    text(COLLEGE_NAME.toUpperCase(), margin, 14, 9, teal, true);
+    let collegeX = margin;
+    if (crest) {
+      try { doc.addImage(crest, 'JPEG', margin, 6, 12, 12); collegeX += 16; } catch { /* optional college logo */ }
+    }
+    text(COLLEGE_NAME.toUpperCase(), collegeX, 14, 9, teal, true);
     text(date, right, 14, 9, '#475569', false, 'right');
     text(`Fee Passbook Report | ${title}`, margin, 24, 17, ink, true);
     text(section, margin, 31, 10, '#475569');

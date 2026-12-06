@@ -1,11 +1,13 @@
 import { FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, type FeeAccount, type PassbookOutstandingRow, type PassbookReportScope } from '../../shared/feePassbook';
 import { formatDateDMY, getISTDateKey } from './date';
-import { addTrustworkFooters, COLLEGE_NAME, loadTrustworkMark } from './pdfBranding';
+import { addTrustworkFooters, COLLEGE_NAME, loadPdfImage, loadTrustworkMark } from './pdfBranding';
 
 export async function createPassbookOutstandingPdf(
   rows: PassbookOutstandingRow[], scope: PassbookReportScope, account: FeeAccount | 'ALL',
 ) {
-  const [{ jsPDF }, mark] = await Promise.all([import('jspdf'), loadTrustworkMark()]);
+  const [{ jsPDF }, mark, crest] = await Promise.all([
+    import('jspdf'), loadTrustworkMark(), loadPdfImage('/images/college-logo.jpg'),
+  ]);
   const doc = new jsPDF({ orientation: 'landscape', format: 'a4', compress: true });
   const margin = 14;
   const right = 283;
@@ -24,7 +26,11 @@ export async function createPassbookOutstandingPdf(
   };
 
   function header(continued: boolean) {
-    text(COLLEGE_NAME.toUpperCase(), margin, 14, 9, teal, true);
+    let collegeX = margin;
+    if (crest) {
+      try { doc.addImage(crest, 'JPEG', margin, 6, 12, 12); collegeX += 16; } catch { /* optional college logo */ }
+    }
+    text(COLLEGE_NAME.toUpperCase(), collegeX, 14, 9, teal, true);
     text(formatDateDMY(getISTDateKey(new Date().toISOString())), right, 14, 9, muted, false, 'right');
     text('Outstanding Fee Dues', margin, 25, 17, ink, true);
     text(`${semesterLabel} · ${accountLabel}${continued ? ' · Continued' : ''}`, margin, 32, 10, muted);

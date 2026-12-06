@@ -1,11 +1,13 @@
 import { FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, passbookBalance, type FeeAccount, type PassbookReportScope, type StudentPassbook } from '../../shared/feePassbook';
 import { formatDateDMY, getISTDateKey } from './date';
-import { addTrustworkFooters, COLLEGE_NAME, loadTrustworkMark } from './pdfBranding';
+import { addTrustworkFooters, COLLEGE_NAME, loadPdfImage, loadTrustworkMark } from './pdfBranding';
 
 export async function createPassbookNoDuesPdf(
   passbooks: StudentPassbook[], scope: PassbookReportScope, account: FeeAccount | 'ALL',
 ) {
-  const [{ jsPDF }, mark] = await Promise.all([import('jspdf'), loadTrustworkMark()]);
+  const [{ jsPDF }, mark, crest] = await Promise.all([
+    import('jspdf'), loadTrustworkMark(), loadPdfImage('/images/college-logo.jpg'),
+  ]);
   const doc = new jsPDF({ orientation: 'landscape', format: 'a4', compress: true });
   const margin = 14;
   const right = 283;
@@ -15,11 +17,11 @@ export async function createPassbookNoDuesPdf(
   const accounts = account === 'ALL' ? FEE_ACCOUNTS : [account];
   const accountLabel = account === 'ALL' ? 'All three accounts' : FEE_ACCOUNT_LABELS[account];
   const semesterLabel = scope === 'ALL' ? 'All enabled semesters' : `Semester ${scope}`;
-  const text = (value: string, x: number, y: number, size = 9, colour = ink, bold = false) => {
+  const text = (value: string, x: number, y: number, size = 9, colour = ink, bold = false, align: 'left' | 'right' = 'left') => {
     doc.setFont('helvetica', bold ? 'bold' : 'normal');
     doc.setFontSize(size);
     doc.setTextColor(colour);
-    doc.text(value, x, y);
+    doc.text(value, x, y, { align });
   };
   const statusFor = (entries: StudentPassbook['entries'], selected: FeeAccount) => {
     const balance = passbookBalance(entries, selected);
@@ -29,8 +31,12 @@ export async function createPassbookNoDuesPdf(
   };
 
   function header(continued: boolean) {
-    text(COLLEGE_NAME.toUpperCase(), margin, 14, 9, '#115e59', true);
-    text(formatDateDMY(getISTDateKey(new Date().toISOString())), right, 14, 9, muted);
+    let collegeX = margin;
+    if (crest) {
+      try { doc.addImage(crest, 'JPEG', margin, 6, 12, 12); collegeX += 16; } catch { /* optional college logo */ }
+    }
+    text(COLLEGE_NAME.toUpperCase(), collegeX, 14, 9, '#115e59', true);
+    text(formatDateDMY(getISTDateKey(new Date().toISOString())), right, 14, 9, muted, false, 'right');
     text('Students With No Dues', margin, 25, 17, ink, true);
     text(`${semesterLabel} - ${accountLabel}${continued ? ' - Continued' : ''}`, margin, 32, 10, muted);
     text(`${passbooks.length} students with no positive balance due in the selected account(s).`, margin, 38, 8, muted);
