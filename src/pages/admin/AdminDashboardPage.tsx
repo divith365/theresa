@@ -30,6 +30,7 @@ import { FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, type FeeAccount } from '../../../shar
 export function AdminDashboardPage() {
   const navigate = useNavigate();
   const [noticesOpen, setNoticesOpen] = useState(false);
+  const [feeGraphsOpen, setFeeGraphsOpen] = useState(false);
 
   const modulesQuery = useModuleSettings();
   const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
@@ -55,6 +56,9 @@ export function AdminDashboardPage() {
 
   const stats = statsQuery.data;
   const pendingLeavesCount = leaveEnabled ? (pendingLeavesQuery.data?.length ?? 0) : 0;
+  const enabledSemesters = modulesQuery.data?.activeSemesters ?? [];
+  const feeSemesters = (feeOverview.data?.semesters ?? [])
+    .filter(({ semester }) => enabledSemesters.includes(semester));
 
   return (
     <AppShell
@@ -89,13 +93,21 @@ export function AdminDashboardPage() {
 
         {feeManagementEnabled && (
           <section className="space-y-2" aria-label="Fee overview">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Fee Overview</h2>
-            <p className="text-xs text-slate-500">Collected and pending balances by semester and account</p>
-            {feeOverview.isPending ? <LoadingSkeleton rows={2} /> : feeOverview.data && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Fee Overview</h2>
+                <p className="mt-1 text-xs text-slate-500">Collected and pending balances by enabled semester and account</p>
+              </div>
+              <button type="button" aria-expanded={feeGraphsOpen} onClick={() => setFeeGraphsOpen((open) => !open)}
+                className="min-h-10 rounded-xl border border-teal-200 bg-white px-3 text-sm font-semibold text-teal-800 hover:bg-teal-50">
+                {feeGraphsOpen ? 'Hide graphs' : 'Show graphs'}
+              </button>
+            </div>
+            {feeOverview.isPending || modulesQuery.isPending ? <LoadingSkeleton rows={2} /> : feeOverview.data && modulesQuery.data && (
               <div className="space-y-2">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   {FEE_ACCOUNTS.map((account) => {
-                    const total = feeOverview.data.semesters.reduce((sum, semester) => ({
+                    const total = feeSemesters.reduce((sum, semester) => ({
                       received: sum.received + semester.accounts[account].received,
                       due: sum.due + semester.accounts[account].due,
                     }), { received: 0, due: 0 });
@@ -104,8 +116,17 @@ export function AdminDashboardPage() {
                       compactOnMobile detailsTo="/admin/fees?view=passbook" />;
                   })}
                 </div>
+                {feeGraphsOpen && <div className="grid grid-cols-1 gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3 sm:p-4">
+                  {FEE_ACCOUNTS.map((account) => {
+                    const totals = feeSemesters.reduce((sum, semester) => ({
+                      received: sum.received + semester.accounts[account].received,
+                      due: sum.due + semester.accounts[account].due,
+                    }), { received: 0, due: 0 });
+                    return <FeeBarChart key={account} title={FEE_ACCOUNT_LABELS[account]} values={totals} />;
+                  })}
+                </div>}
                 <div className="space-y-2">
-                  {feeOverview.data.semesters.map(({ semester, accounts }) => {
+                  {feeSemesters.map(({ semester, accounts }) => {
                     const hasData = FEE_ACCOUNTS.some((account) => accounts[account].received || accounts[account].due);
                     return <details key={semester} className="group rounded-2xl border border-slate-200 bg-white">
                       <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-slate-800">
@@ -116,11 +137,17 @@ export function AdminDashboardPage() {
                       <div className="divide-y divide-slate-100 border-t border-slate-100 px-4">
                         {FEE_ACCOUNTS.map((account) => <FeeAccountRow key={account} account={account} values={accounts[account]} />)}
                       </div>
+                      {feeGraphsOpen && <div className="grid grid-cols-1 gap-2 border-t border-slate-100 bg-slate-50 p-3 sm:grid-cols-3 sm:p-4">
+                        {FEE_ACCOUNTS.map((account) => <FeeBarChart key={account} title={FEE_ACCOUNT_LABELS[account]} values={accounts[account]} />)}
+                      </div>}
                     </details>;
                   })}
+                  {feeSemesters.length === 0 && <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">No semesters are currently enabled.</p>}
                 </div>
               </div>
             )}
+            {modulesQuery.isError && <ErrorBanner message="Could not load enabled semesters."
+              onRetry={() => void modulesQuery.refetch()} />}
             {feeOverview.isError && <ErrorBanner message="Could not load fee totals."
               onRetry={() => void feeOverview.refetch()} />}
           </section>
@@ -326,6 +353,28 @@ function FeeAccountRow({ account, values }: { account: FeeAccount; values: { due
       <span className="text-emerald-700">Collected {formatINR(values.received)}</span>
       <span className="text-amber-700">Pending {formatINR(values.due)}</span>
     </span>
+  </div>;
+}
+
+function FeeBarChart({ title, values }: { title: string; values: { due: number; received: number } }) {
+  const max = Math.max(values.received, values.due, 1);
+  const bars = [
+    { label: 'Collected', value: values.received, color: 'bg-emerald-500' },
+    { label: 'Pending', value: values.due, color: 'bg-amber-500' },
+  ];
+  return <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-3">
+    <h3 className="mb-3 text-xs font-semibold text-slate-800">{title}</h3>
+    <div className="space-y-2.5">
+      {bars.map((bar) => <div key={bar.label}>
+        <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-slate-600">{bar.label}</span>
+          <span className="font-semibold tabular-nums text-slate-800">{formatINR(bar.value)}</span>
+        </div>
+        <div className="h-2 overflow-hidden rounded-full bg-slate-100" role="img" aria-label={`${bar.label}: ${formatINR(bar.value)}`}>
+          <div className={`h-full rounded-full ${bar.color}`} style={{ width: `${bar.value ? Math.max(2, (bar.value / max) * 100) : 0}%` }} />
+        </div>
+      </div>)}
+    </div>
   </div>;
 }
 
