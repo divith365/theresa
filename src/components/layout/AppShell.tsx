@@ -25,6 +25,7 @@ import {
 import { isNotificationsEnabledForRole, useModuleSettings, useUnreadNoticeCount } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
 import { IosInstallBanner, PushNotificationPrompt } from '../notices/PushNotificationPrompt';
+import { TrustworkSupport } from '../common/TrustworkSupport';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -344,7 +345,7 @@ export function AppShell({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">{headerRight}</div>
+            <div className="flex shrink-0 items-center gap-2">{headerRight}<TrustworkSupport /></div>
           </div>
         </header>
 

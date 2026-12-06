@@ -1,0 +1,22 @@
+export function TrustworkSupport() {
+  const contacts = <>
+    <a href="https://trustwork.co.in" target="_blank" rel="noreferrer" className="block truncate font-semibold text-slate-800 hover:text-teal-800">trustwork.co.in</a>
+    <a href="mailto:support@trustwork.co.in" className="block truncate text-slate-600 hover:text-teal-800">support@trustwork.co.in</a>
+    <a href="tel:+919353010107" className="block truncate text-slate-600 hover:text-teal-800">9353010107</a>
+  </>;
+
+  return <>
+    <div className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-1 md:flex">
+      <img src="/images/trustwork-mark.jpg" alt="TrustWork" className="h-7 w-6 shrink-0 rounded object-cover" />
+      <div className="max-w-[116px] text-[9px] leading-3">{contacts}</div>
+    </div>
+    <details className="relative md:hidden">
+      <summary aria-label="TrustWork support contacts" title="TrustWork support" className="flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-lg border border-slate-200 bg-white p-1">
+        <img src="/images/trustwork-mark.jpg" alt="TrustWork" className="h-7 w-6 rounded object-cover" />
+      </summary>
+      <div className="absolute right-0 top-11 z-50 w-52 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 shadow-lg">
+        {contacts}
+      </div>
+    </details>
+  </>;
+}

@@ -8,6 +8,7 @@ import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { PinInput } from '../../components/ui/PinInput';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
+import { TrustworkSupport } from '../../components/common/TrustworkSupport';
 import { formatPhoneDisplay, isValidIndianPhone, normalizeIndianPhone } from '../../utils/phone';
 
 type LoginStep = 'PHONE' | 'ENTER_PIN' | 'SET_PIN' | 'LOCKED';
@@ -160,7 +161,8 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-8">
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-8">
+      <div className="fixed right-3 top-3 z-50"><TrustworkSupport /></div>
       <div className="w-full max-w-md space-y-5">
         <CollegeBanner />
 
