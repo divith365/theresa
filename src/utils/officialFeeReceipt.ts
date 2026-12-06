@@ -14,41 +14,41 @@ export async function createOfficialFeeReceiptPdf({ receipt, student, entries }:
   const doc = new jsPDF();
   const margin = 20;
   const width = 170;
-  const money = (amount: number) => `INR ${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const money = (amount: number) => `INR ${Math.abs(amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
   // A light diagonal mark distinguishes the college-issued PDF when printed or copied.
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(34);
   doc.setTextColor(232, 238, 238);
-  doc.text('OFFICIAL RECEIPT', 105, 166, { align: 'center', angle: -32 });
+  doc.text('OFFICIAL RECEIPT', 105, 155, { align: 'center', angle: -32 });
   // Reset after the watermark so all receipt content stays high contrast.
   doc.setTextColor(15, 23, 42);
   try {
-    if (crest) doc.addImage(crest, 'JPEG', margin, 19, 19, 19);
+    if (crest) doc.addImage(crest, 'JPEG', margin, 10, 17, 17);
   } catch {
     // The receipt remains downloadable if the optional logo is unavailable.
   }
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
-  doc.text(COLLEGE_NAME, margin + 24, 26);
+  doc.text(COLLEGE_NAME, margin + 21, 17);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  doc.text('BSc Nursing', margin + 24, 33);
+  doc.text('BSc Nursing', margin + 21, 24);
   if (trustworkMark) {
-    try { doc.addImage(trustworkMark, 'PNG', margin + width - 27, 18, 27, 8.2); } catch { /* optional branding */ }
+    try { doc.addImage(trustworkMark, 'PNG', margin + width - 27, 10, 27, 8.2); } catch { /* optional branding */ }
   }
   doc.setDrawColor(15, 118, 110);
-  doc.line(margin, 44, margin + width, 44);
+  doc.line(margin, 34, margin + width, 34);
   doc.setFontSize(15);
   doc.setFont('helvetica', 'bold');
-  doc.text('OFFICIAL FEE RECEIPT', margin, 55);
+  doc.text('OFFICIAL FEE RECEIPT', margin, 44);
   doc.setFontSize(10);
-  doc.text(`Receipt No. ${receipt.officialReceiptNumber}`, margin + width, 55, { align: 'right' });
+  doc.text(`Receipt No. ${receipt.officialReceiptNumber}`, margin + width, 44, { align: 'right' });
   doc.setFont('helvetica', 'normal');
-  doc.text(`Student: ${student.name}`, margin, 68, { maxWidth: 114 });
-  doc.text(`Roll No. ${student.rollNumber}`, margin, 80);
-  if (student.semesterAtSubmission != null) doc.text(`Semester ${student.semesterAtSubmission}`, margin, 87);
-  doc.text(`Payment received: ${formatDateDMY(receipt.receivedDate)}`, margin + width, 68, { align: 'right' });
-  if (receipt.issuedAt) doc.text(`Issued: ${formatDateDMY(getISTDateKey(receipt.issuedAt))}`, margin + width, 80, { align: 'right' });
+  doc.text(`Student: ${student.name}`, margin, 55, { maxWidth: 114 });
+  doc.text(`Roll No. ${student.rollNumber}`, margin, 63);
+  if (student.semesterAtSubmission != null) doc.text(`Semester ${student.semesterAtSubmission}`, margin, 70);
+  doc.text(`Payment received: ${formatDateDMY(receipt.receivedDate)}`, margin + width, 55, { align: 'right' });
+  if (receipt.issuedAt) doc.text(`Issued: ${formatDateDMY(getISTDateKey(receipt.issuedAt))}`, margin + width, 63, { align: 'right' });
 
   const rows = receipt.hostelAllocations?.length
     ? receipt.hostelAllocations.map((item) => ({
@@ -62,38 +62,38 @@ export async function createOfficialFeeReceiptPdf({ receipt, student, entries }:
       amount: receipt.receivedAmount ?? 0,
     }];
   doc.setFillColor(236, 253, 245);
-  doc.rect(margin, 95, width, 10, 'F');
+  doc.rect(margin, 78, width, 8, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.text('Fee', margin + 4, 101);
-  if (rows.some((row) => row.months)) doc.text('Period covered', margin + 64, 101);
-  doc.text('Amount received', margin + width - 4, 101, { align: 'right' });
+  doc.text('Fee', margin + 4, 83.5);
+  if (rows.some((row) => row.months)) doc.text('Period covered', margin + 64, 83.5);
+  doc.text('Amount received', margin + width - 4, 83.5, { align: 'right' });
   doc.setFont('helvetica', 'normal');
-  let y = 113;
+  let y = 94;
   for (const row of rows) {
     doc.text(row.name, margin + 4, y);
     doc.text(row.months, margin + 64, y);
     doc.text(money(row.amount), margin + width - 4, y, { align: 'right' });
-    y += 10;
+    y += 8;
   }
-  doc.line(margin, y - 4, margin + width, y - 4);
+  doc.line(margin, y - 3, margin + width, y - 3);
   doc.setFont('helvetica', 'bold');
-  doc.text(`Total received: ${money(receipt.receivedAmount ?? 0)}`, margin + width - 4, y + 4, { align: 'right' });
+  doc.text(`Total received: ${money(receipt.receivedAmount ?? 0)}`, margin + width - 4, y + 3, { align: 'right' });
   doc.setFont('helvetica', 'normal');
-  doc.text('Verified and issued by the college through the student portal.', margin, y + 20);
-  const balanceTop = y + 31;
+  doc.text('Verified and issued by the college through the student portal.', margin, y + 15);
+  const balanceTop = y + 23;
   doc.setFillColor(239, 246, 255);
-  doc.roundedRect(margin, balanceTop, width, 9, 1.5, 1.5, 'F');
+  doc.roundedRect(margin, balanceTop, width, 8, 1.5, 1.5, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
   doc.setTextColor(30, 64, 175);
-  doc.text('ACCOUNT BALANCES AS OF TODAY', margin + 4, balanceTop + 6);
+  doc.text('ACCOUNT BALANCES AS OF TODAY', margin + 4, balanceTop + 5.5);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
-  let balanceY = balanceTop + 17;
+  let balanceY = balanceTop + 14;
   for (const account of FEE_ACCOUNTS) {
     const balance = passbookBalance(entries, account);
-    const status = balance > 0 ? `Due: INR ${money(balance)}`
-      : balance < 0 ? `Advance: INR ${money(balance)}` : 'Cleared';
+    const status = balance > 0 ? `Due: ${money(balance / 100)}`
+      : balance < 0 ? `Advance: ${money(balance / 100)}` : 'Cleared';
     doc.setTextColor(15, 23, 42);
     doc.text(FEE_ACCOUNT_LABELS[account], margin + 4, balanceY);
     doc.setFont('helvetica', 'bold');
@@ -101,7 +101,7 @@ export async function createOfficialFeeReceiptPdf({ receipt, student, entries }:
       balance > 0 ? 57 : balance < 0 ? 52 : 105);
     doc.text(status, margin + width - 4, balanceY, { align: 'right' });
     doc.setFont('helvetica', 'normal');
-    balanceY += 7;
+    balanceY += 6;
   }
   doc.setFontSize(7.5);
   doc.setTextColor(71, 85, 105);
