@@ -210,12 +210,27 @@ export function AdminFeesPage() {
         {tab === 'reports' && <PassbookReports onOpenStudent={(id) => { setSearch(''); setStudentId(id); setTab('passbook'); }} />}
         {tab === 'passbook' && (
           <section className="space-y-3">
-            {roster.isSuccess && <Select label="Student passbook" value={studentId} onChange={(event) => setStudentId(event.target.value)}>
+            {roster.isSuccess && !q && <Select label="Student passbook" value={studentId} onChange={(event) => setStudentId(event.target.value)}>
               <option value="">Choose a student</option>
-              {(matches.some((student) => student.id === studentId) ? matches
-                : students.filter((student) => student.id === studentId).concat(matches)).map((student) =>
-                <option key={student.id} value={student.id}>{student.rollNumber} · {student.name}</option>)}
+              {students.map((student) => <option key={student.id} value={student.id}>{student.rollNumber} · {student.name}</option>)}
             </Select>}
+            {roster.isSuccess && q && <div className="overflow-hidden rounded-xl border border-slate-200 bg-white" aria-live="polite">
+              <p className="border-b border-slate-100 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
+                {matches.length} matching {matches.length === 1 ? 'student' : 'students'}
+              </p>
+              {matches.length ? <ul className="max-h-64 divide-y divide-slate-100 overflow-y-auto">
+                {matches.map((student) => <li key={student.id}>
+                  <button type="button" onClick={() => { setStudentId(student.id); setSearch(''); }}
+                    className="flex min-h-14 w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-teal-700">
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-semibold text-slate-900">{student.name}</span>
+                      <span className="block truncate text-xs text-slate-600">Roll {student.rollNumber}{student.registrationNumber ? ` · Reg ${student.registrationNumber}` : ''}{student.phone ? ` · ${student.phone}` : ''}</span>
+                    </span>
+                    <span className="shrink-0 text-xs font-medium text-teal-700">Sem {student.semester} · Open</span>
+                  </button>
+                </li>)}
+              </ul> : <p className="px-3 py-4 text-sm text-slate-600">No students match that search.</p>}
+            </div>}
             {studentId && passbook.isPending && <LoadingSkeleton />}
             {passbook.isError && <ErrorBanner message="Could not load this passbook." onRetry={() => void passbook.refetch()} />}
             {passbook.data && <FeePassbook key={studentId} entries={passbook.data.entries} student={passbook.data.student} admin />}
