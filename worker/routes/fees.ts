@@ -205,8 +205,7 @@ export async function handleFeeRoutes(
   }
   if (path === '/api/v1/admin/passbooks/overview' && method === 'GET') {
     await requireFeeAccess(request, env, ['ADMIN']);
-    const month = new URL(request.url).searchParams.get('month') ?? '';
-    return json(await getPassbookOverview(env.DB, month), 200, { 'Cache-Control': 'no-store' });
+    return json(await getPassbookOverview(env.DB), 200, { 'Cache-Control': 'no-store' });
   }
   if (path === '/api/v1/admin/passbooks/report' && method === 'GET') {
     await requireFeeAccess(request, env, ['ADMIN']);

@@ -44,23 +44,24 @@ export async function getPassbookReport(db: D1Database, semester: string): Promi
   return [...passbooks.values()];
 }
 
-export async function getPassbookOverview(db: D1Database, month: string) {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new HttpError(400, 'Choose a valid month.');
-  const [college, hostel] = await Promise.all([
-    db.prepare(`SELECT COALESCE(SUM(MAX(balance, 0)), 0) AS due, COALESCE(SUM(received), 0) AS received
-      FROM (SELECT SUM(CASE WHEN e.historical = 0 THEN e.amount_paise ELSE 0 END) AS balance,
+export async function getPassbookOverview(db: D1Database) {
+  const { results } = await db.prepare(`SELECT semester, account,
+      COALESCE(SUM(MAX(balance, 0)), 0) AS due, COALESCE(SUM(received), 0) AS received
+    FROM (SELECT s.semester, e.account, s.id AS student_id,
+        SUM(CASE WHEN e.historical = 0 THEN e.amount_paise ELSE 0 END) AS balance,
         SUM(CASE WHEN e.kind = 'PAYMENT' THEN -e.amount_paise ELSE 0 END) AS received
-        FROM fee_passbook_entries e JOIN students s ON s.id = e.student_id
-        JOIN users u ON u.id = s.user_id AND u.is_active = 1 WHERE e.account = 'COLLEGE' GROUP BY s.id)`)
-      .first<{ due: number; received: number }>(),
-    db.prepare(`SELECT COALESCE(SUM(ROUND(r.received_amount * 100)), 0) AS received
-      FROM student_fee_receipts r JOIN students s ON s.id = r.student_id
+      FROM fee_passbook_entries e JOIN students s ON s.id = e.student_id
       JOIN users u ON u.id = s.user_id AND u.is_active = 1
-      WHERE r.fee_type = 'HOSTEL' AND r.status = 'RECEIVED' AND substr(r.received_date, 1, 7) = ?`).bind(month)
-      .first<{ received: number }>(),
-  ]);
-  return { collegeDue: (college?.due ?? 0) / 100, collegeReceived: (college?.received ?? 0) / 100,
-    hostelReceived: (hostel?.received ?? 0) / 100 };
+      GROUP BY s.semester, e.account, s.id)
+    GROUP BY semester, account`).all<{ semester: number; account: FeeAccount; due: number; received: number }>();
+  const semesters = Array.from({ length: 8 }, (_, index) => ({
+    semester: index + 1,
+    accounts: Object.fromEntries(FEE_ACCOUNTS.map((account) => {
+      const row = results.find((item) => item.semester === index + 1 && item.account === account);
+      return [account, { due: (row?.due ?? 0) / 100, received: (row?.received ?? 0) / 100 }];
+    })) as Record<FeeAccount, { due: number; received: number }>,
+  }));
+  return { semesters };
 }
 
 export async function handleAdminPassbooks(request: Request, env: Env, adminId: string) {

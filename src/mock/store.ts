@@ -1,4 +1,4 @@
-import { passbookBalance, type FeeAccount, type PassbookEntry, type PassbookPosting, type PassbookReportScope } from '../../shared/feePassbook';
+import { FEE_ACCOUNTS, passbookBalance, type FeeAccount, type PassbookEntry, type PassbookPosting, type PassbookReportScope } from '../../shared/feePassbook';
 import {
   type AccountStatus,
   type AdminActionLog,
@@ -4038,16 +4038,20 @@ export async function apiPostPassbookEntries(input: PassbookPosting) {
   return { posted: targets.length, selected: selected.length };
 }
 
-export async function apiGetPassbookOverview(month: string) {
+export async function apiGetPassbookOverview() {
   const active = await apiGetPassbookRoster();
-  const activeIds = new Set(active.map((student) => student.id));
-  const received = loadMockFeeReceipts().filter((receipt) => activeIds.has(receipt.studentId) && receipt.status === 'RECEIVED');
-  return {
-    collegeDue: active.reduce((total, student) => total + Math.max(0, passbookBalance(mockPassbookEntries(student.id), 'COLLEGE')), 0) / 100,
-    collegeReceived: received.filter((receipt) => receipt.feeType === 'COLLEGE').reduce((sum, receipt) => sum + (receipt.receivedAmount ?? 0), 0),
-    hostelReceived: received.filter((receipt) => receipt.feeType === 'HOSTEL' && receipt.receivedDate?.startsWith(month))
-      .reduce((sum, receipt) => sum + (receipt.receivedAmount ?? 0), 0),
-  };
+  const semesters = Array.from({ length: 8 }, (_, index) => {
+    const semester = index + 1;
+    const students = active.filter((student) => student.semester === semester);
+    const accounts = Object.fromEntries(FEE_ACCOUNTS.map((account) => [account, {
+      due: students.reduce((total, student) => total + Math.max(0, passbookBalance(mockPassbookEntries(student.id), account)), 0) / 100,
+      received: students.reduce((total, student) => total - mockPassbookEntries(student.id)
+        .filter((entry) => entry.account === account && entry.kind === 'PAYMENT')
+        .reduce((sum, entry) => sum + entry.amountPaise, 0), 0) / 100,
+    }])) as Record<FeeAccount, { due: number; received: number }>;
+    return { semester, accounts };
+  });
+  return { semesters };
 }
 
 export async function apiReviewFeeReceipt(

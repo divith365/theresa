@@ -1119,8 +1119,8 @@ export const api = {
   assignHistoricalPassbookPayment: (receiptId: string, account: FeeAccount): Promise<{ ok: true }> =>
     USE_MOCK ? runMock(() => mock.apiAssignHistoricalPayment(receiptId, account)) : http('/api/v1/admin/passbooks/assign-payment', { method: 'POST', body: JSON.stringify({ receiptId, account }) }),
 
-  getPassbookOverview: (month: string): Promise<{ collegeDue: number; collegeReceived: number; hostelReceived: number }> =>
-    USE_MOCK ? runMock(() => mock.apiGetPassbookOverview(month)) : http(`/api/v1/admin/passbooks/overview?month=${encodeURIComponent(month)}`),
+  getPassbookOverview: (): Promise<{ semesters: Array<{ semester: number; accounts: Record<FeeAccount, { due: number; received: number }> }> }> =>
+    USE_MOCK ? runMock(() => mock.apiGetPassbookOverview()) : http('/api/v1/admin/passbooks/overview'),
 
   getReceiptNumberSettings: (): Promise<{ start: number; next: number }> =>
     USE_MOCK ? runMock(mock.apiGetReceiptNumberSettings) : http('/api/v1/admin/fees/receipt-number'),

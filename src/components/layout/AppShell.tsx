@@ -170,6 +170,7 @@ export function AppShell({
   ];
 
   const studentNav: NavItem[] = [
+    { to: '/student', label: 'Home', icon: Home, end: true },
     ...(marksEnabled ? [{ to: '/student/marks', label: 'My Marks', icon: Award }] : []),
     ...(notificationsEnabled
       ? [{ to: '/notices', label: 'Notices', icon: Bell, badgeCount: unreadCount }]

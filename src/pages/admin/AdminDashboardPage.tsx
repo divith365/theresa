@@ -24,7 +24,8 @@ import { AppShell } from '../../components/layout/AppShell';
 import { LatestNoticesWidget, NoticeBellButton } from '../../components/notices/LatestNoticesWidget';
 import { Button } from '../../components/ui/Button';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
-import { formatINR, formatISTShort, formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
+import { formatINR, formatISTShort } from '../../utils/date';
+import { FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, type FeeAccount } from '../../../shared/feePassbook';
 
 export function AdminDashboardPage() {
   const navigate = useNavigate();
@@ -35,7 +36,6 @@ export function AdminDashboardPage() {
   const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
   const notificationsEnabled = isNotificationsEnabledForRole(modulesQuery.data, 'ADMIN');
   const feeManagementEnabled = modulesQuery.data?.feeManagementEnabled === true;
-  const hostelMonth = getISTDateKey(new Date().toISOString()).slice(0, 7);
   const statsQuery = useQuery({
     queryKey: queryKeys.adminStats,
     queryFn: () => api.getAdminStats(),
@@ -48,8 +48,8 @@ export function AdminDashboardPage() {
   });
 
   const feeOverview = useQuery({
-    queryKey: ['fees', 'passbook-overview', hostelMonth],
-    queryFn: () => api.getPassbookOverview(hostelMonth),
+    queryKey: ['fees', 'passbook-overview'],
+    queryFn: () => api.getPassbookOverview(),
     enabled: feeManagementEnabled,
   });
 
@@ -90,21 +90,37 @@ export function AdminDashboardPage() {
         {feeManagementEnabled && (
           <section className="space-y-2" aria-label="Fee overview">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Fee Overview</h2>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
-              <FeeStatCard label="College Fee Collected"
-                value={feeOverview.data ? formatINR(feeOverview.data.collegeReceived) : null}
-                compactOnMobile
-                detailsTo="/admin/fees?view=passbook" />
-              <FeeStatCard label="College Fee Pending"
-                value={feeOverview.data ? formatINR(feeOverview.data.collegeDue) : null}
-                tone="amber"
-                compactOnMobile
-                detailsTo="/admin/fees?view=passbook" />
-              <FeeStatCard label={`Hostel Fee Collected · ${formatMonthYYYYMM(hostelMonth)}`}
-                value={feeOverview.data ? formatINR(feeOverview.data.hostelReceived) : null}
-                className="col-span-2 sm:col-span-1"
-                detailsTo="/admin/fees?view=passbook" />
-            </div>
+            <p className="text-xs text-slate-500">Collected and pending balances by semester and account</p>
+            {feeOverview.isPending ? <LoadingSkeleton rows={2} /> : feeOverview.data && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {FEE_ACCOUNTS.map((account) => {
+                    const total = feeOverview.data.semesters.reduce((sum, semester) => ({
+                      received: sum.received + semester.accounts[account].received,
+                      due: sum.due + semester.accounts[account].due,
+                    }), { received: 0, due: 0 });
+                    return <FeeStatCard key={account} label={FEE_ACCOUNT_LABELS[account]}
+                      value={formatINR(total.received)} secondary={`Pending ${formatINR(total.due)}`}
+                      compactOnMobile detailsTo="/admin/fees?view=passbook" />;
+                  })}
+                </div>
+                <div className="space-y-2">
+                  {feeOverview.data.semesters.map(({ semester, accounts }) => {
+                    const hasData = FEE_ACCOUNTS.some((account) => accounts[account].received || accounts[account].due);
+                    return <details key={semester} className="group rounded-2xl border border-slate-200 bg-white">
+                      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-slate-800">
+                        <span>Semester {semester}{!hasData && <span className="ml-2 text-xs font-normal text-slate-400">No fee activity</span>}</span>
+                        <span className="text-xs font-medium text-teal-700 group-open:hidden">View</span>
+                        <span className="hidden text-xs font-medium text-teal-700 group-open:inline">Hide</span>
+                      </summary>
+                      <div className="divide-y divide-slate-100 border-t border-slate-100 px-4">
+                        {FEE_ACCOUNTS.map((account) => <FeeAccountRow key={account} account={account} values={accounts[account]} />)}
+                      </div>
+                    </details>;
+                  })}
+                </div>
+              </div>
+            )}
             {feeOverview.isError && <ErrorBanner message="Could not load fee totals."
               onRetry={() => void feeOverview.refetch()} />}
           </section>
@@ -247,6 +263,7 @@ function FeeStatCard({
   detailsTo,
   tone = 'default',
   compactOnMobile = false,
+  secondary,
   className = '',
 }: {
   label: string;
@@ -254,6 +271,7 @@ function FeeStatCard({
   detailsTo: string;
   tone?: 'default' | 'amber';
   compactOnMobile?: boolean;
+  secondary?: string;
   className?: string;
 }) {
   const [revealed, setRevealed] = useState(false);
@@ -284,7 +302,10 @@ function FeeStatCard({
         className="mt-1 inline-flex min-h-9 min-w-0 items-center gap-1.5 self-start rounded-lg text-left focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50">
         {showValue ? (
           <>
-            <span className={`min-w-0 font-bold text-slate-900 tabular-nums ${compactOnMobile ? 'text-sm max-sm:break-all sm:text-2xl' : 'text-2xl'}`}>{value}</span>
+            <span className="min-w-0">
+              <span className={`block font-bold text-slate-900 tabular-nums ${compactOnMobile ? 'text-sm max-sm:break-all sm:text-2xl' : 'text-2xl'}`}>{value}</span>
+              {secondary && <span className="mt-1 block text-[11px] font-medium text-amber-700 sm:text-xs">{secondary}</span>}
+            </span>
             <EyeOff aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-500" />
           </>
         ) : (
@@ -296,6 +317,16 @@ function FeeStatCard({
       </button>
     </div>
   );
+}
+
+function FeeAccountRow({ account, values }: { account: FeeAccount; values: { due: number; received: number } }) {
+  return <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-xs sm:text-sm">
+    <span className="min-w-0 font-medium text-slate-700">{FEE_ACCOUNT_LABELS[account]}</span>
+    <span className="flex gap-3 tabular-nums">
+      <span className="text-emerald-700">Collected {formatINR(values.received)}</span>
+      <span className="text-amber-700">Pending {formatINR(values.due)}</span>
+    </span>
+  </div>;
 }
 
 function StatCard({

@@ -28,6 +28,7 @@ import { NoticeDetailPage } from './pages/shared/NoticeDetailPage';
 import { NoticesPage } from './pages/shared/NoticesPage';
 import { ProfilePage } from './pages/shared/ProfilePage';
 import { StudentFeePage } from './pages/student/StudentFeePage';
+import { StudentDashboardPage } from './pages/student/StudentDashboardPage';
 import { StudentMarksPage } from './pages/student/StudentMarksPage';
 import { StudentPendingModulePage } from './pages/student/StudentPendingModulePage';
 
@@ -43,7 +44,7 @@ const queryClient = new QueryClient({
 function roleHome(userType: UserType): string {
   if (userType === 'ADMIN') return '/admin';
   if (userType === 'TEACHER') return '/teacher';
-  return '/student/marks';
+  return '/student';
 }
 
 function RootRedirect() {
@@ -153,6 +154,7 @@ const router = createBrowserRouter([
     element: <RequireRole allowed={['STUDENT']} />,
     children: [
       { path: '/student/marks', element: <RequireMarksAccess><StudentMarksPage /></RequireMarksAccess> },
+      { path: '/student', element: <StudentDashboardPage /> },
       { path: '/student/attendance', element: <StudentPendingModulePage module="attendance" /> },
       { path: '/student/fee', element: <RequireFeeAccess role="STUDENT"><StudentFeePage /></RequireFeeAccess> },
     ],
