@@ -96,11 +96,16 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
       </div>
       {query.isPending && <LoadingSkeleton />}
       {query.isError && <ErrorBanner message="Could not load the fee report." onRetry={() => void query.refetch()} />}
-      <section className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/40 p-3 sm:p-4" aria-label="Outstanding fee dues">
-        <div>
+      <details open className="group rounded-2xl border border-amber-200 bg-amber-50/40 p-3 sm:p-4" aria-label="Outstanding fee dues">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
+          <div>
           <h2 className="font-semibold text-slate-900">Outstanding Dues</h2>
           <p className="mt-1 text-xs text-slate-600">Only students with a positive balance are included. Cleared accounts and advances are excluded.</p>
-        </div>
+          </div>
+          <span className="shrink-0 text-xs font-semibold text-teal-700 group-open:hidden">Expand</span>
+          <span className="hidden shrink-0 text-xs font-semibold text-teal-700 group-open:inline">Collapse</span>
+        </summary>
+        <div className="mt-3 space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
           <Select label="Semester" value={outstandingScope} onChange={(event) => setOutstandingScope(event.target.value === 'ALL' ? 'ALL' : Number(event.target.value))}>
             <option value="ALL">All enabled semesters</option>
@@ -144,7 +149,8 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
             </table>
           </div>
         ) : <p className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-600">No outstanding balances for these filters.</p>)}
-      </section>
+        </div>
+      </details>
       {report && <>
         <p className="text-sm text-slate-600">{report.students.length} active {report.students.length === 1 ? 'student' : 'students'} · Current semester</p>
         <div className="grid gap-2 md:grid-cols-3">
