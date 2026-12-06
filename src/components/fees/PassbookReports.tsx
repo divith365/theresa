@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, type PassbookReportScope } from '../../../shared/feePassbook';
+import { FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, type FeeAccount, type PassbookOutstandingRow, type PassbookReportScope } from '../../../shared/feePassbook';
 import { summarizePassbooks } from '../../../shared/passbookReport';
 import { useToast } from '../../context/ToastContext';
 import { formatINR } from '../../utils/date';
@@ -13,10 +13,20 @@ import { passbookBalanceLabel } from './FeePassbook';
 
 export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: string) => void }) {
   const [scope, setScope] = useState<PassbookReportScope>('ALL');
+  const [outstandingScope, setOutstandingScope] = useState<PassbookReportScope>('ALL');
+  const [outstandingAccount, setOutstandingAccount] = useState<FeeAccount | 'ALL'>('ALL');
   const [downloading, setDownloading] = useState<'pdf' | 'excel' | null>(null);
   const { showToast } = useToast();
   const query = useQuery({ queryKey: ['fees', 'passbook-report', scope], queryFn: () => api.getPassbookReport(scope) });
   const report = useMemo(() => query.data ? summarizePassbooks(query.data) : null, [query.data]);
+  const outstandingQuery = useQuery({
+    queryKey: ['fees', 'passbook-outstanding', outstandingScope],
+    queryFn: () => api.getPassbookReport(outstandingScope),
+  });
+  const outstandingReport = useMemo(() => outstandingQuery.data ? summarizePassbooks(outstandingQuery.data) : null, [outstandingQuery.data]);
+  const outstandingRows = useMemo<PassbookOutstandingRow[]>(() => outstandingReport?.students.flatMap(({ student, accounts }) =>
+    FEE_ACCOUNTS.filter((account) => (outstandingAccount === 'ALL' || outstandingAccount === account) && accounts[account].due > 0)
+      .map((account) => ({ student, account, duePaise: accounts[account].due }))) ?? [], [outstandingReport, outstandingAccount]);
   const money = (amount: number) => formatINR(amount / 100);
 
   async function download(format: 'excel' | 'pdf') {
@@ -32,6 +42,24 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
       }
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not download the report.', 'error');
+    } finally {
+      setDownloading(null);
+    }
+  }
+
+  async function downloadOutstanding(format: 'excel' | 'pdf') {
+    if (!outstandingRows.length || downloading) return;
+    setDownloading(format);
+    try {
+      if (format === 'excel') {
+        const { downloadPassbookOutstandingExcel } = await import('../../utils/feePassbookExcel');
+        await downloadPassbookOutstandingExcel(outstandingRows, outstandingScope, outstandingAccount);
+      } else {
+        const { downloadPassbookOutstandingPdf } = await import('../../utils/feeOutstandingPdf');
+        await downloadPassbookOutstandingPdf(outstandingRows, outstandingScope, outstandingAccount);
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not download the outstanding dues report.', 'error');
     } finally {
       setDownloading(null);
     }
@@ -54,6 +82,55 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
       </div>
       {query.isPending && <LoadingSkeleton />}
       {query.isError && <ErrorBanner message="Could not load the fee report." onRetry={() => void query.refetch()} />}
+      <section className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/40 p-3 sm:p-4" aria-label="Outstanding fee dues">
+        <div>
+          <h2 className="font-semibold text-slate-900">Outstanding Dues</h2>
+          <p className="mt-1 text-xs text-slate-600">Only students with a positive balance are included. Cleared accounts and advances are excluded.</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Select label="Semester" value={outstandingScope} onChange={(event) => setOutstandingScope(event.target.value === 'ALL' ? 'ALL' : Number(event.target.value))}>
+            <option value="ALL">All semesters</option>
+            {Array.from({ length: 8 }, (_, index) => index + 1).map((semester) =>
+              <option key={semester} value={semester}>Semester {semester}</option>)}
+          </Select>
+          <Select label="Fee account" value={outstandingAccount} onChange={(event) => setOutstandingAccount(event.target.value as FeeAccount | 'ALL')}>
+            <option value="ALL">All three accounts</option>
+            {FEE_ACCOUNTS.map((account) => <option key={account} value={account}>{FEE_ACCOUNT_LABELS[account]}</option>)}
+          </Select>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {outstandingQuery.isPending ? <span className="text-sm text-slate-600">Loading balances…</span> : outstandingReport && (
+            <p className="text-sm font-medium text-slate-700">
+              {new Set(outstandingRows.map(({ student }) => student.id)).size} students · {outstandingRows.length} outstanding account balances · {money(outstandingRows.reduce((sum, row) => sum + row.duePaise, 0))} total due
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={!outstandingRows.length || !!downloading}
+              loading={downloading === 'excel'} onClick={() => void downloadOutstanding('excel')}>Export Dues Excel</Button>
+            <Button size="sm" variant="outline" disabled={!outstandingRows.length || !!downloading}
+              loading={downloading === 'pdf'} onClick={() => void downloadOutstanding('pdf')}>Export Dues PDF</Button>
+          </div>
+        </div>
+        {outstandingQuery.isError && <ErrorBanner message="Could not load outstanding balances." onRetry={() => void outstandingQuery.refetch()} />}
+        {outstandingReport && !outstandingQuery.isError && (outstandingRows.length ? (
+          <div className="overflow-x-auto rounded-xl border border-amber-200 bg-white">
+            <table className="w-full min-w-[720px] text-left text-sm">
+              <thead className="bg-amber-50 text-xs text-slate-600">
+                <tr><th className="px-3 py-2">Semester</th><th className="px-3 py-2">Reg No.</th><th className="px-3 py-2">Roll No.</th><th className="px-3 py-2">Student</th><th className="px-3 py-2">Fee Account</th><th className="px-3 py-2 text-right">Due</th><th className="px-3 py-2" /></tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {outstandingRows.map(({ student, account, duePaise }) => <tr key={`${student.id}:${account}`}>
+                  <td className="px-3 py-2">Sem {student.semester}</td><td className="px-3 py-2">{student.registrationNumber || '—'}</td>
+                  <td className="px-3 py-2">{student.rollNumber}</td><td className="px-3 py-2 font-medium">{student.name}</td>
+                  <td className="px-3 py-2" style={{ color: FEE_ACCOUNT_COLOURS[account].accent }}>{FEE_ACCOUNT_LABELS[account]}</td>
+                  <td className="px-3 py-2 text-right font-semibold tabular-nums text-rose-800">{money(duePaise)}</td>
+                  <td className="px-3 py-2 text-right"><Button size="sm" variant="outline" onClick={() => onOpenStudent(student.id)}>Passbook</Button></td>
+                </tr>)}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-600">No outstanding balances for these filters.</p>)}
+      </section>
       {report && <>
         <p className="text-sm text-slate-600">{report.students.length} active {report.students.length === 1 ? 'student' : 'students'} · Current semester</p>
         <div className="grid gap-2 md:grid-cols-3">

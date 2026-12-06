@@ -44,6 +44,12 @@ export interface StudentPassbook {
   entries: PassbookEntry[];
 }
 
+export interface PassbookOutstandingRow {
+  student: PassbookStudent;
+  account: FeeAccount;
+  duePaise: number;
+}
+
 export type PassbookReportScope = number | 'ALL';
 
 export const BILLING_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];

@@ -1,7 +1,7 @@
 import type { WorkBook, WorkSheet } from 'xlsx';
 import {
   FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, PASSBOOK_ENTRY_LABELS, formatPassbookPeriod, passbookRows, type FeeAccount,
-  type PassbookEntry, type PassbookReportScope, type StudentPassbook,
+  type PassbookEntry, type PassbookOutstandingRow, type PassbookReportScope, type StudentPassbook,
 } from '../../shared/feePassbook';
 import { summarizePassbooks, type AccountTotals } from '../../shared/passbookReport';
 import { formatDateDMY, getISTDateKey } from './date';
@@ -96,4 +96,36 @@ export async function downloadPassbookExcel(passbook: StudentPassbook) {
 export async function downloadPassbookReportExcel(passbooks: StudentPassbook[], scope: PassbookReportScope) {
   const { writeFile } = await import('xlsx');
   writeFile(await createPassbookReportWorkbook(passbooks, scope), `Fee-Passbooks-${scope === 'ALL' ? 'All-Semesters' : `Semester-${scope}`}.xlsx`);
+}
+
+export async function createPassbookOutstandingWorkbook(
+  rows: PassbookOutstandingRow[], scope: PassbookReportScope, account: FeeAccount | 'ALL',
+): Promise<WorkBook> {
+  const { utils } = await import('xlsx');
+  const accountLabel = account === 'ALL' ? 'All fee accounts' : FEE_ACCOUNT_LABELS[account];
+  const semesterLabel = scope === 'ALL' ? 'All semesters' : `Semester ${scope}`;
+  const totalDue = rows.reduce((sum, row) => sum + row.duePaise, 0) / 100;
+  const sheet = utils.aoa_to_sheet([
+    ['Outstanding Fee Dues', accountLabel, semesterLabel, formatDateDMY(getISTDateKey(new Date().toISOString()))],
+    ['Total outstanding (INR)', totalDue, 'Positive balances only. Cleared and advance balances are excluded.'],
+    ['Semester', 'Reg No.', 'Roll No.', 'Student', 'Fee Account', 'Due (INR)'],
+    ...rows.map(({ student, account: feeAccount, duePaise }) => [
+      student.semester, student.registrationNumber ?? '', student.rollNumber, student.name,
+      FEE_ACCOUNT_LABELS[feeAccount], duePaise / 100,
+    ]),
+  ]);
+  sheet['!cols'] = [12, 18, 16, 30, 26, 18].map((wch) => ({ wch }));
+  applyTable(utils, sheet, 2, rows.length, [5], 6);
+  const book = utils.book_new();
+  utils.book_append_sheet(book, sheet, 'Outstanding Dues');
+  return book;
+}
+
+export async function downloadPassbookOutstandingExcel(
+  rows: PassbookOutstandingRow[], scope: PassbookReportScope, account: FeeAccount | 'ALL',
+) {
+  const { writeFile } = await import('xlsx');
+  const accountLabel = account === 'ALL' ? 'All-Accounts' : FEE_ACCOUNT_LABELS[account].replace(/\s+/g, '-');
+  const semesterLabel = scope === 'ALL' ? 'All-Semesters' : `Semester-${scope}`;
+  writeFile(await createPassbookOutstandingWorkbook(rows, scope, account), `Outstanding-Fees-${semesterLabel}-${accountLabel}.xlsx`);
 }
