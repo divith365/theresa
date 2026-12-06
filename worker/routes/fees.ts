@@ -288,9 +288,10 @@ export async function handleFeeRoutes(
       semester_at_submission: number | null;
     }>();
     if (!row) throw new HttpError(404, 'Official receipt not found.');
+    const entries = await getPassbook(env.DB, row.student_id);
     return json({ receipt: mapFeeReceipt(row), student: {
       name: row.student_name, rollNumber: row.roll_number, semesterAtSubmission: row.semester_at_submission,
-    } },
+    }, entries },
       200, { 'Cache-Control': 'no-store' });
   }
   // Student: view own fee summary & uploaded receipts

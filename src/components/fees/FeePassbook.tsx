@@ -7,7 +7,7 @@ import {
 import { useToast } from '../../context/ToastContext';
 import { formatDateDMY, formatINR, getISTDateKey } from '../../utils/date';
 import { downloadFeePassbookPdf } from '../../utils/feePassbookPdf';
-import { downloadOfficialFeeReceipt } from '../../utils/officialFeeReceipt';
+import { downloadOfficialFeeReceipt, downloadOfficialReceiptWithProof } from '../../utils/officialFeeReceipt';
 import { Button } from '../ui/Button';
 
 export function passbookBalanceLabel(paise: number) {
@@ -92,7 +92,8 @@ export function FeePassbook({ entries, student, admin = false }: {
                 {row.studentNote && <p className="mt-1 break-words text-xs text-slate-700">Student note: {row.studentNote}</p>}
                 {row.adminNote && row.adminNote !== row.reason && <p className="mt-1 break-words text-xs text-slate-700">Admin note: {row.adminNote}</p>}
                 {row.receiptId && row.receiptNumber && <button type="button" className="mt-1 text-xs font-medium text-teal-700 underline"
-                  onClick={() => void downloadOfficialFeeReceipt(row.receiptId!).catch((error) => showToast(error.message, 'error'))}>
+                  onClick={() => void (admin ? downloadOfficialFeeReceipt(row.receiptId!) : downloadOfficialReceiptWithProof(row.receiptId!))
+                    .catch((error) => showToast(error instanceof Error ? error.message : 'Could not download receipt.', 'error'))}>
                   Receipt #{row.receiptNumber}
                 </button>}
               </div>

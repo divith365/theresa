@@ -13,7 +13,7 @@ import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useToast } from '../../context/ToastContext';
 import { formatDateDMY, formatINR, getISTDateKey } from '../../utils/date';
 import { compressReceiptImageToWebp } from '../../utils/image';
-import { downloadOfficialFeeReceipt } from '../../utils/officialFeeReceipt';
+import { downloadOfficialReceiptWithProof } from '../../utils/officialFeeReceipt';
 import type { StudentFeeReceipt } from '../../types';
 
 export function StudentFeePage() {
@@ -111,7 +111,10 @@ export function StudentFeePage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <a href={receipt.receiptUrl} target="_blank" rel="noreferrer" className="font-medium text-teal-700 underline">View proof</a>
                     {receipt.status === 'RECEIVED' && receipt.officialReceiptNumber && <Button size="sm" variant="outline"
-                      onClick={() => void downloadOfficialFeeReceipt(receipt.id).catch((cause) => showToast(cause.message, 'error'))}>Official Receipt</Button>}
+                      onClick={() => void downloadOfficialReceiptWithProof(receipt.id)
+                        .catch((cause) => showToast(cause instanceof Error ? cause.message : 'Could not download receipt and proof.', 'error'))}>
+                      Receipt + Uploaded Proof PDF
+                    </Button>}
                     {receipt.canRemoveSubmission && <Button size="sm" variant="outline" onClick={() => setDeleteTarget(receipt)}>Remove</Button>}
                   </div>
                 </li>

@@ -3893,7 +3893,7 @@ export async function apiGetOfficialFeeReceipt(id: string) {
   if (!receipt || !student) throw new ApiError(404, 'Official receipt not found.');
   return { receipt, student: {
     name: student.name, rollNumber: student.rollNumber, semesterAtSubmission: receipt.semesterAtSubmission ?? null,
-  } };
+  }, entries: mockPassbookEntries(student.id) };
 }
 
 export async function apiUploadFeeReceipt(input: {

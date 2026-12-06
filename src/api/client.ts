@@ -1,5 +1,5 @@
 import * as mock from '../mock/store';
-import type { FeeAccount, PassbookPosting, PassbookReportScope, PassbookStudent, StudentPassbook } from '../../shared/feePassbook';
+import type { FeeAccount, PassbookEntry, PassbookPosting, PassbookReportScope, PassbookStudent, StudentPassbook } from '../../shared/feePassbook';
 import type {
   AdminActionLog,
   AdminAttendanceExportResponse,
@@ -1055,7 +1055,7 @@ export const api = {
   getOfficialFeeReceipt: (id: string) =>
     USE_MOCK
       ? runMock(() => mock.apiGetOfficialFeeReceipt(id))
-      : http<{ receipt: StudentFeeReceipt; student: { name: string; rollNumber: string; semesterAtSubmission: number | null } }>(
+      : http<{ receipt: StudentFeeReceipt; student: { name: string; rollNumber: string; semesterAtSubmission: number | null }; entries: PassbookEntry[] }>(
         `/api/v1/fees/receipts/${encodeURIComponent(id)}/official`
       ),
 

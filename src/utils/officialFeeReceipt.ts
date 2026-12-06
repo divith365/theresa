@@ -1,10 +1,10 @@
 import { HOSTEL_LABELS } from '../../shared/hostelFees';
-import { FEE_ACCOUNT_LABELS } from '../../shared/feePassbook';
+import { FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, passbookBalance } from '../../shared/feePassbook';
 import { api } from '../api/client';
 import { formatDateDMY, formatMonthYYYYMM, getISTDateKey } from './date';
 import { addTrustworkFooters, COLLEGE_NAME, loadPdfImage, loadTrustworkMark } from './pdfBranding';
 
-export async function createOfficialFeeReceiptPdf({ receipt, student }: Awaited<ReturnType<typeof api.getOfficialFeeReceipt>>) {
+export async function createOfficialFeeReceiptPdf({ receipt, student, entries }: Awaited<ReturnType<typeof api.getOfficialFeeReceipt>>) {
   if (receipt.status !== 'RECEIVED' || !receipt.officialReceiptNumber || !receipt.receivedDate) {
     throw new Error('This payment has no official receipt.');
   }
@@ -20,6 +20,8 @@ export async function createOfficialFeeReceiptPdf({ receipt, student }: Awaited<
   doc.setFontSize(34);
   doc.setTextColor(232, 238, 238);
   doc.text('OFFICIAL RECEIPT', 105, 166, { align: 'center', angle: -32 });
+  // Reset after the watermark so all receipt content stays high contrast.
+  doc.setTextColor(15, 23, 42);
   try {
     if (crest) doc.addImage(crest, 'JPEG', margin, 19, 19, 19);
   } catch {
@@ -78,7 +80,33 @@ export async function createOfficialFeeReceiptPdf({ receipt, student }: Awaited<
   doc.text(`Total received: ${money(receipt.receivedAmount ?? 0)}`, margin + width - 4, y + 4, { align: 'right' });
   doc.setFont('helvetica', 'normal');
   doc.text('Verified and issued by the college through the student portal.', margin, y + 20);
-  addTrustworkFooters(doc, trustworkMark, margin);
+  const balanceTop = y + 31;
+  doc.setFillColor(239, 246, 255);
+  doc.roundedRect(margin, balanceTop, width, 9, 1.5, 1.5, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(30, 64, 175);
+  doc.text('ACCOUNT BALANCES AS OF TODAY', margin + 4, balanceTop + 6);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  let balanceY = balanceTop + 17;
+  for (const account of FEE_ACCOUNTS) {
+    const balance = passbookBalance(entries, account);
+    const status = balance > 0 ? `Due: INR ${money(balance)}`
+      : balance < 0 ? `Advance: INR ${money(balance)}` : 'Cleared';
+    doc.setTextColor(15, 23, 42);
+    doc.text(FEE_ACCOUNT_LABELS[account], margin + 4, balanceY);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(balance > 0 ? 159 : balance < 0 ? 22 : 71, balance > 0 ? 18 : balance < 0 ? 101 : 85,
+      balance > 0 ? 57 : balance < 0 ? 52 : 105);
+    doc.text(status, margin + width - 4, balanceY, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    balanceY += 7;
+  }
+  doc.setFontSize(7.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Statement date: ${formatDateDMY(getISTDateKey(new Date().toISOString()))}`, margin + 4, balanceY + 1);
+  addTrustworkFooters(doc, trustworkMark, margin, [`Account balances shown as of ${formatDateDMY(getISTDateKey(new Date().toISOString()))}.`]);
   return doc;
 }
 
@@ -97,19 +125,38 @@ export async function downloadOfficialReceiptWithProof(id: string) {
   ]);
   const combined = await PDFDocument.load(receiptBytes);
   const bold = await combined.embedFont(StandardFonts.HelveticaBold);
-  const issuedDate = formatDateDMY(getISTDateKey(payment.receipt.issuedAt ?? payment.receipt.receivedDate ?? ''));
-  const stamp = `STUDENT SUBMITTED PROOF · VERIFIED BY COLLEGE · ${issuedDate} · RECEIPT #${payment.receipt.officialReceiptNumber}`;
+  const verifiedDate = formatDateDMY(getISTDateKey(payment.receipt.reviewedAt ?? payment.receipt.issuedAt ?? payment.receipt.receivedDate ?? ''));
+  const submittedDate = formatDateDMY(getISTDateKey(payment.receipt.createdAt));
+  const feeKinds = payment.receipt.hostelAllocations?.length
+    ? [...new Set(payment.receipt.hostelAllocations.map((item) => HOSTEL_LABELS[item.component]))]
+    : [FEE_ACCOUNT_LABELS[payment.receipt.account ?? (payment.receipt.feeType === 'COLLEGE' ? 'COLLEGE' : 'ACCOMMODATION')]];
+  const proofLines = [
+    `STUDENT SUBMITTED BY ${payment.student.name.toUpperCase()} ON ${submittedDate}`,
+    `VERIFIED BY COLLEGE ON ${verifiedDate}`,
+    `FEE ACCOUNT: ${feeKinds.join(' + ')} | RECEIPT #${payment.receipt.officialReceiptNumber}`,
+  ];
+  const drawProofMark = (page: import('pdf-lib').PDFPage) => {
+    const { width, height } = page.getSize();
+    page.drawRectangle({ x: 18, y: height - 59, width: width - 36, height: 48,
+      color: rgb(1, 1, 1), opacity: 0.9, borderColor: rgb(0.55, 0.12, 0.16), borderWidth: 0.8 });
+    proofLines.forEach((line, index) => page.drawText(line, {
+      x: 26, y: height - 25 - index * 12, size: index === 0 ? 8 : 8.2, font: bold,
+      color: rgb(0.38, 0.08, 0.12), maxWidth: width - 125,
+    }));
+    page.drawRectangle({ x: width - 86, y: height - 51, width: 58, height: 27,
+      borderColor: rgb(0.62, 0.12, 0.16), borderWidth: 1.2 });
+    page.drawText('VERIFIED', { x: width - 80, y: height - 35, size: 8.5, font: bold, color: rgb(0.62, 0.12, 0.16) });
+    page.drawText(verifiedDate, { x: width - 80, y: height - 45, size: 6.5, font: bold, color: rgb(0.38, 0.08, 0.12) });
+    page.drawText('COLLEGE VERIFIED COPY', { x: width * 0.19, y: height * 0.48, size: 20, font: bold,
+      color: rgb(0.7, 0.12, 0.16), opacity: 0.16, rotate: degrees(-28) });
+  };
 
   if (proof.type === 'application/pdf' || payment.receipt.receiptType === 'PDF') {
     const proofPdf = await PDFDocument.load(await proof.arrayBuffer());
     const pages = await combined.copyPages(proofPdf, proofPdf.getPageIndices());
     for (const page of pages) {
       combined.addPage(page);
-      const { width, height } = page.getSize();
-      page.drawText(stamp, { x: 28, y: height - 28, size: 8, font: bold, color: rgb(0.55, 0.12, 0.16),
-        maxWidth: width - 56 });
-      page.drawText('VERIFIED', { x: width - 122, y: height * 0.48, size: 22, font: bold,
-        color: rgb(0.7, 0.12, 0.16), opacity: 0.22, rotate: degrees(-28) });
+      drawProofMark(page);
     }
   } else {
     const bitmap = await createImageBitmap(proof);
@@ -126,13 +173,11 @@ export async function downloadOfficialReceiptWithProof(id: string) {
       blob ? resolve(blob) : reject(new Error('Could not prepare the uploaded proof for PDF.')), 'image/jpeg', 0.92));
     const image = await combined.embedJpg(await jpeg.arrayBuffer());
     const page = combined.addPage([595.28, 841.89]);
-    page.drawText(stamp, { x: 30, y: 810, size: 9, font: bold, color: rgb(0.55, 0.12, 0.16), maxWidth: 535 });
-    const scale = Math.min(535 / image.width, 740 / image.height);
+    drawProofMark(page);
+    const scale = Math.min(535 / image.width, 690 / image.height);
     const width = image.width * scale;
     const height = image.height * scale;
-    page.drawImage(image, { x: (595.28 - width) / 2, y: 35 + (740 - height) / 2, width, height });
-    page.drawText('VERIFIED', { x: 190, y: 410, size: 32, font: bold, color: rgb(0.7, 0.12, 0.16),
-      opacity: 0.2, rotate: degrees(-28) });
+    page.drawImage(image, { x: (595.28 - width) / 2, y: 35 + (690 - height) / 2, width, height });
   }
 
   const saved = await combined.save();
