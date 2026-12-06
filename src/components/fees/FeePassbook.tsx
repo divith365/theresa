@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Download } from 'lucide-react';
 import {
   FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, FEE_ENTRY_COLOURS,
   PASSBOOK_ENTRY_LABELS, formatPassbookPeriod, passbookBalance, passbookRows, type FeeAccount, type PassbookEntry, type PassbookStudent,
@@ -97,7 +97,12 @@ export function FeePassbook({ entries, student, admin = false }: {
                 </button>}
               </div>
               <div className="text-right">
-                <p className="font-semibold" style={{ color: row.amountPaise > 0 ? FEE_ENTRY_COLOURS.debit : FEE_ENTRY_COLOURS.credit }}>{formatINR(Math.abs(row.amountPaise) / 100)} {row.amountPaise > 0 ? 'debit' : 'credit'}</p>
+                <p className="inline-flex items-center justify-end gap-1 font-semibold" style={{ color: row.amountPaise > 0 ? FEE_ENTRY_COLOURS.debit : FEE_ENTRY_COLOURS.credit }}>
+                  {row.amountPaise > 0
+                    ? <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" />
+                    : <ArrowDownLeft aria-hidden="true" className="h-3.5 w-3.5" />}
+                  {formatINR(Math.abs(row.amountPaise) / 100)} {row.amountPaise > 0 ? 'debit' : 'credit'}
+                </p>
                 <p className="text-xs text-slate-600">{row.balance === null ? 'Historical payment' : `Account balance: ${passbookBalanceLabel(row.balance)}`}</p>
               </div>
             </li>

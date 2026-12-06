@@ -23,6 +23,19 @@ export async function createPassbookReportPdf(passbooks: StudentPassbook[], scop
     doc.setTextColor(colour);
     doc.text(value, x, y, { align });
   };
+  const flowArrow = (x: number, y: number, inward: boolean) => {
+    doc.setDrawColor('#ffffff');
+    doc.setLineWidth(0.45);
+    if (inward) {
+      doc.line(x + 3, y - 2, x, y + 1);
+      doc.line(x, y + 1, x + 1.3, y + 1);
+      doc.line(x, y + 1, x, y - 0.3);
+    } else {
+      doc.line(x, y + 1, x + 3, y - 2);
+      doc.line(x + 3, y - 2, x + 1.7, y - 2);
+      doc.line(x + 3, y - 2, x + 3, y - 0.7);
+    }
+  };
   const summaryColumns = [20, 55, 129, 166, 201, 236, 277];
   const detailColumns = [20, 65, 174, 227, 277];
 
@@ -37,6 +50,10 @@ export async function createPassbookReportPdf(passbooks: StudentPassbook[], scop
       : ['Semester', 'Account', 'Debits', 'Credits', 'Due', 'Advance', 'Net'];
     const xs = detail ? detailColumns : summaryColumns;
     labels.forEach((label, index) => text(label, xs[index], 41, 9, '#ffffff', true, index < 2 ? 'left' : 'right'));
+    if (!detail) {
+      flowArrow(130, 40.5, false);
+      flowArrow(167, 40.5, true);
+    }
     return 44;
   }
 

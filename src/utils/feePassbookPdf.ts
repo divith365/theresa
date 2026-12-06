@@ -32,6 +32,19 @@ export async function createFeePassbookPdf({ student, entries }: StudentPassbook
     doc.setTextColor(colour);
     doc.text(value, x, y, { align });
   };
+  const flowArrow = (x: number, y: number, inward: boolean, colour: string) => {
+    doc.setDrawColor(colour);
+    doc.setLineWidth(0.45);
+    if (inward) {
+      doc.line(x + 3, y - 2, x, y + 1);
+      doc.line(x, y + 1, x + 1.3, y + 1);
+      doc.line(x, y + 1, x, y - 0.3);
+    } else {
+      doc.line(x, y + 1, x + 3, y - 2);
+      doc.line(x + 3, y - 2, x + 1.7, y - 2);
+      doc.line(x + 3, y - 2, x + 3, y - 0.7);
+    }
+  };
 
   for (const [index, account] of FEE_ACCOUNTS.entries()) {
     if (index > 0) doc.addPage();
@@ -81,6 +94,8 @@ export async function createFeePassbookPdf({ student, entries }: StudentPassbook
       text('Description', 42, top + 5.7, 8.5, '#ffffff', true);
       text('Debit (INR)', 132, top + 5.7, 8.5, '#ffffff', true, 'right');
       text('Credit (INR)', 158, top + 5.7, 8.5, '#ffffff', true, 'right');
+      flowArrow(133, top + 5.2, false, '#ffffff');
+      flowArrow(159, top + 5.2, true, '#ffffff');
       text('Balance (INR)', 193, top + 5.7, 8.5, '#ffffff', true, 'right');
       return top + 9;
     }
@@ -113,8 +128,14 @@ export async function createFeePassbookPdf({ student, entries }: StudentPassbook
       text(formatDateDMY(getISTDateKey(row.date)), 17, y + 5.7, 8, muted);
       for (const [i, segment] of description.entries()) text(segment, 42, y + 5.7 + i * 4.1, 9, ink, true);
       for (const [i, segment] of metadata.entries()) text(segment, 42, y + 5.7 + description.length * 4.1 + i * 3.5, 7.5, muted);
-      if (row.amountPaise > 0) text(money(row.amountPaise), 132, y + 5.7, 9, FEE_ENTRY_COLOURS.debit, true, 'right');
-      if (row.amountPaise < 0) text(money(row.amountPaise), 158, y + 5.7, 9, FEE_ENTRY_COLOURS.credit, true, 'right');
+      if (row.amountPaise > 0) {
+        flowArrow(133, y + 5.2, false, FEE_ENTRY_COLOURS.debit);
+        text(money(row.amountPaise), 132, y + 5.7, 9, FEE_ENTRY_COLOURS.debit, true, 'right');
+      }
+      if (row.amountPaise < 0) {
+        flowArrow(159, y + 5.2, true, FEE_ENTRY_COLOURS.credit);
+        text(money(row.amountPaise), 158, y + 5.7, 9, FEE_ENTRY_COLOURS.credit, true, 'right');
+      }
       if (row.balance !== null) text(balanceLabel(row.balance), 193, y + 5.7, 8, ink, false, 'right');
       y += height;
     }

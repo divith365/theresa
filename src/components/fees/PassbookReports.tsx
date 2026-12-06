@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { ArrowDownLeft, ArrowUpRight } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, type PassbookReportScope } from '../../../shared/feePassbook';
@@ -62,8 +63,8 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
             return <div key={account} className="rounded-xl border p-3 text-sm" style={{ borderColor: colour.border, backgroundColor: colour.tint }}>
               <h3 className="font-semibold" style={{ color: colour.accent }}>{FEE_ACCOUNT_LABELS[account]}</h3>
               <dl className="mt-2 grid grid-cols-2 gap-y-1">
-                <dt>Debits</dt><dd className="text-right">{money(totals.debits)}</dd>
-                <dt>Credits</dt><dd className="text-right">{money(totals.credits)}</dd>
+                <dt className="flex items-center gap-1"><ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5 text-rose-700" />Debits</dt><dd className="text-right">{money(totals.debits)}</dd>
+                <dt className="flex items-center gap-1"><ArrowDownLeft aria-hidden="true" className="h-3.5 w-3.5 text-green-700" />Credits</dt><dd className="text-right">{money(totals.credits)}</dd>
                 <dt>Due</dt><dd className="text-right font-semibold text-rose-800">{money(totals.due)}</dd>
                 <dt>Advance</dt><dd className="text-right font-semibold text-green-800">{money(totals.advance)}</dd>
                 <dt>Net balance</dt><dd className="text-right">{money(totals.net)}</dd>
