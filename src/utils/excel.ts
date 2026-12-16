@@ -8,7 +8,7 @@ import type {
 } from '../types';
 import { formatIST } from './date';
 import {
-  marksUploadTemplateError, semesterTemplateLayout, semesterTemplateTitle, SUBJECT_MAXIMUM_ROW, type MarksUploadSelection,
+  allSemestersCurriculumTitle, marksUploadTemplateError, semesterTemplateLayout, semesterTemplateTitle, SUBJECT_MAXIMUM_ROW, type MarksUploadSelection,
 } from '../../shared/semesterTemplates';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -22,6 +22,7 @@ export interface ParsedSheet {
   headers: string[];
   rows: Array<{ rowNumber: number; values: Record<string, string> }>;
   templateSemester?: number;
+  templateAllSemesters?: boolean;
 }
 
 /**
@@ -61,7 +62,7 @@ export async function parseSpreadsheetFile(file: File, marksUpload?: MarksUpload
     const error = marksUploadTemplateError(matrix, layout, marksUpload);
     if (error) throw new Error(error);
   }
-  const { headerIndex, firstDataIndex, templateSemester } = layout;
+  const { headerIndex, firstDataIndex, templateSemester, templateAllSemesters } = layout;
   const rawHeaders = (matrix[headerIndex] ?? []).map((h) => String(h ?? '').trim());
   const normalizedHeaders = rawHeaders.map((h) => h.toLowerCase().replace(/\*/g, '').trim());
 
@@ -104,6 +105,7 @@ export async function parseSpreadsheetFile(file: File, marksUpload?: MarksUpload
     headers: normalizedHeaders,
     rows,
     templateSemester,
+    templateAllSemesters,
   };
 }
 
@@ -152,6 +154,25 @@ export async function downloadCurriculumTemplate(
   sheet['!cols'] = [{ wch: 14 }, { wch: 32 }, { wch: 18 }];
   XLSX.utils.book_append_sheet(workbook, sheet, `Semester ${semester} Subjects`);
   XLSX.writeFile(workbook, `bsc_nursing_curriculum_semester${semester}.xlsx`, { bookType: 'xlsx' });
+}
+
+export async function downloadAllCurriculumTemplate(
+  subjects: Array<{ semester: number; name: string; maxMarks?: number | null }>
+) {
+  const XLSX = await getXlsx();
+  const workbook = XLSX.utils.book_new();
+  const rows = [...subjects]
+    .sort((a, b) => a.semester - b.semester || a.name.localeCompare(b.name))
+    .map((subject) => [subject.semester, subject.name, subject.maxMarks ?? '']);
+  const sheet = XLSX.utils.aoa_to_sheet([
+    [allSemestersCurriculumTitle()],
+    ['Semester', 'Subject', 'Maximum Marks'],
+    ...(rows.length ? rows : [['', '', '']]),
+  ]);
+  sheet['!merges'] = [XLSX.utils.decode_range('A1:C1')];
+  sheet['!cols'] = [{ wch: 14 }, { wch: 32 }, { wch: 18 }];
+  XLSX.utils.book_append_sheet(workbook, sheet, 'All Semesters Subjects');
+  XLSX.writeFile(workbook, 'bsc_nursing_curriculum_all_semesters.xlsx', { bookType: 'xlsx' });
 }
 
 export async function downloadMarksTemplate(

@@ -4,7 +4,7 @@ import { api } from '../../api/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { queryKeys, useExamsAndSubjects, useModuleSettings } from '../../api/hooks';
 import type { CurriculumRow, Exam, Subject } from '../../types';
-import { downloadCurriculumTemplate, parseSpreadsheetFile } from '../../utils/excel';
+import { downloadAllCurriculumTemplate, downloadCurriculumTemplate, parseSpreadsheetFile } from '../../utils/excel';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/Modal';
 
@@ -119,6 +119,7 @@ export function CurriculumSettingsCard() {
         !values.subject && !values['maximum marks']
       ));
       if (entries.length === 0) throw new Error('Add at least one subject and its maximum marks before uploading.');
+      if (sheet.templateAllSemesters) setMessage('All Semesters template detected. Rows are checked using the Semester column.');
       const seen = new Set<string>();
       setRows(entries.map(({ rowNumber, values }) => {
         const semester = Number(values.semester || sheet.templateSemester);
@@ -133,7 +134,7 @@ export function CurriculumSettingsCard() {
         else if (seen.has(key)) rowError = 'Duplicate subject in this semester.';
         seen.add(key);
         return { rowNumber, semester, subject, maxMarks, error: rowError };
-      }));
+      }).sort((a, b) => a.semester - b.semester || a.rowNumber - b.rowNumber));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not read the spreadsheet.');
     } finally {
@@ -195,6 +196,26 @@ export function CurriculumSettingsCard() {
       await downloadCurriculumTemplate(semester, subjects, sharedMaximum);
     } catch {
       setError('Could not download the template.');
+    }
+  }
+
+  async function downloadAllSemestersTemplate() {
+    setError('');
+    setBusy(true);
+    try {
+      const data = await Promise.all(activeSemesters.map((semesterNumber) => api.getExamsAndSubjects(semesterNumber)));
+      const entries = data.flatMap((semesterData, index) => {
+        const firstMaximum = semesterData.exams[0]?.maxMarks;
+        const sharedMaximum = semesterData.exams.every((exam) => exam.maxMarks === firstMaximum) ? firstMaximum : undefined;
+        return semesterData.subjects.map((item) => ({
+          semester: activeSemesters[index], name: item.name, maxMarks: item.maxMarks ?? sharedMaximum,
+        }));
+      });
+      await downloadAllCurriculumTemplate(entries);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not download the all-semester template.');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -268,7 +289,11 @@ export function CurriculumSettingsCard() {
           {editingSubject && <Button type="button" variant="outline" disabled={busy} onClick={resetSubjectForm}>Cancel</Button>}
           <Button type="button" variant="outline" disabled={curriculum.isLoading || busy} leftIcon={<Download className="h-4 w-4" />}
             onClick={() => void downloadTemplate()}>
-            Download Template
+            This Semester Template
+          </Button>
+          <Button type="button" variant="outline" disabled={busy} leftIcon={<Download className="h-4 w-4" />}
+            onClick={() => void downloadAllSemestersTemplate()}>
+            All Semesters Template
           </Button>
           <label title="Upload curriculum spreadsheet" className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-xl border border-teal-700 bg-teal-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:border-teal-800 hover:bg-teal-800 focus-within:outline-none focus-within:ring-2 focus-within:ring-teal-600 focus-within:ring-offset-2 ${busy ? 'pointer-events-none opacity-60' : ''}`}>
             <FileUp aria-hidden="true" className="h-4 w-4" />
