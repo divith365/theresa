@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { FileUp, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { queryKeys, useExamsAndSubjects, useModuleSettings } from '../../api/hooks';
@@ -15,6 +15,7 @@ export function CurriculumSettingsCard() {
   const [error, setError] = useState('');
   const [subjectError, setSubjectError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const [selectedSemester, setSelectedSemester] = useState<number | null>(null);
   const [subject, setSubject] = useState('');
   const [maximum, setMaximum] = useState('');
@@ -100,6 +101,7 @@ export function CurriculumSettingsCard() {
   }
 
   async function preview(file: File) {
+    setPreviewing(true);
     setBusy(true);
     setRows([]);
     setMessage('');
@@ -136,6 +138,7 @@ export function CurriculumSettingsCard() {
       setError(cause instanceof Error ? cause.message : 'Could not read the spreadsheet.');
     } finally {
       setBusy(false);
+      setPreviewing(false);
     }
   }
 
@@ -308,18 +311,27 @@ export function CurriculumSettingsCard() {
         </div>
       </section>
       <h3 className="border-t border-slate-200 pt-3 text-sm font-semibold text-slate-900">Import Subjects from Excel</h3>
-      <Button variant="outline" disabled={curriculum.isLoading} onClick={() => void downloadTemplate()}>
+      <p className="text-xs leading-relaxed text-slate-600">
+        The template starts with the selected semester and its existing subjects and maximum marks. Edit those rows or add new ones; leaving a subject out will not delete it.
+      </p>
+      <Button variant="outline" disabled={curriculum.isLoading || busy} onClick={() => void downloadTemplate()}>
         Download Excel Template
       </Button>
-      <p className="text-xs text-slate-600">Blank semester cells use the semester shown in the template title.</p>
-      <label className="block text-sm font-medium text-slate-700">
-        Upload curriculum spreadsheet
-        <input type="file" accept=".xlsx,.xls,.csv" disabled={busy} className="mt-1 block w-full text-sm" onChange={(event) => {
+      <div className="space-y-2">
+        <p className="text-sm font-medium text-slate-700">Choose a curriculum spreadsheet</p>
+        <p className="text-xs leading-relaxed text-slate-600">
+          Select an Excel or CSV file to preview subjects and maximum marks. It is not saved until you review the preview and choose Save Curriculum. Matching subjects are updated, new ones are added, and subjects missing from the file are kept.
+        </p>
+        <label className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-xl border border-teal-700 bg-teal-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:border-teal-800 hover:bg-teal-800 focus-within:outline-none focus-within:ring-2 focus-within:ring-teal-600 focus-within:ring-offset-2 ${busy ? 'pointer-events-none opacity-60' : ''}`}>
+          <FileUp aria-hidden="true" className="h-4 w-4" />
+          <span>{previewing ? 'Reading spreadsheet…' : 'Choose spreadsheet'}</span>
+          <input type="file" accept=".xlsx,.xls,.csv" disabled={busy} className="sr-only" onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = '';
           if (file) void preview(file);
         }} />
-      </label>
+        </label>
+      </div>
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       {message && <p role="status" className="text-sm text-emerald-700">{message}</p>}
       {rows.length > 0 && (

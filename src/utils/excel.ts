@@ -31,7 +31,7 @@ export interface ParsedSheet {
 export async function parseSpreadsheetFile(file: File, marksUpload?: MarksUploadSelection): Promise<ParsedSheet> {
   const lower = file.name.toLowerCase();
   if (!lower.endsWith('.xlsx') && !lower.endsWith('.csv') && !lower.endsWith('.xls')) {
-    throw new Error('Unsupported file format. Please upload an .xlsx or .csv file.');
+    throw new Error('Unsupported file format. Please choose an .xlsx, .xls, or .csv file.');
   }
   if (file.size > MAX_UPLOAD_BYTES) {
     throw new Error('File exceeds the 5 MB maximum limit.');
