@@ -1,3 +1,5 @@
+import { SPREADSHEET_BANNER_ROWS, SPREADSHEET_BRAND, SPREADSHEET_COLLEGE_NAME } from './spreadsheetBranding';
+
 export type SemesterTemplateKind = 'Curriculum' | 'Student Upload' | 'Marks Upload';
 
 export const SUBJECT_MAXIMUM_ROW = 'Subject Maximum Marks';
@@ -12,14 +14,24 @@ export function allSemestersCurriculumTitle() {
 
 export function semesterTemplateLayout(matrix: unknown[][]) {
   const titlePattern = /^BSc Nursing \| (Semester ([1-8])|All Semesters) \| (Curriculum|Student Upload|Marks Upload)(?: \| (.+))?$/i;
-  let titleRow = 0;
-  let match = titlePattern.exec(String(matrix[0]?.[0] ?? '').trim());
-  if (!match) {
+  const offset = String(matrix[0]?.[0] ?? '').trim() === SPREADSHEET_COLLEGE_NAME &&
+    String(matrix[1]?.[0] ?? '').trim() === SPREADSHEET_BRAND ? SPREADSHEET_BANNER_ROWS : 0;
+  const plainLayout = {
+    headerIndex: offset,
+    firstDataIndex: offset + 1,
+    templateSemester: undefined,
+    templateAllSemesters: undefined,
+    templateKind: undefined,
+    templateAssessment: undefined,
+  };
+  let titleRow = offset;
+  let match = titlePattern.exec(String(matrix[titleRow]?.[0] ?? '').trim());
+  if (!match && offset === 0) {
     titleRow = 1;
     match = titlePattern.exec(String(matrix[1]?.[0] ?? '').trim());
   }
   if (!match || matrix[titleRow].slice(1).some((cell) => String(cell ?? '').trim())) {
-    return { headerIndex: 0, firstDataIndex: 1 };
+    return plainLayout;
   }
 
   const semesterLabel = match[1];
@@ -27,10 +39,10 @@ export function semesterTemplateLayout(matrix: unknown[][]) {
   const kind = match[3];
   const assessment = match[4];
   const isAllSemesters = semesterLabel.toLowerCase() === 'all semesters';
-  if ((isAllSemesters || titleRow === 1) && kind.toLowerCase() !== 'curriculum') return { headerIndex: 0, firstDataIndex: 1 };
+  if ((isAllSemesters || titleRow === 1) && kind.toLowerCase() !== 'curriculum') return plainLayout;
 
   const curriculumCover = titleRow === 1;
-  const headerIndex = curriculumCover ? 3 : 1;
+  const headerIndex = curriculumCover ? 3 : titleRow + 1;
   const hasMaximumRow = kind.toLowerCase() === 'marks upload' &&
     String(matrix[headerIndex + 1]?.[0] ?? '').trim().toLowerCase() === SUBJECT_MAXIMUM_ROW.toLowerCase();
   return {
@@ -53,7 +65,7 @@ export function marksUploadTemplateError(
   const [rollNumber, name] = (matrix[layout.headerIndex] ?? []).map((cell) =>
     String(cell ?? '').trim().toLowerCase().replace(/\*$/, '').trim()
   );
-  if (layout.templateKind !== 'marks upload' || layout.firstDataIndex !== 3 ||
+  if (layout.templateKind !== 'marks upload' || layout.firstDataIndex !== layout.headerIndex + 2 ||
       !layout.templateAssessment || rollNumber !== 'roll number' || name !== 'name') {
     return 'Upload the Marks Upload template from the portal. Marks exports and other spreadsheets cannot be uploaded.';
   }

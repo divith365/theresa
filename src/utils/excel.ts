@@ -7,6 +7,7 @@ import type {
   UploadRowError,
 } from '../types';
 import type { WorkSheet } from 'xlsx-js-style';
+import { createOfficialWorksheet } from './workbookStyle';
 import { formatIST } from './date';
 import {
   allSemestersCurriculumTitle, marksUploadTemplateError, semesterTemplateLayout, semesterTemplateTitle, SUBJECT_MAXIMUM_ROW, type MarksUploadSelection,
@@ -186,7 +187,7 @@ export async function downloadTeacherTemplate() {
     ['Name*', 'Phone*'],
     ['Dr. Anitha Krishnan (SAMPLE - delete this row)', '9840011223'],
   ];
-  const ws = XLSX.utils.aoa_to_sheet(data);
+  const ws = createOfficialWorksheet(XLSX.utils, data, 0);
   ws['!cols'] = [{ wch: 42 }, { wch: 16 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Teachers');
@@ -200,8 +201,7 @@ export async function downloadStudentTemplate(semester: number) {
     ['Roll Number*', 'Registration Number', 'Name*', 'Student Phone*', 'Parent Phone'],
     ['BN26-001 (SAMPLE - delete)', 'TNNMC2026001', 'Divya Bharathi S', '9841000001', '9841000002'],
   ];
-  const ws = XLSX.utils.aoa_to_sheet(data);
-  ws['!merges'] = [XLSX.utils.decode_range('A1:E1')];
+  const ws = createOfficialWorksheet(XLSX.utils, data, 1);
   ws['!cols'] = [{ wch: 28 }, { wch: 22 }, { wch: 26 }, { wch: 16 }, { wch: 16 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, `Semester ${semester} Students`);
@@ -262,13 +262,12 @@ export async function downloadMarksTemplate(
   const headers = ['Roll Number*', 'Name', ...subjects.map((subject) => subject.name)];
   const body = students.map((student) => [student.rollNumber, student.name]);
 
-  const ws = XLSX.utils.aoa_to_sheet([
+  const ws = createOfficialWorksheet(XLSX.utils, [
     [semesterTemplateTitle(year, 'Marks Upload', examName)],
     headers,
     [SUBJECT_MAXIMUM_ROW, '', ...subjects.map((subject) => subject.maxMarks)],
     ...body,
-  ]);
-  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } }];
+  ], 1);
   ws['!cols'] = [
     { wch: 24 },
     { wch: 26 },
@@ -276,7 +275,7 @@ export async function downloadMarksTemplate(
   ];
 
   // Add subtle helper sheet with instructions
-  const notesWs = XLSX.utils.aoa_to_sheet([
+  const notesWs = createOfficialWorksheet(XLSX.utils, [
     ['Instructions for Marks Upload'],
     ['Exam', examName],
     ['Semester', year],
@@ -284,7 +283,7 @@ export async function downloadMarksTemplate(
     ['Subject', 'Maximum Marks'],
     ...subjects.map((subject) => [subject.name, subject.maxMarks]),
     ['Note', 'Do not edit Roll Number column. Name is for reference only.'],
-  ]);
+  ], 4);
   notesWs['!cols'] = [{ wch: 16 }, { wch: 70 }];
 
   const wb = XLSX.utils.book_new();
@@ -298,7 +297,7 @@ export async function downloadErrorReport(errors: UploadRowError[], prefix = 'up
   const XLSX = await getXlsx();
   const headers = ['Row Number', 'Field', 'Identifier', 'Reason'];
   const rows = errors.map((e) => [e.rowNumber, e.field, e.identifier ?? '', e.reason]);
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  const ws = createOfficialWorksheet(XLSX.utils, [headers, ...rows], 0);
   ws['!cols'] = [{ wch: 12 }, { wch: 18 }, { wch: 22 }, { wch: 52 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Errors');
@@ -348,7 +347,7 @@ export async function exportStudentsToExcel(
     s.year,
     s.status,
   ]);
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  const ws = createOfficialWorksheet(XLSX.utils, [headers, ...rows], 0);
   ws['!cols'] = [
     { wch: 14 },
     { wch: 18 },
@@ -397,7 +396,7 @@ export async function exportMarksGridToExcel(params: {
       return c.marksObtained;
     }),
   ]);
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...body]);
+  const ws = createOfficialWorksheet(XLSX.utils, [headers, ...body], 0);
   ws['!cols'] = [{ wch: 14 }, { wch: 26 }, ...params.subjects.map(() => ({ wch: 16 }))];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Marks');
@@ -424,12 +423,12 @@ export async function exportStudentAllExamsToExcel(params: {
       return `${m.marksObtained}/${sub.maxMarks ?? ex.maxMarks}`;
     }),
   ]);
-  const ws = XLSX.utils.aoa_to_sheet([
+  const ws = createOfficialWorksheet(XLSX.utils, [
     [`${params.student.rollNumber} - ${params.student.name} (${params.student.program} Semester ${params.student.semester ?? 1})`],
     [],
     headers,
     ...rows,
-  ]);
+  ], 2);
   ws['!cols'] = [{ wch: 18 }, ...params.exams.map(() => ({ wch: 22 }))];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Student Marks');
@@ -458,7 +457,7 @@ export async function exportTeachersToExcel(
     t.email ?? '',
     t.status,
   ]);
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  const ws = createOfficialWorksheet(XLSX.utils, [headers, ...rows], 0);
   ws['!cols'] = [{ wch: 26 }, { wch: 14 }, { wch: 18 }, { wch: 20 }, { wch: 30 }, { wch: 28 }, { wch: 14 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Teachers');
@@ -517,7 +516,7 @@ export async function exportDailyAttendanceToExcel(data: AdminAttendanceResponse
       rec?.wfhNote ?? '',
     ];
   });
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  const ws = createOfficialWorksheet(XLSX.utils, [headers, ...rows], 0);
   ws['!cols'] = [
     { wch: 12 },
     { wch: 24 },
@@ -561,12 +560,12 @@ export async function exportAttendanceRangeToExcel(data: AdminAttendanceExportRe
     t.missingPunchOutDays,
     t.approvedLeaveDaysInRange,
   ]);
-  const summaryWs = XLSX.utils.aoa_to_sheet([
+  const summaryWs = createOfficialWorksheet(XLSX.utils, [
     [`Attendance Summary (${data.startDate} to ${data.endDate})`],
     [],
     summaryHeaders,
     ...summaryRows,
-  ]);
+  ], 2);
   summaryWs['!cols'] = [
     { wch: 24 },
     { wch: 18 },
@@ -608,7 +607,7 @@ export async function exportAttendanceRangeToExcel(data: AdminAttendanceExportRe
     formatDurationCell(r.punchInAt, r.punchOutAt),
     r.wfhNote ?? '',
   ]);
-  const logWs = XLSX.utils.aoa_to_sheet([logHeaders, ...logRows]);
+  const logWs = createOfficialWorksheet(XLSX.utils, [logHeaders, ...logRows], 0);
   logWs['!cols'] = [
     { wch: 12 },
     { wch: 24 },
@@ -664,12 +663,12 @@ export async function exportMyAttendanceToExcel(
     formatDurationCell(r.punchInAt, r.punchOutAt),
     r.wfhNote ?? '',
   ]);
-  const ws = XLSX.utils.aoa_to_sheet([
+  const ws = createOfficialWorksheet(XLSX.utils, [
     [`Attendance History - ${teacherName}`],
     [],
     headers,
     ...rows,
-  ]);
+  ], 2);
   ws['!cols'] = [
     { wch: 12 },
     { wch: 10 },
@@ -718,7 +717,7 @@ export async function exportAdminLeavesToExcel(
     formatIST(l.createdAt),
     l.reviewedAt ? formatIST(l.reviewedAt) : '',
   ]);
-  const reqWs = XLSX.utils.aoa_to_sheet([reqHeaders, ...reqRows]);
+  const reqWs = createOfficialWorksheet(XLSX.utils, [reqHeaders, ...reqRows], 0);
   reqWs['!cols'] = [
     { wch: 24 },
     { wch: 18 },
@@ -751,7 +750,7 @@ export async function exportAdminLeavesToExcel(
     a.pendingDays,
     a.availableDays,
   ]);
-  const allocWs = XLSX.utils.aoa_to_sheet([allocHeaders, ...allocRows]);
+  const allocWs = createOfficialWorksheet(XLSX.utils, [allocHeaders, ...allocRows], 0);
   allocWs['!cols'] = [
     { wch: 24 },
     { wch: 18 },
