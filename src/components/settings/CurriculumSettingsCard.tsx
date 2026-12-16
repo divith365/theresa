@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileUp, Trash2 } from 'lucide-react';
+import { Download, FileUp, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { queryKeys, useExamsAndSubjects, useModuleSettings } from '../../api/hooks';
@@ -261,11 +261,24 @@ export function CurriculumSettingsCard() {
             }}
             className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2" />
         </label>
-        <div className="flex gap-2 sm:col-span-3">
+        <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
           <Button type="submit" disabled={busy}>
             {editingSubject ? 'Save Changes' : 'Add Subject'}
           </Button>
           {editingSubject && <Button type="button" variant="outline" disabled={busy} onClick={resetSubjectForm}>Cancel</Button>}
+          <Button type="button" variant="outline" disabled={curriculum.isLoading || busy} leftIcon={<Download className="h-4 w-4" />}
+            onClick={() => void downloadTemplate()}>
+            Download Template
+          </Button>
+          <label title="Upload curriculum spreadsheet" className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-xl border border-teal-700 bg-teal-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:border-teal-800 hover:bg-teal-800 focus-within:outline-none focus-within:ring-2 focus-within:ring-teal-600 focus-within:ring-offset-2 ${busy ? 'pointer-events-none opacity-60' : ''}`}>
+            <FileUp aria-hidden="true" className="h-4 w-4" />
+            <span>{previewing ? 'Reading…' : 'Upload'}</span>
+            <input type="file" accept=".xlsx,.xls,.csv" disabled={busy} className="sr-only" onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void preview(file);
+            }} />
+          </label>
         </div>
         {subjectError && <p role="alert" className="text-sm text-rose-700 sm:col-span-3">{subjectError}</p>}
       </form>
@@ -310,28 +323,6 @@ export function CurriculumSettingsCard() {
           })}
         </div>
       </section>
-      <h3 className="border-t border-slate-200 pt-3 text-sm font-semibold text-slate-900">Import Subjects from Excel</h3>
-      <p className="text-xs leading-relaxed text-slate-600">
-        The template starts with the selected semester and its existing subjects and maximum marks. Edit those rows or add new ones; leaving a subject out will not delete it.
-      </p>
-      <Button variant="outline" disabled={curriculum.isLoading || busy} onClick={() => void downloadTemplate()}>
-        Download Excel Template
-      </Button>
-      <div className="space-y-2">
-        <p className="text-sm font-medium text-slate-700">Choose a curriculum spreadsheet</p>
-        <p className="text-xs leading-relaxed text-slate-600">
-          Select an Excel or CSV file to preview subjects and maximum marks. It is not saved until you review the preview and choose Save Curriculum. Matching subjects are updated, new ones are added, and subjects missing from the file are kept.
-        </p>
-        <label className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-xl border border-teal-700 bg-teal-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:border-teal-800 hover:bg-teal-800 focus-within:outline-none focus-within:ring-2 focus-within:ring-teal-600 focus-within:ring-offset-2 ${busy ? 'pointer-events-none opacity-60' : ''}`}>
-          <FileUp aria-hidden="true" className="h-4 w-4" />
-          <span>{previewing ? 'Reading spreadsheet…' : 'Choose spreadsheet'}</span>
-          <input type="file" accept=".xlsx,.xls,.csv" disabled={busy} className="sr-only" onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (file) void preview(file);
-        }} />
-        </label>
-      </div>
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       {message && <p role="status" className="text-sm text-emerald-700">{message}</p>}
       {rows.length > 0 && (
