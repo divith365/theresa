@@ -6,6 +6,7 @@ import type {
   TeacherLeaveAllocation,
   UploadRowError,
 } from '../types';
+import type { WorkSheet } from 'xlsx-js-style';
 import { formatIST } from './date';
 import {
   allSemestersCurriculumTitle, marksUploadTemplateError, semesterTemplateLayout, semesterTemplateTitle, SUBJECT_MAXIMUM_ROW, type MarksUploadSelection,
@@ -13,9 +14,79 @@ import {
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_UPLOAD_ROWS = 1000;
+const CURRICULUM_COLLEGE_NAME = "St. Theresa's College of Nursing";
+const CURRICULUM_EXTRA_ROWS = 8;
 
 async function getXlsx() {
-  return import('xlsx');
+  const loaded = await import('xlsx-js-style');
+  const runtime = loaded as unknown as { default?: typeof import('xlsx-js-style') };
+  return runtime.default ?? loaded;
+}
+
+function styleCurriculumTemplate(sheet: WorkSheet, lastRow: number) {
+  const border = {
+    top: { style: 'thin', color: { rgb: 'CBD5E1' } },
+    bottom: { style: 'thin', color: { rgb: 'CBD5E1' } },
+    left: { style: 'thin', color: { rgb: 'CBD5E1' } },
+    right: { style: 'thin', color: { rgb: 'CBD5E1' } },
+  };
+  const setCellStyle = (address: string, style: Record<string, unknown>) => {
+    sheet[address] ??= { t: 's', v: '' };
+    sheet[address].s = style;
+  };
+
+  for (let col = 0; col < 3; col++) {
+    const letter = String.fromCharCode(65 + col);
+    setCellStyle(`${letter}1`, {
+      font: { name: 'Arial', sz: 16, bold: true, color: { rgb: 'FFFFFF' } },
+      fill: { patternType: 'solid', fgColor: { rgb: '0F5B58' } },
+      alignment: { horizontal: 'left', vertical: 'center' },
+    });
+    setCellStyle(`${letter}2`, {
+      font: { name: 'Arial', sz: 11, bold: true, color: { rgb: '16324F' } },
+      fill: { patternType: 'solid', fgColor: { rgb: 'E8F1F5' } },
+      alignment: { horizontal: 'left', vertical: 'center' },
+    });
+    setCellStyle(`${letter}3`, {
+      font: { name: 'Arial', sz: 8, color: { rgb: '64748B' } },
+      fill: { patternType: 'solid', fgColor: { rgb: 'F8FAFC' } },
+      alignment: { horizontal: 'right', vertical: 'center' },
+    });
+    setCellStyle(`${letter}4`, {
+      font: { name: 'Arial', sz: 10, bold: true, color: { rgb: 'FFFFFF' } },
+      fill: { patternType: 'solid', fgColor: { rgb: '164E63' } },
+      alignment: { horizontal: col === 1 ? 'left' : 'center', vertical: 'center', wrapText: true },
+      border,
+    });
+  }
+
+  for (let row = 5; row <= lastRow; row++) {
+    const bandedFill = row % 2 === 0 ? 'F1F7FA' : 'FFFFFF';
+    for (let col = 0; col < 3; col++) {
+      const letter = String.fromCharCode(65 + col);
+      setCellStyle(`${letter}${row}`, {
+        font: { name: 'Arial', sz: 10, color: { rgb: '1E293B' } },
+        fill: { patternType: 'solid', fgColor: { rgb: bandedFill } },
+        alignment: { horizontal: col === 1 ? 'left' : col === 2 ? 'right' : 'center', vertical: 'center' },
+        border,
+        ...(col === 2 ? { numFmt: '0.##' } : {}),
+      });
+    }
+  }
+
+  sheet['!merges'] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 2 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 2 } },
+    { s: { r: 2, c: 0 }, e: { r: 2, c: 2 } },
+  ];
+  sheet['!rows'] = [
+    { hpt: 30 }, { hpt: 22 }, { hpt: 16 }, { hpt: 25 },
+    ...Array.from({ length: Math.max(0, lastRow - 4) }, () => ({ hpt: 23 })),
+  ];
+  sheet['!cols'] = [{ wch: 15 }, { wch: 38 }, { wch: 22 }];
+  sheet['!autofilter'] = { ref: `A4:C${lastRow}` };
+  sheet['A1'].v = CURRICULUM_COLLEGE_NAME;
+  sheet['A3'].v = 'trustwork.co.in';
 }
 
 export interface ParsedSheet {
@@ -144,14 +215,18 @@ export async function downloadCurriculumTemplate(
 ) {
   const XLSX = await getXlsx();
   const workbook = XLSX.utils.book_new();
-  const rows = subjects.map((subject) => [semester, subject.name, subject.maxMarks ?? defaultMaximum ?? '']);
+  const rows = [
+    ...subjects.map((subject) => [semester, subject.name, subject.maxMarks ?? defaultMaximum ?? '']),
+    ...Array.from({ length: CURRICULUM_EXTRA_ROWS }, () => [semester, '', '']),
+  ];
   const sheet = XLSX.utils.aoa_to_sheet([
+    [CURRICULUM_COLLEGE_NAME],
     [semesterTemplateTitle(semester, 'Curriculum')],
+    ['trustwork.co.in'],
     ['Semester', 'Subject', 'Maximum Marks'],
-    ...(rows.length > 0 ? rows : [[semester, '', '']]),
+    ...rows,
   ]);
-  sheet['!merges'] = [XLSX.utils.decode_range('A1:C1')];
-  sheet['!cols'] = [{ wch: 14 }, { wch: 32 }, { wch: 18 }];
+  styleCurriculumTemplate(sheet, rows.length + 4);
   XLSX.utils.book_append_sheet(workbook, sheet, `Semester ${semester} Subjects`);
   XLSX.writeFile(workbook, `bsc_nursing_curriculum_semester${semester}.xlsx`, { bookType: 'xlsx' });
 }
@@ -165,12 +240,14 @@ export async function downloadAllCurriculumTemplate(
     .sort((a, b) => a.semester - b.semester || a.name.localeCompare(b.name))
     .map((subject) => [subject.semester, subject.name, subject.maxMarks ?? '']);
   const sheet = XLSX.utils.aoa_to_sheet([
+    [CURRICULUM_COLLEGE_NAME],
     [allSemestersCurriculumTitle()],
+    ['trustwork.co.in'],
     ['Semester', 'Subject', 'Maximum Marks'],
-    ...(rows.length ? rows : [['', '', '']]),
+    ...rows,
+    ...Array.from({ length: CURRICULUM_EXTRA_ROWS }, () => ['', '', '']),
   ]);
-  sheet['!merges'] = [XLSX.utils.decode_range('A1:C1')];
-  sheet['!cols'] = [{ wch: 14 }, { wch: 32 }, { wch: 18 }];
+  styleCurriculumTemplate(sheet, rows.length + CURRICULUM_EXTRA_ROWS + 4);
   XLSX.utils.book_append_sheet(workbook, sheet, 'All Semesters Subjects');
   XLSX.writeFile(workbook, 'bsc_nursing_curriculum_all_semesters.xlsx', { bookType: 'xlsx' });
 }

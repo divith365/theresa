@@ -1,4 +1,4 @@
-import type { WorkBook, WorkSheet } from 'xlsx';
+import type { WorkBook, WorkSheet } from 'xlsx-js-style';
 import {
   FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, passbookBalance, passbookEntryLabel, formatPassbookPeriod, passbookRows, type FeeAccount,
   type PassbookEntry, type PassbookOutstandingRow, type PassbookReportScope, type StudentPassbook,
@@ -11,6 +11,12 @@ const ledgerHeader = ['Date', 'Entry type', 'Description', 'Billing period', 'Of
 const totalsHeader = ['Debits (INR)', 'Credits (INR)', 'Due (INR)', 'Advance (INR)', 'Net (INR)'];
 type Cell = string | number | null;
 
+async function getXlsx() {
+  const loaded = await import('xlsx-js-style');
+  const runtime = loaded as unknown as { default?: typeof import('xlsx-js-style') };
+  return runtime.default ?? loaded;
+}
+
 function ledgerRows(entries: PassbookEntry[], account: FeeAccount): Cell[][] {
   return passbookRows(entries, account).map((entry) => [
     formatDateDMY(getISTDateKey(entry.date)), entry.historical ? 'Historical payment' : passbookEntryLabel(entry),
@@ -22,7 +28,7 @@ function ledgerRows(entries: PassbookEntry[], account: FeeAccount): Cell[][] {
 }
 
 export async function createPassbookWorkbook(passbook: StudentPassbook): Promise<WorkBook> {
-  const { utils } = await import('xlsx');
+  const { utils } = await getXlsx();
   const workbook = utils.book_new();
   for (const account of FEE_ACCOUNTS) {
     const rows = ledgerRows(passbook.entries, account);
@@ -38,7 +44,7 @@ export async function createPassbookWorkbook(passbook: StudentPassbook): Promise
   return workbook;
 }
 
-function applyTable(utils: typeof import('xlsx').utils, sheet: WorkSheet, headerRow: number, count: number, amounts: number[], columns: number) {
+function applyTable(utils: typeof import('xlsx-js-style').utils, sheet: WorkSheet, headerRow: number, count: number, amounts: number[], columns: number) {
   sheet['!autofilter'] = { ref: utils.encode_range({ s: { r: headerRow, c: 0 }, e: { r: headerRow + count, c: columns - 1 } }) };
   for (let row = headerRow + 1; row <= headerRow + count; row++) {
     for (const c of amounts) {
@@ -55,7 +61,7 @@ function amounts(totals: AccountTotals): number[] {
 }
 
 export async function createPassbookReportWorkbook(passbooks: StudentPassbook[], scope: PassbookReportScope): Promise<WorkBook> {
-  const { utils } = await import('xlsx');
+  const { utils } = await getXlsx();
   const book = utils.book_new();
   const report = summarizePassbooks(passbooks);
   const label = scope === 'ALL' ? 'All enabled semesters' : `Semester ${scope}`;
@@ -89,19 +95,19 @@ export async function createPassbookReportWorkbook(passbooks: StudentPassbook[],
 }
 
 export async function downloadPassbookExcel(passbook: StudentPassbook) {
-  const { writeFile } = await import('xlsx');
+  const { writeFile } = await getXlsx();
   writeFile(await createPassbookWorkbook(passbook), `Fee-Passbook-${passbook.student.rollNumber.replace(/[^\w-]/g, '-')}.xlsx`);
 }
 
 export async function downloadPassbookReportExcel(passbooks: StudentPassbook[], scope: PassbookReportScope) {
-  const { writeFile } = await import('xlsx');
+  const { writeFile } = await getXlsx();
   writeFile(await createPassbookReportWorkbook(passbooks, scope), `Fee-Passbooks-${scope === 'ALL' ? 'All-Enabled-Semesters' : `Semester-${scope}`}.xlsx`);
 }
 
 export async function createPassbookOutstandingWorkbook(
   rows: PassbookOutstandingRow[], scope: PassbookReportScope, account: FeeAccount | 'ALL',
 ): Promise<WorkBook> {
-  const { utils } = await import('xlsx');
+  const { utils } = await getXlsx();
   const accountLabel = account === 'ALL' ? 'All fee accounts' : FEE_ACCOUNT_LABELS[account];
   const semesterLabel = scope === 'ALL' ? 'All enabled semesters' : `Semester ${scope}`;
   const totalDue = rows.reduce((sum, row) => sum + row.duePaise, 0) / 100;
@@ -124,7 +130,7 @@ export async function createPassbookOutstandingWorkbook(
 export async function downloadPassbookOutstandingExcel(
   rows: PassbookOutstandingRow[], scope: PassbookReportScope, account: FeeAccount | 'ALL',
 ) {
-  const { writeFile } = await import('xlsx');
+  const { writeFile } = await getXlsx();
   const accountLabel = account === 'ALL' ? 'All-Accounts' : FEE_ACCOUNT_LABELS[account].replace(/\s+/g, '-');
   const semesterLabel = scope === 'ALL' ? 'All-Enabled-Semesters' : `Semester-${scope}`;
   writeFile(await createPassbookOutstandingWorkbook(rows, scope, account), `Outstanding-Fees-${semesterLabel}-${accountLabel}.xlsx`);
@@ -133,7 +139,7 @@ export async function downloadPassbookOutstandingExcel(
 export async function createPassbookNoDuesWorkbook(
   passbooks: StudentPassbook[], scope: PassbookReportScope, account: FeeAccount | 'ALL',
 ): Promise<WorkBook> {
-  const { utils } = await import('xlsx');
+  const { utils } = await getXlsx();
   const selectedAccounts = account === 'ALL' ? FEE_ACCOUNTS : [account];
   const accountLabel = account === 'ALL' ? 'All three accounts' : FEE_ACCOUNT_LABELS[account];
   const semesterLabel = scope === 'ALL' ? 'All enabled semesters' : `Semester ${scope}`;
@@ -159,7 +165,7 @@ export async function createPassbookNoDuesWorkbook(
 export async function downloadPassbookNoDuesExcel(
   passbooks: StudentPassbook[], scope: PassbookReportScope, account: FeeAccount | 'ALL',
 ) {
-  const { writeFile } = await import('xlsx');
+  const { writeFile } = await getXlsx();
   const accountLabel = account === 'ALL' ? 'All-Accounts' : FEE_ACCOUNT_LABELS[account].replace(/\s+/g, '-');
   const semesterLabel = scope === 'ALL' ? 'All-Enabled-Semesters' : `Semester-${scope}`;
   writeFile(await createPassbookNoDuesWorkbook(passbooks, scope, account), `No-Dues-Students-${semesterLabel}-${accountLabel}.xlsx`);

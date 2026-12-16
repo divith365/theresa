@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import * as XLSX from 'xlsx-js-style';
 import { HttpError } from './types';
 import { marksUploadTemplateError, semesterTemplateLayout, type MarksUploadSelection } from '../shared/semesterTemplates';
 
@@ -14,7 +14,7 @@ export interface ParsedSpreadsheet {
 export async function parseUploadedSpreadsheet(file: File, marksUpload?: MarksUploadSelection): Promise<ParsedSpreadsheet> {
   const lower = file.name.toLowerCase();
   if (!lower.endsWith('.xlsx') && !lower.endsWith('.csv') && !lower.endsWith('.xls')) {
-    throw new HttpError(400, 'Unsupported file format. Please upload an .xlsx or .csv file.');
+    throw new HttpError(400, 'Unsupported file format. Please choose an .xlsx, .xls, or .csv file.');
   }
   if (file.size > MAX_UPLOAD_BYTES) {
     throw new HttpError(400, 'File exceeds the 5 MB maximum limit.');

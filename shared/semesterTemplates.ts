@@ -11,9 +11,14 @@ export function allSemestersCurriculumTitle() {
 }
 
 export function semesterTemplateLayout(matrix: unknown[][]) {
-  const title = String(matrix[0]?.[0] ?? '').trim();
-  const match = /^BSc Nursing \| (Semester ([1-8])|All Semesters) \| (Curriculum|Student Upload|Marks Upload)(?: \| (.+))?$/i.exec(title);
-  if (!match || matrix[0].slice(1).some((cell) => String(cell ?? '').trim())) {
+  const titlePattern = /^BSc Nursing \| (Semester ([1-8])|All Semesters) \| (Curriculum|Student Upload|Marks Upload)(?: \| (.+))?$/i;
+  let titleRow = 0;
+  let match = titlePattern.exec(String(matrix[0]?.[0] ?? '').trim());
+  if (!match) {
+    titleRow = 1;
+    match = titlePattern.exec(String(matrix[1]?.[0] ?? '').trim());
+  }
+  if (!match || matrix[titleRow].slice(1).some((cell) => String(cell ?? '').trim())) {
     return { headerIndex: 0, firstDataIndex: 1 };
   }
 
@@ -22,13 +27,15 @@ export function semesterTemplateLayout(matrix: unknown[][]) {
   const kind = match[3];
   const assessment = match[4];
   const isAllSemesters = semesterLabel.toLowerCase() === 'all semesters';
-  if (isAllSemesters && kind.toLowerCase() !== 'curriculum') return { headerIndex: 0, firstDataIndex: 1 };
+  if ((isAllSemesters || titleRow === 1) && kind.toLowerCase() !== 'curriculum') return { headerIndex: 0, firstDataIndex: 1 };
 
+  const curriculumCover = titleRow === 1;
+  const headerIndex = curriculumCover ? 3 : 1;
   const hasMaximumRow = kind.toLowerCase() === 'marks upload' &&
-    String(matrix[2]?.[0] ?? '').trim().toLowerCase() === SUBJECT_MAXIMUM_ROW.toLowerCase();
+    String(matrix[headerIndex + 1]?.[0] ?? '').trim().toLowerCase() === SUBJECT_MAXIMUM_ROW.toLowerCase();
   return {
-    headerIndex: 1,
-    firstDataIndex: hasMaximumRow ? 3 : 2,
+    headerIndex,
+    firstDataIndex: headerIndex + (hasMaximumRow ? 2 : 1),
     templateSemester: semester,
     templateAllSemesters: isAllSemesters,
     templateKind: kind.toLowerCase(),
