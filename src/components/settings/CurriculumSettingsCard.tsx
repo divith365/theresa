@@ -309,30 +309,50 @@ export function CurriculumSettingsCard() {
       </form>
       {curriculum.isError && <p role="alert" className="text-sm text-rose-700">Could not load subjects for this semester.</p>}
       {curriculum.data && curriculum.data.subjects.length > 0 && (
-        <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 px-3 text-sm">
-          {curriculum.data.subjects.map((item) => (
-            <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={item.id}>
-              <span>{item.name} · {item.maxMarks ?? 'Exam default'}</span>
-              <div className="flex gap-2">
-                <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Edit ${item.name}`} onClick={() => {
-                  setEditingSubject(item);
-                  setSubject(item.name);
-                  setMaximum(item.maxMarks == null ? '' : String(item.maxMarks));
-                  setSubjectError('');
-                  subjectInput.current?.focus();
-                }}>Edit</Button>
-                <span title={item.canDelete ? `Delete ${item.name}` : 'Subjects with recorded marks or mark history are protected.'}>
-                  <button type="button" disabled={busy || !item.canDelete}
-                    aria-label={item.canDelete ? `Delete ${item.name}` : `${item.name} cannot be deleted`}
-                    onClick={() => setDeleteTarget(item)}
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 text-rose-700 hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 disabled:border-slate-200 disabled:text-slate-400 disabled:hover:bg-transparent">
-                    <Trash2 aria-hidden="true" className="h-4 w-4" />
-                  </button>
-                </span>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <div className="overflow-hidden rounded-xl border border-slate-200">
+          <table aria-label={`Semester ${semester} subjects`} className="w-full text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+              <tr>
+                <th scope="col" className="px-2 py-2.5 text-left sm:px-3">Subject</th>
+                <th scope="col" className="w-16 px-1 py-2.5 text-center sm:w-28">Max Marks</th>
+                <th scope="col" className="w-px px-2 py-2.5 text-right sm:px-3">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {curriculum.data.subjects.map((item) => (
+                <tr key={item.id}>
+                  <th scope="row" className="min-w-0 break-words px-2 py-2.5 text-left font-medium text-slate-900 sm:px-3">
+                    {item.name}
+                  </th>
+                  <td className="px-1 py-2.5 text-center">
+                    {item.maxMarks == null
+                      ? <span className="text-xs text-slate-500">Exam default</span>
+                      : <span className="font-semibold tabular-nums text-slate-900">{item.maxMarks}</span>}
+                  </td>
+                  <td className="px-2 py-2 sm:px-3">
+                    <div className="flex items-center justify-end gap-1 sm:gap-2">
+                      <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Edit ${item.name}`} onClick={() => {
+                        setEditingSubject(item);
+                        setSubject(item.name);
+                        setMaximum(item.maxMarks == null ? '' : String(item.maxMarks));
+                        setSubjectError('');
+                        subjectInput.current?.focus();
+                      }}>Edit</Button>
+                      <span title={item.canDelete ? `Delete ${item.name}` : 'Subjects with recorded marks or mark history are protected.'}>
+                        <button type="button" disabled={busy || !item.canDelete}
+                          aria-label={item.canDelete ? `Delete ${item.name}` : `${item.name} cannot be deleted`}
+                          onClick={() => setDeleteTarget(item)}
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 text-rose-700 hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 disabled:border-slate-200 disabled:text-slate-400 disabled:hover:bg-transparent">
+                          <Trash2 aria-hidden="true" className="h-4 w-4" />
+                        </button>
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <section className="border-t border-slate-200 pt-3" aria-labelledby="semester-availability-heading">
         <h3 id="semester-availability-heading" className="text-sm font-semibold text-slate-900">Semester Availability</h3>
