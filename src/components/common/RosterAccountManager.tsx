@@ -18,13 +18,12 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const [searchTerm, setSearchTerm] = useState('');
   const [semesterFilter, setSemesterFilter] = useState<number | undefined>();
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<RosterAccount[]>([]);
   const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE' | RosterSecurityAction; accounts: RosterAccount[]; matchingCount: number } | null>(null);
   const [destinationSemester, setDestinationSemester] = useState<number | null>(null);
   const [roleSelection, setRoleSelection] = useState('');
   const [securityOpen, setSecurityOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [processed, setProcessed] = useState(0);
   const [error, setError] = useState('');
   const { showToast } = useToast();
   const client = useQueryClient();
@@ -56,8 +55,10 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const roles = useQuery({ queryKey: queryKeys.roles, queryFn: api.getRoles,
     enabled: userType === 'TEACHER' && !inactive, staleTime: 5 * 60 * 1000 });
   const accounts = query.data?.items ?? [];
-  const chosen = accounts.filter((account) => selected.includes(account.id));
-  const matchingCount = query.data?.total ?? 0;
+  const chosen = selected;
+  const selectedIds = new Set(selected.map((account) => account.id));
+  const matchingCount = Math.max(query.data?.total ?? 0, chosen.length);
+  const allSelected = matchingCount > 0 && chosen.length === matchingCount;
   const disableSelection = busy || !searchSettled;
   const disableActions = disableSelection || !chosen.length;
   const plural = userType === 'STUDENT' ? 'students' : 'teachers';
@@ -74,7 +75,6 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     if (!confirmation || busy) return;
     setBusy(true);
     setError('');
-    setProcessed(0);
     const { action, accounts: targets } = confirmation;
     if (action === 'MOVE_SEMESTER') {
       try {
@@ -134,34 +134,36 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
       }
       return;
     }
-    const batches = action === 'REACTIVATE' ? targets.map((account) => [account]) : [targets];
-    const failed: RosterAccount[] = [];
-    let firstError = '';
-    let changed = 0;
-    let pendingFiles: number | null | undefined;
     try {
-      for (const batch of batches) {
-        try {
-          const result = await api.updateRosterAccounts(userType, action, batch.map((account) => account.id));
-          changed += result.changed;
-          pendingFiles = result.pendingFiles ?? pendingFiles;
-        } catch (cause) {
-          failed.push(...batch);
-          if (!firstError) firstError = cause instanceof Error ? cause.message : 'Could not update the selected accounts.';
-        }
-        setProcessed((count) => count + batch.length);
-      }
+      const result = await api.updateRosterAccounts(userType, action, targets.map((account) => account.id));
       const verb = action === 'DEACTIVATE' ? 'Deactivated' : action === 'REACTIVATE' ? 'Reactivated' : 'Permanently deleted';
-      const resultText = `${verb} ${changed} of ${targets.length} selected.`;
-      if (changed || !failed.length) showToast(pendingFiles ? `${resultText} File cleanup is pending.` : resultText);
+      const resultText = `${verb} ${result.changed} of ${targets.length} selected.`;
+      showToast(result.pendingFiles ? `${resultText} File cleanup is pending.` : resultText);
       for (const key of ['roster-accounts', 'students', 'student', 'teachers', 'teacher', 'search', 'marks', 'fees', 'admin', 'logs']) {
         void client.invalidateQueries({ queryKey: [key] });
       }
-      setConfirmation(failed.length ? { ...confirmation, accounts: failed } : null);
-      setSelected(failed.map((account) => account.id));
-      if (failed.length) {
-        setError(failed.length === 1 ? `${failed[0].name}: ${firstError}` : `${failed.length} accounts could not be updated. First error: ${firstError}`);
-      }
+      setConfirmation(null);
+      setSelected([]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update the selected accounts.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function selectAllMatching(checked: boolean) {
+    if (!checked) {
+      setSelected([]);
+      return;
+    }
+    if (disableSelection) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api.getRosterAccounts(userType, inactive, searchTerm, 1, selectedSemester, true);
+      setSelected(result.items);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not select the matching accounts.');
     } finally {
       setBusy(false);
     }
@@ -233,9 +235,6 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
             <ul className="max-h-44 list-disc overflow-auto pl-5 text-sm">
               {confirmation.accounts.map((account) => <li key={account.id}>{account.name} · {account.rollNumber ?? account.phone}</li>)}
             </ul>
-            {busy && action === 'REACTIVATE' && confirmation.accounts.length > 1 && (
-              <p role="status" className="text-sm text-slate-600">Processed {processed} of {confirmation.accounts.length} accounts.</p>
-            )}
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="outline" disabled={busy} onClick={() => { setConfirmation(null); setError(''); }}>Back</Button>
               <Button variant={action === 'PURGE' || action === 'DEACTIVATE' || action === 'LOCK' || action === 'RESET_PIN' ? 'danger' : 'primary'} loading={busy}
@@ -303,16 +302,16 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
             </div>
 
             <div className="flex items-center gap-2">
-              <label className="flex min-h-9 shrink-0 items-center gap-1.5 text-slate-600" title="Select accounts on this page only">
-                <input type="checkbox" aria-label="Select this page only" aria-describedby={selectionHintId}
-                  checked={accounts.length > 0 && chosen.length === accounts.length}
-                  disabled={disableSelection || !accounts.length}
-                  onChange={(event) => setSelected(event.target.checked ? accounts.map((account) => account.id) : [])} />
+              <label className="flex min-h-9 shrink-0 items-center gap-1.5 text-slate-600" title="Select all matching accounts across pages">
+                <input type="checkbox" aria-label="Select all matching accounts across pages" aria-describedby={selectionHintId}
+                  checked={allSelected} disabled={disableSelection || !matchingCount}
+                  ref={(input) => { if (input) input.indeterminate = chosen.length > 0 && !allSelected; }}
+                  onChange={(event) => void selectAllMatching(event.target.checked)} />
                 <span className="text-xs leading-tight">
-                  This page only
+                  Select all
                   <span id={selectionHintId} aria-live="polite" className="block text-[10px] tabular-nums text-slate-500">
                     {query.data && searchSettled
-                      ? chosen.length ? `${chosen.length} of ${matchingCount} selected` : `${accounts.length} of ${matchingCount} shown`
+                      ? chosen.length ? `${chosen.length} of ${matchingCount} selected` : `${matchingCount} matching · all pages`
                       : 'No selection'}
                   </span>
                 </span>
@@ -354,9 +353,9 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
               {accounts.map((account) => (
                 <li key={account.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
                   <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={selected.includes(account.id)} disabled={disableSelection}
+                    <input type="checkbox" checked={selectedIds.has(account.id)} disabled={disableSelection}
                       onChange={(event) => setSelected((previous) => event.target.checked
-                        ? [...previous, account.id] : previous.filter((id) => id !== account.id))} />
+                        ? [...previous, account] : previous.filter((item) => item.id !== account.id))} />
                     <span><span className="font-medium">{account.name}</span><br />
                       <span className="text-xs text-slate-600">
                         {account.rollNumber && `${account.rollNumber} · Semester ${account.semester} · `}{account.phone}
@@ -374,7 +373,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
               ))}
             </ul>
             {query.data && <Pagination page={query.data.page} totalPages={query.data.totalPages} total={query.data.total}
-              onPageChange={(next) => { setPage(next); setSelected([]); }} />}
+              onPageChange={setPage} />}
           </>
         )}
         {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
@@ -407,6 +406,7 @@ function RosterHelp({ userType }: { userType: RosterUserType }) {
       {open && (
         <div id={id} className="absolute inset-x-4 top-12 z-30 max-h-[min(65vh,24rem)] max-w-sm overflow-auto rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
           <dl className="space-y-1.5 text-xs leading-relaxed text-slate-700">
+            <div><dt className="inline font-semibold">Select all:</dt> <dd className="inline">Selects every account matching the current filters, across all pages.</dd></div>
             <div><dt className="inline font-semibold">Deactivate:</dt> <dd className="inline">Moves the account to Inactive, blocks sign-in, and keeps its records.</dd></div>
             <div><dt className="inline font-semibold">Inactive:</dt> <dd className="inline">Reactivate to restore access, or permanently delete the account and its records.</dd></div>
             <div><dt className="inline font-semibold">Lock:</dt> <dd className="inline">Blocks sign-in while the account stays on the Active list. Three wrong PIN attempts can also lock it.</dd></div>

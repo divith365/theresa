@@ -162,10 +162,11 @@ async function runMock<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 export const api = {
-  getRosterAccounts: (userType: RosterUserType, inactive: boolean, q: string, page: number, semester?: number) => {
-    if (USE_MOCK) return runMock(() => mock.apiGetRosterAccounts(userType, inactive, q, page, semester));
+  getRosterAccounts: (userType: RosterUserType, inactive: boolean, q: string, page: number, semester?: number, allMatching = false) => {
+    if (USE_MOCK) return runMock(() => mock.apiGetRosterAccounts(userType, inactive, q, page, semester, allMatching));
     const params = new URLSearchParams({ userType, inactive: String(inactive), q, page: String(page) });
     if (semester !== undefined) params.set('semester', String(semester));
+    if (allMatching) params.set('selection', 'all');
     return http<PaginatedResult<RosterAccount> & { pendingFiles: number }>(`/api/v1/admin/roster-accounts?${params}`);
   },
 

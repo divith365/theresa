@@ -1,3 +1,4 @@
+import { MAX_ROSTER_SELECTION } from '../../shared/roster';
 import { isNewPin } from '../../shared/pin';
 import { FEE_ACCOUNTS, passbookBalance, type FeeAccount, type PassbookEntry, type PassbookPosting, type PassbookReportScope } from '../../shared/feePassbook';
 import {
@@ -228,7 +229,7 @@ function isPhoneTaken(db: MockDatabaseState, phone: string, excludeUserId?: stri
   return db.users.some((u) => u.phone === phone && u.id !== excludeUserId);
 }
 
-export async function apiGetRosterAccounts(userType: RosterUserType, inactive: boolean, q: string, page: number, semester?: number):
+export async function apiGetRosterAccounts(userType: RosterUserType, inactive: boolean, q: string, page: number, semester?: number, allMatching = false):
 Promise<PaginatedResult<RosterAccount> & { pendingFiles: number }> {
   const { db } = requireSession(['ADMIN']);
   const term = q.trim().toLowerCase();
@@ -245,16 +246,19 @@ Promise<PaginatedResult<RosterAccount> & { pendingFiles: number }> {
       roleLabelName: 'roleLabelName' in profile ? profile.roleLabelName : null,
     }];
   }).sort((a, b) => a.name.localeCompare(b.name));
-  const pageSize = 25;
+  if (allMatching && rows.length > MAX_ROSTER_SELECTION) {
+    throw new ApiError(400, `Refine your filters to select up to ${MAX_ROSTER_SELECTION} accounts at once.`);
+  }
+  const pageSize = allMatching ? MAX_ROSTER_SELECTION : 25;
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
-  const currentPage = Math.min(totalPages, Math.max(1, page));
+  const currentPage = allMatching ? 1 : Math.min(totalPages, Math.max(1, page));
   return { items: rows.slice((currentPage - 1) * pageSize, currentPage * pageSize),
     total: rows.length, totalPages, page: currentPage, pageSize, pendingFiles: 0 };
 }
 
 export async function apiUpdateRosterSecurity(ids: string[], action: RosterSecurityAction, lockedOnly: boolean) {
   const { db, user: admin } = requireSession(['ADMIN']);
-  if (!ids.length || ids.length > 50) throw new ApiError(400, 'Select up to 50 accounts.');
+  if (!ids.length || ids.length > MAX_ROSTER_SELECTION) throw new ApiError(400, `Select up to ${MAX_ROSTER_SELECTION} accounts.`);
   if (action === 'LOCK' && !loadMockModuleSettings().accountLockControlsEnabled) {
     throw new ApiError(403, 'Manual account lock controls are disabled.');
   }
@@ -284,7 +288,7 @@ export async function apiUpdateRosterSecurity(ids: string[], action: RosterSecur
 
 export async function apiMoveRosterStudents(ids: string[], semester: number) {
   const { db, user: admin } = requireSession(['ADMIN']);
-  if (!ids.length || ids.length > 50 || !loadMockModuleSettings().activeSemesters.includes(semester)) {
+  if (!ids.length || ids.length > MAX_ROSTER_SELECTION || !loadMockModuleSettings().activeSemesters.includes(semester)) {
     throw new ApiError(400, 'Select accounts and choose an enabled destination semester.');
   }
   const selected = new Set(ids);
@@ -312,7 +316,7 @@ export async function apiMoveRosterStudents(ids: string[], semester: number) {
 
 export async function apiAssignRosterTeacherRole(ids: string[], roleLabelId: string | null) {
   const { db, user: admin } = requireSession(['ADMIN']);
-  if (ids.length === 0 || ids.length > 50) throw new ApiError(400, 'Select up to 50 teacher accounts.');
+  if (ids.length === 0 || ids.length > MAX_ROSTER_SELECTION) throw new ApiError(400, 'Select up to 50 teacher accounts.');
   const role = roleLabelId === null ? null : db.roleLabels.find((entry) => entry.id === roleLabelId);
   if (role === undefined) throw new ApiError(404, 'Selected teacher role no longer exists.');
   const selected = new Set(ids);
@@ -335,8 +339,8 @@ export async function apiUpdateRosterAccounts(userType: RosterUserType, action: 
 Promise<{ changed: number; pendingFiles?: number }> {
   const { db, user: admin } = requireSession(['ADMIN']);
   const active = action === 'DEACTIVATE';
-  if (!ids.length || ids.length > 50 || (action === 'REACTIVATE' && ids.length !== 1)) {
-    throw new ApiError(400, 'Select up to 50 accounts, or one inactive account to reactivate.');
+  if (!ids.length || ids.length > MAX_ROSTER_SELECTION) {
+    throw new ApiError(400, `Select up to ${MAX_ROSTER_SELECTION} accounts.`);
   }
   const profiles = userType === 'STUDENT' ? db.students : db.teachers;
   const targets = db.users.filter((user) => user.userType === userType && ids.includes(user.id) &&
@@ -345,13 +349,18 @@ Promise<{ changed: number; pendingFiles?: number }> {
     throw new ApiError(409, 'One or more accounts are no longer inactive. Refresh the list.');
   }
 
+  if (action === 'REACTIVATE' && userType === 'STUDENT') {
+    const activeOrSelected = db.students.filter((student) => student.isActive || ids.includes(student.userId));
+    for (const student of activeOrSelected.filter((entry) => ids.includes(entry.userId))) {
+      if (activeOrSelected.some((other) => other.id !== student.id && (other.semester ?? 1) === (student.semester ?? 1) &&
+        other.rollNumber.toLowerCase() === student.rollNumber.toLowerCase())) {
+        throw new ApiError(409, `Roll number ${student.rollNumber} would be duplicated. No accounts were reactivated.`);
+      }
+    }
+  }
+
   for (const user of targets) {
     const profile = profiles.find((entry) => entry.userId === user.id)!;
-    if (action === 'REACTIVATE' && 'rollNumber' in profile && db.students.some((student) =>
-      student.isActive && (student.semester ?? 1) === (profile.semester ?? 1) &&
-      student.rollNumber.toLowerCase() === profile.rollNumber.toLowerCase())) {
-      throw new ApiError(409, 'This semester already has an active student with the same roll number.');
-    }
     if (action === 'PURGE') {
       purgeMockRosterAccount(db, user, profile.id);
       recordAdminAction(db, admin, `${userType}_PERMANENTLY_DELETED`, null, null);

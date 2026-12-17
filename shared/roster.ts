@@ -1,0 +1,1 @@
+export const MAX_ROSTER_SELECTION = 500;

@@ -1,3 +1,4 @@
+import { MAX_ROSTER_SELECTION } from '../../shared/roster';
 import { getAppModuleSettings } from '../settings';
 import { json, readJson, requireAuth } from '../helpers';
 import { type Env, HttpError, uid } from '../types';
@@ -31,10 +32,10 @@ export async function handleAccountRoutes(path: string, method: string, request:
   if (path === `${base}/security` && method === 'POST') {
     const { action, ids, lockedOnly } = await readJson<{ action?: string; ids?: unknown; lockedOnly?: unknown }>(request);
     if ((action !== 'LOCK' && action !== 'UNLOCK' && action !== 'RESET_PIN') ||
-        !Array.isArray(ids) || !ids.length || ids.length > 50 ||
+        !Array.isArray(ids) || !ids.length || ids.length > MAX_ROSTER_SELECTION ||
         ids.some((id) => typeof id !== 'string' || !id || id.length > 128) ||
         (lockedOnly !== undefined && typeof lockedOnly !== 'boolean') || (action === 'LOCK' && lockedOnly === true)) {
-      throw new HttpError(400, 'Select up to 50 student or teacher accounts and choose an account action.');
+      throw new HttpError(400, `Select up to ${MAX_ROSTER_SELECTION} student or teacher accounts and choose an account action.`);
     }
     if (action === 'LOCK' && !(await getAppModuleSettings(env.DB)).accountLockControlsEnabled) {
       throw new HttpError(403, 'Manual account lock controls are disabled.');
@@ -86,7 +87,8 @@ export async function handleAccountRoutes(path: string, method: string, request:
         AND (LOWER(p.name) LIKE ? OR u.phone LIKE ? OR LOWER(COALESCE(${roll}, '')) LIKE ?)
         ${requestedSemester === null ? '' : 'AND p.semester = ?'}`;
     const bindings = requestedSemester === null ? [userType, active, q, q, q] : [userType, active, q, q, q, requestedSemester];
-    const pageSize = 25;
+    const allMatching = url.searchParams.get('selection') === 'all';
+    const pageSize = allMatching ? MAX_ROSTER_SELECTION : 25;
     const list = (pageNumber: number) => env.DB.prepare(
       `SELECT u.id, p.name, u.phone, ${semester} AS semester, ${roll} AS rollNumber, ${roleName} AS roleLabelName
        ${filter} ORDER BY p.name COLLATE NOCASE, p.id LIMIT ? OFFSET ?`
@@ -94,12 +96,15 @@ export async function handleAccountRoutes(path: string, method: string, request:
     const [count, pending, requested] = await env.DB.batch<Record<string, unknown>>([
       env.DB.prepare(`SELECT COUNT(*) AS total ${filter}`).bind(...bindings),
       env.DB.prepare('SELECT COUNT(*) AS count FROM account_attachment_cleanup'),
-      list(page),
+      list(allMatching ? 1 : page),
     ]);
     const total = Number(count.results[0]?.total ?? 0);
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    const currentPage = Math.min(totalPages, page);
-    const items = currentPage === page || total === 0 ? requested.results : (await list(currentPage).all()).results;
+    if (allMatching && total > MAX_ROSTER_SELECTION) {
+      throw new HttpError(400, `Refine your filters to select up to ${MAX_ROSTER_SELECTION} accounts at once.`);
+    }
+    const currentPage = allMatching ? 1 : Math.min(totalPages, page);
+    const items = allMatching || currentPage === page || total === 0 ? requested.results : (await list(currentPage).all()).results;
     return json({ items, total, totalPages, page: currentPage, pageSize, pendingFiles: Number(pending.results[0]?.count ?? 0) });
   }
 
@@ -108,9 +113,9 @@ export async function handleAccountRoutes(path: string, method: string, request:
     userType?: string; action?: string; ids?: string[]; roleLabelId?: string | null; semester?: number;
   }>(request);
   if ((userType !== 'STUDENT' && userType !== 'TEACHER') ||
-      !Array.isArray(ids) || !ids.length || ids.length > 50 ||
+      !Array.isArray(ids) || !ids.length || ids.length > MAX_ROSTER_SELECTION ||
       ids.some((id) => typeof id !== 'string' || !id || id.length > 128)) {
-    throw new HttpError(400, 'Select up to 50 student or teacher accounts.');
+    throw new HttpError(400, `Select up to ${MAX_ROSTER_SELECTION} student or teacher accounts.`);
   }
   const uniqueIds = [...new Set(ids)];
   const table = userType === 'STUDENT' ? 'students' : 'teachers';
@@ -190,15 +195,16 @@ export async function handleAccountRoutes(path: string, method: string, request:
   }
 
   if (action === 'DEACTIVATE') {
-    const eligible = `u.user_type = ? AND u.is_active = 1 AND u.id IN (${uniqueIds.map(() => '?').join(', ')})
+    const selected = JSON.stringify(uniqueIds);
+    const eligible = `u.user_type = ? AND u.is_active = 1 AND u.id IN (SELECT value FROM json_each(?))
       AND EXISTS (SELECT 1 FROM ${table} p WHERE p.user_id = u.id)`;
     const [, updated] = await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details)
          SELECT 'aal-' || lower(hex(randomblob(16))), ?, ?, u.id, p.name, ?, '{}'
          FROM users u JOIN ${table} p ON p.user_id = u.id WHERE ${eligible}`
-      ).bind(admin.id, `${userType}_DEACTIVATED`, now, userType, ...uniqueIds),
-      env.DB.prepare(`UPDATE users AS u SET is_active = 0 WHERE ${eligible}`).bind(userType, ...uniqueIds),
+      ).bind(admin.id, `${userType}_DEACTIVATED`, now, userType, selected),
+      env.DB.prepare(`UPDATE users AS u SET is_active = 0 WHERE ${eligible}`).bind(userType, selected),
     ]);
     return json({ changed: updated.meta.changes });
   }
@@ -207,35 +213,42 @@ export async function handleAccountRoutes(path: string, method: string, request:
     return purgeInactiveAccounts(env, admin.id, userType, uniqueIds, now);
   }
 
-  if (uniqueIds.length !== 1 || action !== 'REACTIVATE') {
-    throw new HttpError(400, 'Select one inactive account.');
-  }
-  const userId = uniqueIds[0];
-  const account = await env.DB.prepare(
-    `SELECT p.id FROM ${table} p JOIN users u ON u.id = p.user_id
-     WHERE u.id = ? AND u.user_type = ? AND u.is_active = 0`
-  ).bind(userId, userType).first<{ id: string }>();
-  if (!account) throw new HttpError(409, 'This account is no longer inactive. Refresh the list.');
-  const inactive = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND user_type = ? AND is_active = 0)';
-  const noConflict = userType === 'STUDENT'
-    ? `AND NOT EXISTS (
-        SELECT 1 FROM students target JOIN students other
-          ON other.semester = target.semester AND LOWER(other.roll_number) = LOWER(target.roll_number)
-        JOIN users active ON active.id = other.user_id AND active.is_active = 1
-        WHERE target.user_id = ?
-      )`
-    : '';
-  const extra = userType === 'STUDENT' ? [userId] : [];
-  const [, updated] = await env.DB.batch([
+  if (action !== 'REACTIVATE') throw new HttpError(400, 'Choose a valid account action.');
+
+  const scope = `WITH selected AS (
+    SELECT u.id, p.name FROM users u JOIN ${table} p ON p.user_id = u.id
+    WHERE u.user_type = ? AND u.is_active = 0 AND u.id IN (SELECT value FROM json_each(?))
+  ), conflicts AS (${userType === 'STUDENT' ? `
+    SELECT candidate.roll_number FROM students candidate JOIN selected wanted ON wanted.id = candidate.user_id
+    JOIN students other ON other.id <> candidate.id AND other.semester = candidate.semester
+      AND LOWER(other.roll_number) = LOWER(candidate.roll_number)
+    JOIN users u ON u.id = other.user_id
+    WHERE u.is_active = 1 OR other.user_id IN (SELECT id FROM selected)
+  ` : 'SELECT NULL AS roll_number WHERE 0'}), eligible AS (
+    SELECT id, name FROM selected
+    WHERE (SELECT COUNT(*) FROM selected) = ? AND NOT EXISTS (SELECT 1 FROM conflicts)
+  )`;
+  const selected = JSON.stringify(uniqueIds);
+  const [check, , updated] = await env.DB.batch<Record<string, unknown>>([
     env.DB.prepare(
-      `INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details)
-       SELECT ?, ?, ?, ?, p.name, ?, '{}' FROM ${table} p WHERE p.user_id = ? AND ${inactive} ${noConflict}`
-    ).bind(uid('aal'), admin.id, `${userType}_REACTIVATED`, userId, now, userId, userId, userType, ...extra),
-    env.DB.prepare(`UPDATE users SET is_active = 1 WHERE id = ? AND ${inactive} ${noConflict}`)
-      .bind(userId, userId, userType, ...extra),
+      `${scope} SELECT (SELECT COUNT(*) FROM selected) AS inactiveCount,
+       (SELECT roll_number FROM conflicts LIMIT 1) AS conflictingRoll, (SELECT COUNT(*) FROM eligible) AS eligibleCount`
+    ).bind(userType, selected, uniqueIds.length),
+    env.DB.prepare(
+      `${scope}
+       INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details)
+       SELECT 'aal-' || lower(hex(randomblob(16))), ?, ?, id, name, ?, '{}' FROM eligible`
+    ).bind(userType, selected, uniqueIds.length, admin.id, `${userType}_REACTIVATED`, now),
+    env.DB.prepare(`${scope} UPDATE users SET is_active = 1 WHERE id IN (SELECT id FROM eligible)`)
+      .bind(userType, selected, uniqueIds.length),
   ]);
-  if (!updated.meta.changes) throw new HttpError(409, 'This account changed or its semester already has an active student with the same roll number.');
-  return json({ changed: 1 });
+  if (check.results[0]?.inactiveCount !== uniqueIds.length) {
+    throw new HttpError(409, 'Some selected accounts are no longer inactive. Refresh the list and try again.');
+  }
+  if (check.results[0]?.conflictingRoll != null) {
+    throw new HttpError(409, `Roll number ${check.results[0].conflictingRoll} would be duplicated. No accounts were reactivated.`);
+  }
+  return json({ changed: updated.meta.changes });
 }
 
 async function purgeInactiveAccounts(
