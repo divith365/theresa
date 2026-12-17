@@ -19,6 +19,8 @@ import { matchesStudentSearch } from '../../utils/studentSearch';
 import { downloadOfficialFeeReceipt, downloadOfficialReceiptWithProof } from '../../utils/officialFeeReceipt';
 
 type Payment = Awaited<ReturnType<typeof api.getPassbookPayments>>[number];
+const SMALL_NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const TENS_WORDS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
 const entryTypeHelp: Record<PassbookPostingKind, string> = {
   BILL: 'Use this for a regular scheduled fee charge.',
   CHARGE: 'Use this to add an extra charge, such as an exam fee or fine.',
@@ -26,6 +28,28 @@ const entryTypeHelp: Record<PassbookPostingKind, string> = {
   REFUND: 'Use this after money has been returned to a student who has an advance balance.',
   TRANSFER: 'Use this to move an advance balance from one fee account to another.',
 };
+
+function numberToWords(value: number): string {
+  if (value < 20) return SMALL_NUMBER_WORDS[value];
+  if (value < 100) return `${TENS_WORDS[Math.floor(value / 10)]}${value % 10 ? ` ${SMALL_NUMBER_WORDS[value % 10]}` : ''}`;
+  if (value < 1000) return `${SMALL_NUMBER_WORDS[Math.floor(value / 100)]} hundred${value % 100 ? ` ${numberToWords(value % 100)}` : ''}`;
+  for (const [unit, divisor] of [['crore', 10_000_000], ['lakh', 100_000], ['thousand', 1_000]] as const) {
+    if (value >= divisor) {
+      const major = Math.floor(value / divisor);
+      const remainder = value % divisor;
+      return `${numberToWords(major)} ${unit}${remainder ? ` ${numberToWords(remainder)}` : ''}`;
+    }
+  }
+  return '';
+}
+
+function amountInWords(rawAmount: string): string {
+  const amount = parseFeeAmount(rawAmount);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 100_000_000) return '';
+  const rupees = Math.floor(amount);
+  const paise = Math.round((amount - rupees) * 100);
+  return `${numberToWords(rupees)} rupees${paise ? ` and ${numberToWords(paise)} paise` : ''} only`;
+}
 
 type Tab = 'payments' | 'history' | 'post' | 'passbook' | 'reports';
 
@@ -389,6 +413,9 @@ export function AdminFeesPage() {
                 value={period} onChange={(event) => setPeriod(event.target.value)} />)}
               <Input label="Amount per student (₹)" value={amount} type="number" min="0.01" max="100000000" step="0.01" required
                 onChange={(event) => setAmount(event.target.value)} />
+              {amountInWords(amount) && <p aria-live="polite" className="-mt-2 text-xs text-slate-500">
+                {amountInWords(amount)}
+              </p>}
               <Input label="Reason" value={reason} required maxLength={200} onChange={(event) => setReason(event.target.value)} />
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
