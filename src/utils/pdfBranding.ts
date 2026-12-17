@@ -102,9 +102,13 @@ export function addTrustworkFooters(doc: jsPDF, mark: Uint8Array | null, margin:
     const phoneIconX = emailX + doc.getTextWidth('support@trustwork.co.in') + 3;
     drawPhoneIcon(doc, phoneIconX, y - 0.1);
     const phoneX = phoneIconX + 3.3;
-    doc.textWithLink('9353010107', phoneX, y, { url: 'tel:+919353010107' });
+    const firstPhoneWidth = doc.textWithLink('9448610107', phoneX, y, { url: 'tel:+919448610107' });
+    const separator = ' / ';
+    doc.text(separator, phoneX + firstPhoneWidth, y);
+    const secondPhoneX = phoneX + firstPhoneWidth + doc.getTextWidth(separator);
+    const secondPhoneWidth = doc.textWithLink('9353010107', secondPhoneX, y, { url: 'tel:+919353010107' });
     const pageLabel = `Page ${page} of ${pages}`;
-    const privacyX = phoneX + doc.getTextWidth('9353010107') + 3;
+    const privacyX = secondPhoneX + secondPhoneWidth + 3;
     const pageStart = pageWidth - margin - doc.getTextWidth(pageLabel);
     const privacyText = 'Confidential | Authorized use only';
     const availableWidth = pageStart - privacyX - 2;
