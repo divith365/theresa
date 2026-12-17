@@ -1,7 +1,7 @@
 import { isExistingPin, isNewPin } from '../../../shared/pin';
 import React, { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Lock, Phone, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Lock, Phone, ShieldCheck } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -174,16 +174,19 @@ export function LoginPage() {
         {/* Auth Card */}
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           {step === 'PHONE' && (
-            <form onSubmit={(e) => void handleCheckPhone(e)} className="space-y-4">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Sign In</h2>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Enter your registered 10-digit mobile number to continue.
-                </p>
+            <form onSubmit={(e) => void handleCheckPhone(e)} className="space-y-5">
+              <div className="flex items-center gap-3 rounded-xl bg-teal-50 px-4 py-3.5">
+                <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-white text-teal-700 ring-1 ring-teal-100">
+                  <ShieldCheck aria-hidden="true" className="size-5" />
+                </div>
+                <div>
+                  <h1 className="text-xl font-bold tracking-tight text-slate-900">Sign in</h1>
+                  <p className="mt-0.5 text-sm leading-snug text-slate-600">Use your registered mobile number.</p>
+                </div>
               </div>
 
               <Input
-                label="Mobile Number"
+                label="Mobile number"
                 type="tel"
                 inputMode="numeric"
                 autoComplete="tel"
@@ -192,11 +195,12 @@ export function LoginPage() {
                 value={phoneInput}
                 onChange={(e) => setPhoneInput(e.target.value)}
                 error={error}
-                hint="Supports 10 digits, leading 0, or +91"
               />
 
               <Button type="submit" fullWidth loading={loading}>
-                Continue
+                <span className="inline-flex items-center gap-2">
+                  Continue <ArrowRight aria-hidden="true" className="size-4" />
+                </span>
               </Button>
             </form>
           )}

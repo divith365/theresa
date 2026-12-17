@@ -14,6 +14,7 @@ import {
   Lock,
   LockOpen,
   MapPin,
+  Plus,
   Save,
   Tags,
   Users,
@@ -247,7 +248,10 @@ function SuperAdminAccountPanel() {
   };
 
   return <div className="space-y-3">
-    <Button size="sm" onClick={() => openCredentials('create')}>Create College Admin</Button>
+    <Button type="button" size="sm" className="!w-10 !px-0"
+      aria-label="Create College Admin" title="Create College Admin" onClick={() => openCredentials('create')}>
+      <Plus aria-hidden="true" className="h-5 w-5" />
+    </Button>
     {query.isLoading ? <LoadingSkeleton rows={1} /> : query.isError ? <ErrorBanner message="Could not load College Admin accounts." onRetry={() => void query.refetch()} /> : !query.data?.length ? <p className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">No separate College Admin account exists yet.</p> :
       <div className="mt-3 space-y-3">{query.data.map((account) => (
         <div key={account.userId} className="rounded-xl border border-slate-200 p-3">
