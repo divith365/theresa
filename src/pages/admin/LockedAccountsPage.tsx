@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, LockOpen, ShieldCheck, UsersRound } from 'lucide-react';
+import { KeyRound, Lock, LockOpen, ShieldCheck, UsersRound } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
@@ -25,7 +25,29 @@ export function LockedAccountsPage() {
   const [selectedAction, setSelectedAction] = useState<Exclude<RosterSecurityAction, 'LOCK'> | null>(null);
   const [busy, setBusy] = useState(false);
   const [groupActionsOpen, setGroupActionsOpen] = useState(false);
+  const groupActionsRef = useRef<HTMLDivElement>(null);
+  const groupActionsId = useId();
   const [bulkAction, setBulkAction] = useState<{ userType: 'TEACHER' | 'STUDENT'; action: 'LOCK' | 'UNLOCK' } | null>(null);
+
+  useEffect(() => {
+    if (!groupActionsOpen) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !groupActionsRef.current?.contains(event.target)) {
+        setGroupActionsOpen(false);
+      }
+    };
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setGroupActionsOpen(false);
+      groupActionsRef.current?.querySelector('button')?.focus();
+    };
+    document.addEventListener('pointerdown', dismissOutside, true);
+    document.addEventListener('keydown', dismissOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside, true);
+      document.removeEventListener('keydown', dismissOnEscape);
+    };
+  }, [groupActionsOpen]);
 
   const query = useQuery({
     queryKey: queryKeys.lockedUsers,
@@ -106,30 +128,39 @@ export function LockedAccountsPage() {
       showBack
       backTo="/admin"
       headerRight={moduleSettings?.accountLockControlsEnabled && (
-        <div className="relative">
+        <div ref={groupActionsRef} className="relative">
           <Button size="sm" variant="outline" disabled={busy}
-            aria-label="Group account actions" aria-expanded={groupActionsOpen} title="Group account actions"
+            aria-label="Group account actions" aria-expanded={groupActionsOpen} aria-controls={groupActionsOpen ? groupActionsId : undefined} title="Group account actions"
             className="max-sm:gap-0 max-sm:px-2.5" leftIcon={<UsersRound aria-hidden="true" className="h-4 w-4" />}
             onClick={() => setGroupActionsOpen((open) => !open)}>
             <span className="hidden sm:inline">Group Actions</span>
           </Button>
           {groupActionsOpen && (
-            <div className="absolute right-0 top-full z-30 mt-1 w-56 divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+            <div id={groupActionsId} className="absolute right-0 top-full z-30 mt-1 w-60 divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
               {(['TEACHER', 'STUDENT'] as const).map((userType) => (
                 <div key={userType} className="px-2 py-1.5">
                   <p className="px-1.5 text-xs font-semibold text-slate-600">
                     {userType === 'TEACHER' ? 'Teachers' : 'Students & parents'}
                   </p>
-                  <div className="flex gap-1">
-                    {(['LOCK', 'UNLOCK'] as const).map((action) => (
-                      <button key={action} type="button" className="min-h-9 flex-1 rounded-lg px-1.5 text-left text-sm hover:bg-slate-100"
-                        onClick={() => {
-                          setGroupActionsOpen(false);
-                          setBulkAction({ userType, action });
-                        }}>
-                        {action === 'LOCK' ? 'Lock all' : 'Unlock all'}
-                      </button>
-                    ))}
+                  <div className="mt-1 grid grid-cols-2 gap-1.5">
+                    <Button type="button" size="sm" variant="outline"
+                      className="gap-1 px-2 text-rose-700"
+                      leftIcon={<Lock aria-hidden="true" className="h-3.5 w-3.5" />}
+                      onClick={() => {
+                        setGroupActionsOpen(false);
+                        setBulkAction({ userType, action: 'LOCK' });
+                      }}>
+                      Lock all
+                    </Button>
+                    <Button type="button" size="sm" variant="primary"
+                      className="gap-1 px-2"
+                      leftIcon={<LockOpen aria-hidden="true" className="h-3.5 w-3.5" />}
+                      onClick={() => {
+                        setGroupActionsOpen(false);
+                        setBulkAction({ userType, action: 'UNLOCK' });
+                      }}>
+                      Unlock all
+                    </Button>
                   </div>
                 </div>
               ))}
