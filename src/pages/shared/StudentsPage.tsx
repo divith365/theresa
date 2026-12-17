@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Download, GraduationCap, Plus, Search, Upload, UserCog } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, Download, GraduationCap, Plus, Search, Upload, UserCog } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
@@ -63,6 +63,10 @@ export function StudentsPage() {
   const countLabel = data && !query.isError && search.trim() === debouncedQ
     ? ` · ${data.total} ${debouncedQ ? (data.total === 1 ? 'match' : 'matches') : (data.total === 1 ? 'student' : 'students')}`
     : '';
+  const toggleSort = (field: 'roll' | 'name') => {
+    setSort((current) => `${field}_${current === `${field}_asc` ? 'desc' : 'asc'}`);
+    setPage(1);
+  };
   const canExport = !query.isError && (data?.total ?? 0) > 0 && search.trim() === debouncedQ;
 
   const handleExport = async () => {
@@ -134,7 +138,7 @@ export function StudentsPage() {
         <GlobalSearchBar placeholder="Global search across semesters (name, roll/reg ID, student or parent phone)..." />
 
         {/* Semester filter, search, and sort */}
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 md:grid-cols-2">
           <select
             value={year}
             onChange={(e) => {
@@ -163,20 +167,10 @@ export function StudentsPage() {
             />
           </div>
 
-          <select
-            value={sort}
-            onChange={(e) => {
-              setSort(e.target.value as StudentSort);
-              setPage(1);
-            }}
-            aria-label="Sort students"
-            className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900"
-          >
-            <option value="roll_asc">Sort: Roll Number (Asc)</option>
-            <option value="roll_desc">Sort: Roll Number (Desc)</option>
-            <option value="name_asc">Sort: Name (A–Z)</option>
-            <option value="name_desc">Sort: Name (Z–A)</option>
-          </select>
+          <div className="flex items-center justify-end gap-2 text-xs text-slate-600 md:hidden">
+            <StudentSortButton field="roll" label="Roll No" sort={sort} onSort={toggleSort} compact />
+            <StudentSortButton field="name" label="Name" sort={sort} onSort={toggleSort} compact />
+          </div>
         </div>
 
         {query.isLoading ? (
@@ -260,8 +254,12 @@ export function StudentsPage() {
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <tr>
-                    <th className="px-4 py-3">Roll No</th>
-                    <th className="px-4 py-3">Name</th>
+                    <th scope="col" aria-sort={sort.startsWith('roll_') ? (sort === 'roll_asc' ? 'ascending' : 'descending') : undefined} className="px-4 py-3">
+                      <StudentSortButton field="roll" label="Roll No" sort={sort} onSort={toggleSort} />
+                    </th>
+                    <th scope="col" aria-sort={sort.startsWith('name_') ? (sort === 'name_asc' ? 'ascending' : 'descending') : undefined} className="px-4 py-3">
+                      <StudentSortButton field="name" label="Name" sort={sort} onSort={toggleSort} />
+                    </th>
                     <th className="px-4 py-3">Reg No.</th>
                     <th className="px-4 py-3">Student Phone</th>
                     <th className="px-4 py-3">Parent Phone</th>
@@ -341,5 +339,25 @@ export function StudentsPage() {
       {manageOpen && session?.userType === 'ADMIN' && <RosterAccountManager userType="STUDENT" onClose={() => setManageOpen(false)} />}
       <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="STUDENTS" defaultSemester={defaultStudentSemester} />
     </AppShell>
+  );
+}
+
+function StudentSortButton({ field, label, sort, onSort, compact = false }: {
+  field: 'roll' | 'name';
+  label: string;
+  sort: StudentSort;
+  onSort: (field: 'roll' | 'name') => void;
+  compact?: boolean;
+}) {
+  const active = sort.startsWith(`${field}_`);
+  const ascending = sort === `${field}_asc`;
+  const Icon = active ? (ascending ? ArrowUp : ArrowDown) : ArrowUpDown;
+  return (
+    <button type="button" onClick={() => onSort(field)}
+      aria-label={`Sort by ${label} ${ascending ? 'descending' : 'ascending'}`}
+      className={`inline-flex items-center gap-1 whitespace-nowrap font-semibold hover:text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 ${active ? 'text-teal-800' : ''} ${compact ? 'min-h-9 rounded-lg border border-slate-200 bg-white px-2.5' : 'uppercase tracking-wide'}`}>
+      {label}
+      <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+    </button>
   );
 }
