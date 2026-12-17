@@ -267,35 +267,30 @@ export function ProfilePage() {
               />
             ) : studentQuery.data ? (
               <>
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+                <div className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-5">
+                  <div className="flex items-start gap-3 sm:gap-4">
                   <ProfilePhotoUpload kind="student" id={studentQuery.data.id} name={studentQuery.data.name}
                     photoUrl={studentQuery.data.photoUrl}
+                    compact
                     onSaved={() => {
                       void queryClient.invalidateQueries({ queryKey: queryKeys.myStudentProfile });
                       void queryClient.invalidateQueries({ queryKey: queryKeys.myStudentMarks });
                     }} />
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h2 className="text-lg font-bold text-slate-900">{studentQuery.data.name}</h2>
-                      <p className="text-sm font-semibold text-teal-700 tabular-nums">
-                        Roll Number: {studentQuery.data.rollNumber}
-                      </p>
-                    </div>
-                    <Badge tone="teal">
-                      {studentQuery.data.program} · Year {studentQuery.data.year}
-                    </Badge>
-                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="break-words text-base font-bold text-slate-900 sm:text-lg">{studentQuery.data.name}</h2>
+                    <p className="text-xs font-semibold text-teal-700 tabular-nums sm:text-sm">Roll Number: {studentQuery.data.rollNumber}</p>
+                    <p className="mt-0.5 text-xs text-slate-500">{studentQuery.data.program} · Year {studentQuery.data.year}</p>
 
-                  <dl className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 text-sm sm:grid-cols-2">
+                  <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-slate-100 pt-2 text-xs sm:gap-3 sm:text-sm">
                     <div>
-                      <dt className="text-xs text-slate-500">Student Phone</dt>
-                      <dd className="mt-0.5 flex items-center gap-1.5 font-semibold text-slate-900 tabular-nums">
+                      <dt className="text-[11px] leading-tight text-slate-500 sm:text-xs">Student Phone</dt>
+                      <dd className="mt-0.5 flex items-center gap-1 font-semibold text-slate-900 tabular-nums">
                         <Phone className="h-3.5 w-3.5 text-slate-400" />
                         {formatPhoneDisplay(studentQuery.data.phone)}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-xs text-slate-500">Parent Phone</dt>
+                      <dt className="text-[11px] leading-tight text-slate-500 sm:text-xs">Parent Phone</dt>
                       <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
                         {studentQuery.data.parentPhone
                           ? formatPhoneDisplay(studentQuery.data.parentPhone)
@@ -303,33 +298,34 @@ export function ProfilePage() {
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-xs text-slate-500">Reg No.</dt>
+                      <dt className="text-[11px] leading-tight text-slate-500 sm:text-xs">Reg No.</dt>
                       <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
                         {studentQuery.data.registrationNumber || 'Not provided'}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-xs text-slate-500">Program &amp; Year</dt>
+                      <dt className="text-[11px] leading-tight text-slate-500 sm:text-xs">Semester</dt>
                       <dd className="mt-0.5 font-medium text-slate-800">
-                        {studentQuery.data.program} – {studentQuery.data.year}st Year
+                        {studentQuery.data.semester ? `Semester ${studentQuery.data.semester}` : 'Not provided'}
                       </dd>
                     </div>
                   </dl>
+                  </div>
+                  </div>
                   <p className="text-xs text-slate-400">
                     Academic details are read-only. Contact your college admin or class coordinator to update roll/phone records.
                   </p>
                 </div>
 
-                <form
-                  onSubmit={(e) => void handleSaveStudentContact(e)}
-                  className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"
-                >
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">Contact &amp; Address Details</h3>
-                    <p className="mt-0.5 text-xs text-slate-500">
+                <details className="group rounded-2xl border border-slate-200 bg-white">
+                  <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
+                    <span>Contact &amp; Address Details</span>
+                    <span aria-hidden="true" className="text-slate-500 transition-transform group-open:rotate-180">⌄</span>
+                  </summary>
+                  <form onSubmit={(e) => void handleSaveStudentContact(e)} className="space-y-4 border-t border-slate-100 p-4 sm:p-5">
+                    <p className="text-xs text-slate-500">
                       Keep your email ID, emergency contact, and residential address up to date.
                     </p>
-                  </div>
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <Input
@@ -371,7 +367,8 @@ export function ProfilePage() {
                       Save Contact Details
                     </Button>
                   </div>
-                </form>
+                  </form>
+                </details>
               </>
             ) : null}
           </>

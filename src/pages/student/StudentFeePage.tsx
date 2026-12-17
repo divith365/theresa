@@ -5,6 +5,7 @@ import { api } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, type FeeAccount } from '../../../shared/feePassbook';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
+import { amountInIndianWords } from '../../../shared/indianCurrencyWords';
 import { FeePassbook } from '../../components/fees/FeePassbook';
 import { AppShell } from '../../components/layout/AppShell';
 import { Button } from '../../components/ui/Button';
@@ -28,6 +29,7 @@ export function StudentFeePage() {
   const [note, setNote] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uploadStage, setUploadStage] = useState<'PREPARING' | 'SENDING' | null>(null);
   const [error, setError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<StudentFeeReceipt | null>(null);
 
@@ -51,6 +53,7 @@ export function StudentFeePage() {
     }
     setError('');
     setBusy(true);
+    setUploadStage('PREPARING');
     try {
       const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
       if (!pdf && !/\.(jpe?g|png|webp)$/i.test(file.name) && !/^image\/(jpeg|jpg|png|webp)$/.test(file.type)) {
@@ -58,14 +61,16 @@ export function StudentFeePage() {
       }
       if (file.size > (pdf ? 5 : 15) * 1024 * 1024) throw new Error(pdf ? 'PDF files must be 5 MB or smaller.' : 'Photos must be 15 MB or smaller.');
       const prepared = pdf ? file : await compressReceiptImageToWebp(file);
+      setUploadStage('SENDING');
       await api.uploadFeeReceipt({ account, paidAmount, paymentDate, studentComment: note.trim(), file: prepared, submissionId: uploadId });
       setUploadId('');
       showToast('Payment proof submitted for approval.');
-      await client.invalidateQueries({ queryKey: ['fees'] });
+      void client.invalidateQueries({ queryKey: ['fees'] });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not submit the payment proof.');
     } finally {
       setBusy(false);
+      setUploadStage(null);
     }
   }
 
@@ -132,14 +137,17 @@ export function StudentFeePage() {
             {FEE_ACCOUNTS.map((value) => <option key={value} value={value}>{FEE_ACCOUNT_LABELS[value]}</option>)}
           </Select>
           <Input label="Amount Paid (₹)" type="number" min="0.01" step="0.01" required disabled={busy} value={amount}
+            hint={amountInIndianWords(amount) || undefined}
             onChange={(event) => setAmount(event.target.value)} />
           <Input label="Payment date" type="date" disabled={busy} value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} />
           <Input label="Payment note" placeholder="For example, payment reference or a short description" required maxLength={400}
             disabled={busy} value={note} onChange={(event) => setNote(event.target.value)} />
           <Input label="Payment proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required disabled={busy}
+            className="file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-teal-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-teal-800 hover:file:bg-teal-100"
             onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+          {file && <p className="-mt-2 text-xs text-slate-500">{file.name} · {(file.size / (1024 * 1024)).toFixed(1)} MB</p>}
           {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
-          <Button type="submit" loading={busy}>Submit for Approval</Button>
+          <Button type="submit" loading={busy}>{uploadStage === 'PREPARING' ? 'Preparing proof…' : uploadStage === 'SENDING' ? 'Submitting proof…' : 'Submit for Approval'}</Button>
         </form>
       </Modal>
       <ConfirmDialog open={Boolean(deleteTarget)} title="Remove payment submission?" description="The attached proof will be removed."
