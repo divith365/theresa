@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpDown, ChevronRight, Download, Plus, Search, Upload, UserCog, Users } from 'lucide-react';
+import { ArrowUpDown, ChevronRight, Download, Pencil, Plus, Search, Upload, UserCog, Users } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
@@ -13,6 +13,7 @@ import { Badge, StatusBadge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { EmptyState, ErrorBanner, LoadingSkeleton, Pagination } from '../../components/ui/States';
 import { exportTeachersToExcel } from '../../utils/excel';
+import type { TeacherProfile } from '../../types';
 import { formatPhoneDisplay } from '../../utils/phone';
 
 export function TeachersPage() {
@@ -24,6 +25,7 @@ export function TeachersPage() {
   const [page, setPage] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [editingTeacher, setEditingTeacher] = useState<TeacherProfile | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
 
@@ -160,25 +162,29 @@ export function TeachersPage() {
             {/* Mobile Cards */}
             <div className="space-y-2.5 md:hidden">
               {data.items.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => navigate(`/admin/teachers/${t.id}`)}
-                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left active:bg-slate-50"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <TeacherAvatar name={t.name} photoUrl={t.photoUrl} />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-slate-900">{t.name}</p>
-                      <p className="text-xs text-slate-500 tabular-nums">{formatPhoneDisplay(t.phone)}</p>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <StatusBadge status={t.status} />
-                        {t.roleLabelName && <Badge tone="teal">{t.roleLabelName}</Badge>}
+                <div key={t.id} className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white pr-3">
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/admin/teachers/${t.id}`)}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-2xl p-4 text-left active:bg-slate-50"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <TeacherAvatar name={t.name} photoUrl={t.photoUrl} />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-slate-900">{t.name}</p>
+                        <p className="text-xs text-slate-500 tabular-nums">{formatPhoneDisplay(t.phone)}</p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <StatusBadge status={t.status} />
+                          {t.roleLabelName && <Badge tone="teal">{t.roleLabelName}</Badge>}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
-                </button>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                  </button>
+                  <Button variant="outline" size="sm" aria-label={`Edit ${t.name}`} onClick={() => setEditingTeacher(t)}>
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                </div>
               ))}
             </div>
 
@@ -191,7 +197,7 @@ export function TeachersPage() {
                     <th className="px-4 py-3">Phone</th>
                     <th className="px-4 py-3">Role Label</th>
                     <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">Details</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -226,7 +232,12 @@ export function TeachersPage() {
                         <StatusBadge status={t.status} />
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <ChevronRight className="ml-auto h-4 w-4 text-slate-400" />
+                        <Button variant="outline" size="sm" aria-label={`Edit ${t.name}`} onClick={(event) => {
+                          event.stopPropagation();
+                          setEditingTeacher(t);
+                        }}>
+                          Edit
+                        </Button>
                       </td>
                     </tr>
                   ))}
@@ -244,7 +255,10 @@ export function TeachersPage() {
         )}
       </div>
 
-      <TeacherFormModal open={addOpen} onClose={() => setAddOpen(false)} />
+      <TeacherFormModal open={addOpen || editingTeacher !== null} teacher={editingTeacher} onClose={() => {
+        setAddOpen(false);
+        setEditingTeacher(null);
+      }} />
       {manageOpen && <RosterAccountManager userType="TEACHER" onClose={() => setManageOpen(false)} />}
       <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="TEACHERS" />
     </AppShell>

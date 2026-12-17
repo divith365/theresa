@@ -800,6 +800,7 @@ export async function apiCreateTeacher(input: {
   roleLabelId?: string | null;
   qualification?: string;
   emergencyContact?: string | null;
+  email?: string | null;
 }): Promise<TeacherProfile> {
   const { db, user: admin } = requireSession(['ADMIN']);
   const name = input.name.trim();
@@ -807,6 +808,8 @@ export async function apiCreateTeacher(input: {
 
   if (!name) throw new ApiError(400, 'Teacher name is required.');
   if (!isValidIndianPhone(phone)) throw new ApiError(400, 'Enter a valid 10-digit Indian mobile number.');
+  const email = (input.email ?? "").trim() || null;
+  if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new ApiError(400, "Enter a valid email address.");
   const qualification = (input.qualification ?? '').trim();
   if (qualification.length > 160) throw new ApiError(400, 'Qualification must be 160 characters or fewer.');
   const rawEmergencyContact = (input.emergencyContact ?? '').trim();
@@ -850,7 +853,7 @@ export async function apiCreateTeacher(input: {
     photoUrl: null,
     qualification: qualification || null,
     emergencyContact,
-    email: null,
+    email,
     updatedAt: now,
     createdAt: now,
   };
@@ -864,7 +867,7 @@ export async function apiCreateTeacher(input: {
 
 export async function apiUpdateTeacher(
   teacherId: string,
-  input: { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null }
+  input: { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null; email?: string | null }
 ): Promise<TeacherProfile> {
   const { db, user: admin } = requireSession(['ADMIN']);
   const teacher = db.teachers.find((t) => t.id === teacherId && t.isActive);
@@ -899,6 +902,12 @@ export async function apiUpdateTeacher(
       teacher.roleLabelId = role.id;
       teacher.roleLabelName = role.name;
     }
+  }
+
+  if (input.email !== undefined) {
+    const email = (input.email ?? "").trim() || null;
+    if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new ApiError(400, "Enter a valid email address.");
+    teacher.email = email;
   }
 
   if (input.qualification !== undefined) {

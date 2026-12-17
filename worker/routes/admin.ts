@@ -377,10 +377,12 @@ export async function handleAdminRoutes(
       roleLabelId?: string | null;
       qualification?: string;
       emergencyContact?: string | null;
+      email?: string | null;
     }>(request);
     const name = (body.name ?? '').trim();
     const rawPhone = body.phone ?? '';
     const phone = normalizeIndianPhone(rawPhone);
+    const email = readTeacherEmail(body.email);
     const qualification = (body.qualification ?? '').trim();
     const rawEmergencyContact = (body.emergencyContact ?? '').trim();
     const emergencyContact = rawEmergencyContact ? normalizeIndianPhone(rawEmergencyContact) : null;
@@ -417,8 +419,8 @@ export async function handleAdminRoutes(
         "INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by) VALUES (?, ?, 'TEACHER', NULL, 'PENDING_PIN', 0, 1, ?, ?)"
       ).bind(userId, phone, now, admin.id),
       env.DB.prepare(
-        'INSERT INTO teachers (id, user_id, name, role_label_id, qualification, emergency_contact, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-      ).bind(teacherId, userId, name, role?.id ?? null, qualification || null, emergencyContact, now, now),
+        'INSERT INTO teachers (id, user_id, name, role_label_id, qualification, emergency_contact, email, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).bind(teacherId, userId, name, role?.id ?? null, qualification || null, emergencyContact, email, now, now),
     ]);
 
     await recordAdminAction(env.DB, admin.id, 'TEACHER_CREATED', userId, name, {
@@ -440,7 +442,7 @@ export async function handleAdminRoutes(
         photoUrl: null,
         qualification: qualification || null,
         emergencyContact,
-        email: null,
+        email,
         updatedAt: now,
         createdAt: now,
       },
@@ -619,6 +621,7 @@ export async function handleAdminRoutes(
       roleLabelId?: string | null;
       qualification?: string;
       emergencyContact?: string | null;
+      email?: string | null;
     }>(request);
     return updateTeacherInternal(env, admin.id, teacherId, body);
   }
@@ -1052,11 +1055,20 @@ async function getTeacherById(db: D1Database, teacherId: string) {
   return row ? mapTeacherRow(row) : null;
 }
 
+function readTeacherEmail(value: string | null | undefined): string | null {
+  if (value != null && typeof value !== 'string') throw new HttpError(400, 'Enter a valid email address.');
+  const email = value?.trim() || null;
+  if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    throw new HttpError(400, 'Enter a valid email address.');
+  }
+  return email;
+}
+
 async function updateTeacherInternal(
   env: Env,
   adminId: string,
   teacherId: string,
-  input: { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null }
+  input: { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null; email?: string | null }
 ) {
   const existing = await getTeacherById(env.DB, teacherId);
   if (!existing) throw new HttpError(404, 'Teacher not found.');
@@ -1114,6 +1126,7 @@ async function updateTeacherInternal(
     }
   }
 
+  const email = input.email === undefined ? existing.email : readTeacherEmail(input.email);
   const now = new Date().toISOString();
   await env.DB.batch([
     env.DB.prepare('UPDATE users SET phone = ? WHERE id = ?').bind(nextPhone, existing.userId),
@@ -1121,9 +1134,10 @@ async function updateTeacherInternal(
       `UPDATE teachers SET name = ?, role_label_id = ?,
          qualification = CASE WHEN ? THEN ? ELSE qualification END,
          emergency_contact = CASE WHEN ? THEN ? ELSE emergency_contact END,
+         email = CASE WHEN ? THEN ? ELSE email END,
          updated_at = ? WHERE id = ?`
     ).bind(nextName, nextRoleId, Number(input.qualification !== undefined), nextQualification,
-      Number(input.emergencyContact !== undefined), nextEmergencyContact, now, teacherId),
+      Number(input.emergencyContact !== undefined), nextEmergencyContact, Number(input.email !== undefined), email, now, teacherId),
   ]);
 
   if (input.roleLabelId !== undefined && nextRoleId !== existing.roleLabelId) {

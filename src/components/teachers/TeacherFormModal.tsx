@@ -23,6 +23,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [qualification, setQualification] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
   const [roleLabelId, setRoleLabelId] = useState<string>('');
@@ -43,6 +44,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
     if (open) {
       setName(teacher?.name ?? '');
       setPhone(teacher?.phone ?? '');
+      setEmail(teacher?.email ?? '');
       setQualification(teacher?.qualification ?? '');
       setEmergencyContact(teacher?.emergencyContact ?? '');
       setRoleLabelId(teacher?.roleLabelId ?? '');
@@ -79,6 +81,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
           name: name.trim(),
           phone: normalizeIndianPhone(phone),
           roleLabelId: roleLabelId || null,
+          email: email.trim() !== (teacher.email ?? '').trim() ? email.trim() || null : undefined,
           qualification: nextQualification !== (teacher.qualification ?? '').trim() ? nextQualification : undefined,
           emergencyContact: nextEmergencyContact !== (teacher.emergencyContact ?? null) ? nextEmergencyContact : undefined,
         });
@@ -89,6 +92,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
           name: name.trim(),
           phone: normalizeIndianPhone(phone),
           roleLabelId: roleLabelId || null,
+          email: email.trim() || null,
           qualification: qualification.trim(),
           emergencyContact: emergencyContact.trim() ? normalizeIndianPhone(emergencyContact) : null,
         });
@@ -177,6 +181,14 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
           />
 
           <Input
+            label="Email (optional)"
+            type="email"
+            maxLength={254}
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+
+          <Input
             label="Qualification (optional)"
             value={qualification}
             onChange={(e) => setQualification(e.target.value)}
@@ -188,7 +200,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
             <div className="flex items-end gap-2">
               <div className="flex-1">
                 <Select
-                  label="Role Label (optional)"
+                  label="Teacher Role (optional)"
                   value={roleLabelId}
                   onChange={(e) => setRoleLabelId(e.target.value)}
                 >

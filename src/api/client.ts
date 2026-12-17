@@ -308,6 +308,7 @@ export const api = {
     roleLabelId?: string | null;
     qualification?: string;
     emergencyContact?: string | null;
+    email?: string | null;
   }): Promise<TeacherProfile> =>
     USE_MOCK
       ? runMock(() => mock.apiCreateTeacher(input))
@@ -315,7 +316,7 @@ export const api = {
 
   updateTeacher: (
     id: string,
-    input: { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null }
+    input: { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null; email?: string | null }
   ): Promise<TeacherProfile> =>
     USE_MOCK
       ? runMock(() => mock.apiUpdateTeacher(id, input))
