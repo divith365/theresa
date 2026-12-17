@@ -144,22 +144,24 @@ export function LockedAccountsPage() {
                   </p>
                   <div className="mt-1 grid grid-cols-2 gap-1.5">
                     <Button type="button" size="sm" variant="outline"
-                      className="gap-1 px-2 text-rose-700"
+                      className="gap-1.5 whitespace-nowrap px-2 text-rose-700"
+                      aria-label={`Lock all ${userType === 'TEACHER' ? 'teachers' : 'students and parents'}`} title="Lock all"
                       leftIcon={<Lock aria-hidden="true" className="h-3.5 w-3.5" />}
                       onClick={() => {
                         setGroupActionsOpen(false);
                         setBulkAction({ userType, action: 'LOCK' });
                       }}>
-                      Lock all
+                      All
                     </Button>
                     <Button type="button" size="sm" variant="primary"
-                      className="gap-1 px-2"
+                      className="gap-1.5 whitespace-nowrap px-2"
+                      aria-label={`Unlock all ${userType === 'TEACHER' ? 'teachers' : 'students and parents'}`} title="Unlock all"
                       leftIcon={<LockOpen aria-hidden="true" className="h-3.5 w-3.5" />}
                       onClick={() => {
                         setGroupActionsOpen(false);
                         setBulkAction({ userType, action: 'UNLOCK' });
                       }}>
-                      Unlock all
+                      All
                     </Button>
                   </div>
                 </div>
