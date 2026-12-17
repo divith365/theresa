@@ -15,6 +15,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const [inactive, setInactive] = useState(false);
   const [q, setQ] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [semesterFilter, setSemesterFilter] = useState<number | undefined>();
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE' | RosterSecurityAction; accounts: RosterAccount[] } | null>(null);
@@ -36,11 +37,19 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     return () => window.clearTimeout(timer);
   }, [q, searchTerm]);
   const searchSettled = q.trim() === searchTerm;
+  const modules = useModuleSettings(userType === 'STUDENT' || !inactive);
+  const semesterFilterAvailable = semesterFilter === undefined || modules.data?.activeSemesters.includes(semesterFilter);
+  const selectedSemester = semesterFilterAvailable ? semesterFilter : undefined;
+  useEffect(() => {
+    if (semesterFilterAvailable) return;
+    setSemesterFilter(undefined);
+    setPage(1);
+    setSelected([]);
+  }, [semesterFilterAvailable]);
   const query = useQuery({
-    queryKey: ['roster-accounts', userType, inactive, searchTerm, page],
-    queryFn: () => api.getRosterAccounts(userType, inactive, searchTerm, page),
+    queryKey: ['roster-accounts', userType, inactive, searchTerm, selectedSemester, page],
+    queryFn: () => api.getRosterAccounts(userType, inactive, searchTerm, page, selectedSemester),
   });
-  const modules = useModuleSettings(!inactive);
   const securityActions: RosterSecurityAction[] = modules.data?.accountLockControlsEnabled
     ? ['LOCK', 'UNLOCK', 'RESET_PIN'] : ['UNLOCK', 'RESET_PIN'];
   const roles = useQuery({ queryKey: queryKeys.roles, queryFn: api.getRoles,
@@ -298,10 +307,26 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
               <div className="relative min-w-0 flex-1">
                 <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
                 <input type="search" aria-label={`Search ${plural}`} value={q} disabled={busy}
-                  placeholder={userType === 'STUDENT' ? 'Name or roll no.' : 'Name or phone'}
+                  placeholder={userType === 'STUDENT' ? 'Name / roll' : 'Name or phone'}
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-2 text-sm"
                   onChange={(event) => { setQ(event.target.value); setSelected([]); setError(''); }} />
               </div>
+              {userType === 'STUDENT' && (
+                <select aria-label="Filter students by semester" value={selectedSemester ?? ''}
+                  disabled={busy || !modules.data}
+                  className="h-9 w-[4.5rem] shrink-0 rounded-lg border border-slate-300 bg-white px-1.5 text-xs font-medium text-slate-700 sm:w-24"
+                  onChange={(event) => {
+                    setSemesterFilter(event.target.value ? Number(event.target.value) : undefined);
+                    setPage(1);
+                    setSelected([]);
+                    setError('');
+                  }}>
+                  <option value="">All Sem</option>
+                  {modules.data?.activeSemesters.map((semester) => (
+                    <option value={semester} key={semester}>Sem {semester}</option>
+                  ))}
+                </select>
+              )}
             </div>
             {Boolean(query.data?.pendingFiles) && (
               <div className="flex flex-wrap items-center gap-2 text-sm">

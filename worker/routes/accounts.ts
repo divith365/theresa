@@ -69,6 +69,11 @@ export async function handleAccountRoutes(path: string, method: string, request:
     const userType = url.searchParams.get('userType');
     if (userType !== 'STUDENT' && userType !== 'TEACHER') throw new HttpError(400, 'Choose students or teachers.');
     const active = url.searchParams.get('inactive') === 'true' ? 0 : 1;
+    const rawSemester = userType === 'STUDENT' ? url.searchParams.get('semester') : null;
+    const requestedSemester = rawSemester === null ? null : Number(rawSemester);
+    if (requestedSemester !== null && (!Number.isInteger(requestedSemester) || requestedSemester < 1 || requestedSemester > 8)) {
+      throw new HttpError(400, 'Choose a semester from 1 to 8.');
+    }
     const rawPage = Number(url.searchParams.get('page'));
     const page = Number.isSafeInteger(rawPage) ? Math.min(1_000_000, Math.max(1, rawPage)) : 1;
     const q = `%${(url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 100)}%`;
@@ -78,14 +83,16 @@ export async function handleAccountRoutes(path: string, method: string, request:
     const roleName = userType === 'TEACHER' ? '(SELECT name FROM role_labels WHERE id = p.role_label_id)' : 'NULL';
     const filter = `FROM ${table} p JOIN users u ON u.id = p.user_id
       WHERE u.user_type = ? AND u.is_active = ?
-        AND (LOWER(p.name) LIKE ? OR u.phone LIKE ? OR LOWER(COALESCE(${roll}, '')) LIKE ?)`;
+        AND (LOWER(p.name) LIKE ? OR u.phone LIKE ? OR LOWER(COALESCE(${roll}, '')) LIKE ?)
+        ${requestedSemester === null ? '' : 'AND p.semester = ?'}`;
+    const bindings = requestedSemester === null ? [userType, active, q, q, q] : [userType, active, q, q, q, requestedSemester];
     const pageSize = 25;
     const list = (pageNumber: number) => env.DB.prepare(
       `SELECT u.id, p.name, u.phone, ${semester} AS semester, ${roll} AS rollNumber, ${roleName} AS roleLabelName
        ${filter} ORDER BY p.name COLLATE NOCASE, p.id LIMIT ? OFFSET ?`
-    ).bind(userType, active, q, q, q, pageSize, (pageNumber - 1) * pageSize);
+    ).bind(...bindings, pageSize, (pageNumber - 1) * pageSize);
     const [count, pending, requested] = await env.DB.batch<Record<string, unknown>>([
-      env.DB.prepare(`SELECT COUNT(*) AS total ${filter}`).bind(userType, active, q, q, q),
+      env.DB.prepare(`SELECT COUNT(*) AS total ${filter}`).bind(...bindings),
       env.DB.prepare('SELECT COUNT(*) AS count FROM account_attachment_cleanup'),
       list(page),
     ]);

@@ -228,7 +228,7 @@ function isPhoneTaken(db: MockDatabaseState, phone: string, excludeUserId?: stri
   return db.users.some((u) => u.phone === phone && u.id !== excludeUserId);
 }
 
-export async function apiGetRosterAccounts(userType: RosterUserType, inactive: boolean, q: string, page: number):
+export async function apiGetRosterAccounts(userType: RosterUserType, inactive: boolean, q: string, page: number, semester?: number):
 Promise<PaginatedResult<RosterAccount> & { pendingFiles: number }> {
   const { db } = requireSession(['ADMIN']);
   const term = q.trim().toLowerCase();
@@ -237,6 +237,7 @@ Promise<PaginatedResult<RosterAccount> & { pendingFiles: number }> {
     const user = db.users.find((entry) => entry.id === profile.userId);
     if (!user || user.userType !== userType || user.isActive === inactive) return [];
     const student = 'rollNumber' in profile ? profile : undefined;
+    if (student && semester !== undefined && (student.semester ?? 1) !== semester) return [];
     if (![profile.name, user.phone, student?.rollNumber ?? ''].some((value) => value.toLowerCase().includes(term))) return [];
     return [{
       id: user.id, name: profile.name, phone: user.phone,
