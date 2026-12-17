@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
+import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import type { RosterAccount, RosterAccountAction, RosterUserType } from '../../types';
 import { Button } from '../ui/Button';
-import { Input } from '../ui/Input';
+import { Input, Select } from '../ui/Input';
 import { Modal } from '../ui/Modal';
 import { Pagination } from '../ui/States';
 
@@ -14,6 +15,8 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction; accounts: RosterAccount[] } | null>(null);
+  const [roleSelection, setRoleSelection] = useState('');
+  const [assigningRole, setAssigningRole] = useState(false);
   const [busy, setBusy] = useState(false);
   const [processed, setProcessed] = useState(0);
   const [error, setError] = useState('');
@@ -23,6 +26,8 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     queryKey: ['roster-accounts', userType, inactive, q, page],
     queryFn: () => api.getRosterAccounts(userType, inactive, q, page),
   });
+  const roles = useQuery({ queryKey: queryKeys.roles, queryFn: api.getRoles,
+    enabled: userType === 'TEACHER' && !inactive, staleTime: 5 * 60 * 1000 });
   const accounts = query.data?.items ?? [];
   const chosen = accounts.filter((account) => selected.includes(account.id));
   const plural = userType === 'STUDENT' ? 'students' : 'teachers';
@@ -67,6 +72,33 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
         setError(failed.length === 1 ? `${failed[0].name}: ${firstError}` : `${failed.length} accounts could not be updated. First error: ${firstError}`);
       }
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function assignRole() {
+    if (busy || !chosen.length || !roleSelection) return;
+    setBusy(true);
+    setAssigningRole(true);
+    setError('');
+    try {
+      const result = await api.assignRosterTeacherRole(
+        chosen.map((account) => account.id),
+        roleSelection === 'clear' ? null : roleSelection
+      );
+      void client.invalidateQueries({ queryKey: ['roster-accounts', 'TEACHER'] });
+      void client.invalidateQueries({ queryKey: ['teachers'] });
+      void client.invalidateQueries({ queryKey: ['teacher'] });
+      void client.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      showToast(result.changed
+        ? `Role updated for ${result.changed} of ${chosen.length} selected teachers.`
+        : 'None of the selected teachers needed a role update.');
+      setSelected([]);
+      setRoleSelection('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update teacher roles.');
+    } finally {
+      setAssigningRole(false);
       setBusy(false);
     }
   }
@@ -153,6 +185,24 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                 )}
               </div>
             )}
+            {userType === 'TEACHER' && !inactive && accounts.length > 0 && (
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-40 flex-1">
+                  <Select label="Role for selected teachers" value={roleSelection}
+                    disabled={busy || roles.isPending}
+                    onChange={(event) => setRoleSelection(event.target.value)}>
+                    <option value="">Choose a role</option>
+                    <option value="clear">No role assigned</option>
+                    {roles.data?.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+                  </Select>
+                </div>
+                <Button size="sm" variant="outline" disabled={!chosen.length || !roleSelection || busy}
+                  loading={assigningRole} onClick={() => void assignRole()}>
+                  Apply Role{chosen.length ? ` (${chosen.length})` : ''}
+                </Button>
+                {roles.isError && <Button size="sm" variant="outline" onClick={() => void roles.refetch()}>Retry Roles</Button>}
+              </div>
+            )}
             {query.isPending && <p role="status" className="text-sm text-slate-600">Loading accounts…</p>}
             {query.isError && <p role="alert" className="text-sm text-rose-700">{query.error.message}</p>}
             {query.isSuccess && !accounts.length && <p className="text-sm text-slate-600">No {inactive ? 'inactive' : 'active'} {plural} found.</p>}
@@ -166,6 +216,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                     <span><span className="font-medium">{account.name}</span><br />
                       <span className="text-xs text-slate-600">
                         {account.rollNumber && `${account.rollNumber} · Semester ${account.semester} · `}{account.phone}
+                        {userType === 'TEACHER' && ` · ${account.roleLabelName ?? 'No role assigned'}`}
                       </span>
                     </span>
                   </label>

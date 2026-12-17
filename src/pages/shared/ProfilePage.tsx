@@ -156,7 +156,7 @@ export function ProfilePage() {
                       <img
                         src={photoUrl}
                         alt={teacherQuery.data.name}
-                        className="h-20 w-20 rounded-2xl border border-slate-200 object-cover"
+                        className="profile-photo-preview h-20 w-20 rounded-2xl border border-slate-200 object-cover"
                       />
                     ) : (
                       <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-teal-100 text-xl font-bold text-teal-800">

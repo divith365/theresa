@@ -42,9 +42,9 @@ export function ProfilePhotoUpload({ kind, id, name, photoUrl, onSaved }: Profil
       <label htmlFor={inputId}
         className="inline-flex cursor-pointer flex-col items-center gap-1 rounded-xl text-xs font-medium text-teal-700 peer-focus-visible:ring-2 peer-focus-visible:ring-teal-600 peer-disabled:cursor-wait">
         <span className="relative flex h-20 w-20 items-center justify-center rounded-2xl bg-teal-100 text-teal-800">
-          {photoUrl ? <img src={photoUrl} alt={name} className="h-full w-full rounded-2xl object-cover" />
+          {photoUrl ? <img src={photoUrl} alt={name} className="profile-photo-preview h-full w-full rounded-2xl object-cover" />
             : <User className="h-8 w-8" aria-hidden="true" />}
-          <Camera className="absolute bottom-1 right-1 h-6 w-6 rounded-full bg-white p-1 shadow" aria-hidden="true" />
+          <Camera className="absolute bottom-1 right-1 z-10 h-6 w-6 rounded-full bg-white p-1 shadow" aria-hidden="true" />
         </span>
         <span aria-live="polite">{busy ? 'Saving photo…' : photoUrl ? 'Change photo' : 'Upload photo'}</span>
       </label>

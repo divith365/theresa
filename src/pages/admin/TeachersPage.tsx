@@ -271,7 +271,7 @@ function TeacherAvatar({ name, photoUrl }: { name: string; photoUrl: string | nu
       <img
         src={photoUrl}
         alt={name}
-        className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover"
+        className="profile-photo-preview h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover"
       />
     );
   }

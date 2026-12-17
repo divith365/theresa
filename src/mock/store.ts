@@ -240,6 +240,7 @@ Promise<PaginatedResult<RosterAccount> & { pendingFiles: number }> {
     return [{
       id: user.id, name: profile.name, phone: user.phone,
       semester: student ? student.semester ?? 1 : null, rollNumber: student?.rollNumber ?? null,
+      roleLabelName: 'roleLabelName' in profile ? profile.roleLabelName : null,
     }];
   }).sort((a, b) => a.name.localeCompare(b.name));
   const pageSize = 25;
@@ -247,6 +248,27 @@ Promise<PaginatedResult<RosterAccount> & { pendingFiles: number }> {
   const currentPage = Math.min(totalPages, Math.max(1, page));
   return { items: rows.slice((currentPage - 1) * pageSize, currentPage * pageSize),
     total: rows.length, totalPages, page: currentPage, pageSize, pendingFiles: 0 };
+}
+
+export async function apiAssignRosterTeacherRole(ids: string[], roleLabelId: string | null) {
+  const { db, user: admin } = requireSession(['ADMIN']);
+  if (ids.length === 0 || ids.length > 50) throw new ApiError(400, 'Select up to 50 teacher accounts.');
+  const role = roleLabelId === null ? null : db.roleLabels.find((entry) => entry.id === roleLabelId);
+  if (role === undefined) throw new ApiError(404, 'Selected teacher role no longer exists.');
+  const selected = new Set(ids);
+  let changed = 0;
+  for (const teacher of db.teachers) {
+    if (!selected.has(teacher.userId) || teacher.roleLabelId === roleLabelId) continue;
+    const user = db.users.find((entry) => entry.id === teacher.userId && entry.userType === 'TEACHER' && entry.isActive);
+    if (!user) continue;
+    teacher.roleLabelId = roleLabelId;
+    teacher.roleLabelName = role?.name ?? null;
+    teacher.updatedAt = new Date().toISOString();
+    recordAdminAction(db, admin, 'ROLE_ASSIGNED', user, teacher.name, { roleLabel: teacher.roleLabelName });
+    changed += 1;
+  }
+  if (changed) saveDb(db);
+  return { changed };
 }
 
 export async function apiUpdateRosterAccounts(userType: RosterUserType, action: RosterAccountAction, ids: string[]):

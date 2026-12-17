@@ -41,12 +41,13 @@ export async function handleAccountRoutes(path: string, method: string, request:
     const table = userType === 'STUDENT' ? 'students' : 'teachers';
     const semester = userType === 'STUDENT' ? 'p.semester' : 'NULL';
     const roll = userType === 'STUDENT' ? 'p.roll_number' : 'NULL';
+    const roleName = userType === 'TEACHER' ? '(SELECT name FROM role_labels WHERE id = p.role_label_id)' : 'NULL';
     const filter = `FROM ${table} p JOIN users u ON u.id = p.user_id
       WHERE u.user_type = ? AND u.is_active = ?
         AND (LOWER(p.name) LIKE ? OR u.phone LIKE ? OR LOWER(COALESCE(${roll}, '')) LIKE ?)`;
     const pageSize = 25;
     const list = (pageNumber: number) => env.DB.prepare(
-      `SELECT u.id, p.name, u.phone, ${semester} AS semester, ${roll} AS rollNumber
+      `SELECT u.id, p.name, u.phone, ${semester} AS semester, ${roll} AS rollNumber, ${roleName} AS roleLabelName
        ${filter} ORDER BY p.name COLLATE NOCASE, p.id LIMIT ? OFFSET ?`
     ).bind(userType, active, q, q, q, pageSize, (pageNumber - 1) * pageSize);
     const [count, pending, requested] = await env.DB.batch<Record<string, unknown>>([
@@ -62,7 +63,9 @@ export async function handleAccountRoutes(path: string, method: string, request:
   }
 
   if (path !== base || method !== 'POST') return null;
-  const { userType, action, ids } = await readJson<{ userType?: string; action?: string; ids?: string[] }>(request);
+  const { userType, action, ids, roleLabelId } = await readJson<{
+    userType?: string; action?: string; ids?: string[]; roleLabelId?: string | null;
+  }>(request);
   if ((userType !== 'STUDENT' && userType !== 'TEACHER') ||
       !Array.isArray(ids) || !ids.length || ids.length > 50 ||
       ids.some((id) => typeof id !== 'string' || !id || id.length > 128)) {
@@ -71,6 +74,33 @@ export async function handleAccountRoutes(path: string, method: string, request:
   const uniqueIds = [...new Set(ids)];
   const table = userType === 'STUDENT' ? 'students' : 'teachers';
   const now = new Date().toISOString();
+  if (action === 'ASSIGN_ROLE') {
+    if (userType !== 'TEACHER' ||
+        (roleLabelId !== null && (typeof roleLabelId !== 'string' || !roleLabelId || roleLabelId.length > 128))) {
+      throw new HttpError(400, 'Choose a teacher role or clear the role assignment.');
+    }
+    const selected = JSON.stringify(uniqueIds);
+    const roleIsValid = '(? IS NULL OR EXISTS (SELECT 1 FROM role_labels WHERE id = ?))';
+    const eligible = `u.user_type = 'TEACHER' AND u.is_active = 1
+      AND u.id IN (SELECT value FROM json_each(?)) AND t.role_label_id IS NOT ? AND ${roleIsValid}`;
+    const [role, , updated] = await env.DB.batch<Record<string, unknown>>([
+      env.DB.prepare(`SELECT ${roleIsValid} AS valid`).bind(roleLabelId, roleLabelId),
+      env.DB.prepare(
+        `INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details)
+         SELECT 'aal-' || lower(hex(randomblob(16))), ?, 'ROLE_ASSIGNED', u.id, t.name, ?,
+                json_object('roleLabel', (SELECT name FROM role_labels WHERE id = ?))
+         FROM teachers t JOIN users u ON u.id = t.user_id WHERE ${eligible}`
+      ).bind(admin.id, now, roleLabelId, selected, roleLabelId, roleLabelId, roleLabelId),
+      env.DB.prepare(
+        `UPDATE teachers SET role_label_id = ?, updated_at = ? WHERE id IN (
+          SELECT t.id FROM teachers t JOIN users u ON u.id = t.user_id WHERE ${eligible}
+        )`
+      ).bind(roleLabelId, now, selected, roleLabelId, roleLabelId, roleLabelId),
+    ]);
+    if (role.results[0]?.valid !== 1) throw new HttpError(404, 'Selected teacher role no longer exists.');
+    return json({ changed: updated.meta.changes });
+  }
+
   if (action === 'DEACTIVATE') {
     const eligible = `u.user_type = ? AND u.is_active = 1 AND u.id IN (${uniqueIds.map(() => '?').join(', ')})
       AND EXISTS (SELECT 1 FROM ${table} p WHERE p.user_id = u.id)`;

@@ -167,6 +167,14 @@ export const api = {
     return http<PaginatedResult<RosterAccount> & { pendingFiles: number }>(`/api/v1/admin/roster-accounts?${params}`);
   },
 
+  assignRosterTeacherRole: (ids: string[], roleLabelId: string | null) =>
+    USE_MOCK
+      ? runMock(() => mock.apiAssignRosterTeacherRole(ids, roleLabelId))
+      : http<{ changed: number }>('/api/v1/admin/roster-accounts', {
+          method: 'POST',
+          body: JSON.stringify({ userType: 'TEACHER', action: 'ASSIGN_ROLE', ids, roleLabelId }),
+        }),
+
   updateRosterAccounts: (userType: RosterUserType, action: RosterAccountAction, ids: string[]) =>
     USE_MOCK
       ? runMock(() => mock.apiUpdateRosterAccounts(userType, action, ids))

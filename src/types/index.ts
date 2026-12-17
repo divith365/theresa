@@ -10,6 +10,7 @@ export interface RosterAccount {
   phone: string;
   semester: number | null;
   rollNumber: string | null;
+  roleLabelName?: string | null;
 }
 export type AccountStatus = 'PENDING_PIN' | 'ACTIVE' | 'LOCKED';
 
