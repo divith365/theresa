@@ -266,7 +266,7 @@ export function UploadWizardModal({
           )}
 
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start justify-between gap-3 sm:items-center">
               <div className="flex items-start gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-100 text-teal-800">
                   <FileSpreadsheet className="h-5 w-5" />
@@ -287,10 +287,12 @@ export function UploadWizardModal({
                 type="button"
                 variant="outline"
                 size="sm"
-                leftIcon={<Download className="h-4 w-4" />}
+                aria-label="Download Excel template"
+                title="Download Excel template"
+                className="h-10 w-10 shrink-0"
                 onClick={() => void handleDownloadTemplate()}
               >
-                Download .xlsx
+                <Download aria-hidden="true" className="h-4 w-4" />
               </Button>
             </div>
           </div>
