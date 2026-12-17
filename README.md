@@ -1,13 +1,11 @@
 # St. Theresa's College of Nursing — Management Portal (POC)
 
-Mobile-first installable PWA and Cloudflare Workers + D1 full-stack application for **St. Theresa's College of Nursing** *(Affiliated to RGUHS, Karnataka & INC · Recognized by KNC · Unit of Salesian Trust · Dr.Rajkumar Road, Rajajinagar, Bangalore-10)*.
-
-**Live Portal**: https://theresa-nursing-portal.mamathafeb21.workers.dev
+Mobile-first installable PWA and Cloudflare Pages + Pages Functions + D1 full-stack application for **St. Theresa's College of Nursing** *(Affiliated to RGUHS, Karnataka & INC · Recognized by KNC · Unit of Salesian Trust · Dr.Rajkumar Road, Rajajinagar, Bangalore-10)*.
 
 ## Architecture
 
-- **Frontend**: React 19, TypeScript, Tailwind CSS v4, TanStack Query, React Router v7, `vite-plugin-pwa`, SheetJS (`xlsx`).
-- **Backend**: Cloudflare Worker (`worker/index.ts`) serving `/api/v1/*` and static SPA assets (`dist/`).
+- **Frontend**: React 19, TypeScript, Tailwind CSS v4, TanStack Query, React Router v7, `vite-plugin-pwa`, SheetJS (`xlsx-js-style`).
+- **Backend**: Cloudflare Pages Functions (`functions/api/[[path]].ts` → `worker/index.ts`) serving `/api/v1/*` alongside static SPA assets (`dist/`).
 - **Database**: Cloudflare D1 (`migrations/0001_init.sql`) with PBKDF2-SHA256 PIN hashing, HS256 JWT `HttpOnly` cookie sessions, server-side RBAC, per-IP login rate limiting, and audit logs.
 
 ## Demo Accounts (Seeded on First Request)
@@ -29,16 +27,16 @@ Sample spreadsheets for bulk upload testing are in `samples/`.
 npm install
 npm run build
 npx wrangler d1 migrations apply theresa-nursing-db --local
-npx wrangler dev
+npm run pages:dev
 ```
 
-## Cloudflare Deployment (CLI)
+## Cloudflare Pages Deployment
 
 1. Create D1 database and update `database_id` in `wrangler.jsonc`:
    ```bash
    npx wrangler d1 create theresa-nursing-db
    ```
-2. Create R2 bucket for notice attachments:
+2. Create R2 bucket for notice & fee attachments:
    ```bash
    npx wrangler r2 bucket create theresa-nursing-attachments
    ```
@@ -46,11 +44,11 @@ npx wrangler dev
    ```bash
    npx wrangler d1 migrations apply theresa-nursing-db --remote
    ```
-4. Set production secrets:
+4. Set production secrets on the Pages project:
    ```bash
-   npx wrangler secret put JWT_SECRET
-   npx wrangler secret put ADMIN_PIN
-   npx wrangler secret put VAPID_PRIVATE_KEY
+   npx wrangler pages secret put JWT_SECRET
+   npx wrangler pages secret put ADMIN_PIN
+   npx wrangler pages secret put VAPID_PRIVATE_KEY
    ```
 5. Build and deploy:
    ```bash

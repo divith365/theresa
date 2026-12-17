@@ -197,7 +197,7 @@ export async function handleFeeRoutes(
   method: string,
   request: Request,
   env: Env,
-  ctx?: ExecutionContext,
+  ctx?: Pick<ExecutionContext, 'waitUntil'>,
 ): Promise<Response | null> {
   if (path === '/api/v1/fees/pdf-download-log' && method === 'POST') {
     const user = await requireFeeAccess(request, env, ['ADMIN', 'STUDENT']);

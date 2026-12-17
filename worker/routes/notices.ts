@@ -392,7 +392,7 @@ export async function handleNoticeRoutes(
   method: string,
   request: Request,
   env: Env,
-  ctx: ExecutionContext
+  ctx: Pick<ExecutionContext, 'waitUntil'>
 ): Promise<Response | null> {
   if (path !== '/api/v1/notices' && !path.startsWith('/api/v1/notices/')) {
     return null;

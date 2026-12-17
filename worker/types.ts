@@ -3,9 +3,11 @@ export type AccountStatus = 'PENDING_PIN' | 'ACTIVE' | 'LOCKED';
 export type AudienceType = 'EVERYONE' | 'ALL_STUDENTS' | 'ALL_TEACHERS' | 'YEAR';
 export type AttachmentType = 'IMAGE' | 'PDF';
 
+export type WaitUntilContext = Pick<ExecutionContext, 'waitUntil'>;
+
 export interface Env {
   DB: D1Database;
-  ASSETS: Fetcher;
+  ASSETS?: Fetcher;
   ATTACHMENTS?: R2Bucket;
   JWT_SECRET?: string;
   ADMIN_PHONE?: string;
