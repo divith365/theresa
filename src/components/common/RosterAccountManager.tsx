@@ -132,7 +132,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
       }
       return;
     }
-    const batches = action === 'DEACTIVATE' ? [targets] : targets.map((account) => [account]);
+    const batches = action === 'REACTIVATE' ? targets.map((account) => [account]) : [targets];
     const failed: RosterAccount[] = [];
     let firstError = '';
     let changed = 0;
@@ -227,7 +227,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
             <ul className="max-h-44 list-disc overflow-auto pl-5 text-sm">
               {confirmation.accounts.map((account) => <li key={account.id}>{account.name} · {account.rollNumber ?? account.phone}</li>)}
             </ul>
-            {busy && (action === 'REACTIVATE' || action === 'PURGE') && confirmation.accounts.length > 1 && (
+            {busy && action === 'REACTIVATE' && confirmation.accounts.length > 1 && (
               <p role="status" className="text-sm text-slate-600">Processed {processed} of {confirmation.accounts.length} accounts.</p>
             )}
             <div className="flex flex-wrap justify-end gap-2">

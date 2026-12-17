@@ -335,13 +335,15 @@ export async function apiUpdateRosterAccounts(userType: RosterUserType, action: 
 Promise<{ changed: number; pendingFiles?: number }> {
   const { db, user: admin } = requireSession(['ADMIN']);
   const active = action === 'DEACTIVATE';
-  if (!ids.length || ids.length > 50 || (!active && ids.length !== 1)) {
-    throw new ApiError(400, 'Choose up to 50 active accounts or one inactive account.');
+  if (!ids.length || ids.length > 50 || (action === 'REACTIVATE' && ids.length !== 1)) {
+    throw new ApiError(400, 'Select up to 50 accounts, or one inactive account to reactivate.');
   }
   const profiles = userType === 'STUDENT' ? db.students : db.teachers;
   const targets = db.users.filter((user) => user.userType === userType && ids.includes(user.id) &&
     user.isActive === active && profiles.some((profile) => profile.userId === user.id));
-  if (!active && targets.length !== 1) throw new ApiError(409, 'This account is no longer inactive. Refresh the list.');
+  if (!active && targets.length !== new Set(ids).size) {
+    throw new ApiError(409, 'One or more accounts are no longer inactive. Refresh the list.');
+  }
 
   for (const user of targets) {
     const profile = profiles.find((entry) => entry.userId === user.id)!;
