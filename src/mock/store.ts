@@ -2316,6 +2316,9 @@ export async function apiClearLogs(
   scope: 'uploads' | 'marks' | 'logins' | 'actions' | 'studentActivity' | 'all'
 ): Promise<{ deletedCount: number }> {
   const { db, session } = requireSession(['ADMIN']);
+  if ((scope === 'logins' || scope === 'actions') && !session.isSuperAdmin) {
+    throw new ApiError(403, 'Only Super Admin can clear these audit logs.');
+  }
   let deletedCount = 0;
 
   if (scope === 'uploads' || scope === 'all') {
@@ -2326,13 +2329,14 @@ export async function apiClearLogs(
     deletedCount += db.marksChangeLogs.length;
     db.marksChangeLogs = [];
   }
-  if (scope === 'logins' || scope === 'all') {
+  if (scope === 'logins') {
     deletedCount += db.loginLogs.length;
     db.loginLogs = [];
   }
-  if (scope === 'actions' || scope === 'all') {
-    deletedCount += db.adminActionLogs.length;
-    db.adminActionLogs = [];
+  if (scope === 'actions') {
+    const clearHistory = db.adminActionLogs.filter((log) => log.action === 'LOGS_CLEARED');
+    deletedCount += db.adminActionLogs.length - clearHistory.length;
+    db.adminActionLogs = clearHistory;
   }
   if (scope === 'studentActivity' || scope === 'all') {
     const list = db.studentActivityLogs ?? [];
@@ -2340,7 +2344,7 @@ export async function apiClearLogs(
     db.studentActivityLogs = [];
   }
 
-  if (scope !== 'actions' && scope !== 'all' && deletedCount > 0) {
+  if (deletedCount > 0) {
     db.adminActionLogs.unshift({
       id: uid('aal'),
       adminId: session.userId,

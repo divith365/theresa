@@ -963,6 +963,22 @@ export async function handleAdminRoutes(
     const body = await readJson<{ scope?: string }>(request);
     const scope = body.scope;
 
+    if (scope === 'logins' || scope === 'actions') {
+      if (!admin.isSuperAdmin) throw new HttpError(403, 'Only Super Admin can clear these audit logs.');
+      const table = scope === 'logins' ? 'login_logs' : 'admin_action_logs';
+      // Keep the record of each clear even when the Admin Actions log is cleared again.
+      const filter = scope === 'actions' ? "WHERE action <> 'LOGS_CLEARED'" : '';
+      const [, deleted] = await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details)
+           SELECT ?, ?, 'LOGS_CLEARED', NULL, ?, ?, json_object('scope', ?, 'deletedCount', COUNT(*))
+           FROM ${table} ${filter} HAVING COUNT(*) > 0`
+        ).bind(uid('aal'), admin.id, `${scope} logs`, new Date().toISOString(), scope),
+        env.DB.prepare(`DELETE FROM ${table} ${filter}`),
+      ]);
+      return json({ ok: true, deletedCount: deleted.meta.changes });
+    }
+
     const TABLE_BY_SCOPE: Record<string, string[]> = {
       uploads: ['upload_logs'],
       marks: ['marks_change_log'],

@@ -19,6 +19,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog, Modal } from '../../components/ui/Modal';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { formatIST, formatMarksValue } from '../../utils/date';
 import { downloadErrorReport } from '../../utils/excel';
@@ -49,6 +50,7 @@ export function LogsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const { session } = useAuth();
   const rawTab = searchParams.get('tab') as LogTab | null;
   const initialTab: LogTab = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'uploads';
   const [tab, setTab] = useState<LogTab>(initialTab);
@@ -237,14 +239,16 @@ export function LogsPage() {
             })}
           </div>
 
-        {tab !== 'logins' && tab !== 'actions' && (tab !== 'marks' || marksVisible) && <Button
+        {(session?.isSuperAdmin || (tab !== 'logins' && tab !== 'actions')) && (tab !== 'marks' || marksVisible) && <Button
             size="sm"
             variant="outline"
             disabled={activeListLength === 0}
+            aria-label={`Clear ${TAB_LABELS[tab]}`} title={`Clear ${TAB_LABELS[tab]}`}
+            className="max-sm:gap-0 max-sm:px-2.5"
             leftIcon={<Trash2 className="h-3.5 w-3.5 text-rose-600" />}
             onClick={() => setClearScope(tab)}
           >
-            Clear {tabs.find((t) => t.id === tab)?.label}
+            <span className="hidden sm:inline">Clear {TAB_LABELS[tab]}</span>
         </Button>}
         </div>
 
@@ -683,8 +687,12 @@ export function LogsPage() {
         description={
           clearScope === 'all'
             ? 'Permanently delete upload logs, marks edit logs, and student activity logs? Login and admin action audit logs are retained.'
-            : clearScope
-              ? `Permanently delete all ${TAB_LABELS[clearScope].toLowerCase()}? This cannot be undone.`
+            : clearScope === 'actions'
+              ? 'Permanently delete admin action logs? Records of previous log clears are kept.'
+              : clearScope === 'logins'
+                ? 'Permanently delete login history? Account locks and failed PIN attempt counts stay in place.'
+                : clearScope
+                  ? `Permanently delete all ${TAB_LABELS[clearScope].toLowerCase()}? This cannot be undone.`
               : ''
         }
         confirmLabel={clearScope === 'all' ? 'Clear All Logs' : 'Clear Logs'}
