@@ -60,6 +60,9 @@ export function StudentsPage() {
   });
 
   const data = query.data;
+  const countLabel = data && !query.isError && search.trim() === debouncedQ
+    ? ` · ${data.total} ${debouncedQ ? (data.total === 1 ? 'match' : 'matches') : (data.total === 1 ? 'student' : 'students')}`
+    : '';
   const canExport = !query.isError && (data?.total ?? 0) > 0 && search.trim() === debouncedQ;
 
   const handleExport = async () => {
@@ -141,10 +144,12 @@ export function StudentsPage() {
             aria-label="Select semester"
             className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900"
           >
-            <option value="ALL">All Semesters</option>
+            <option value="ALL">All Semesters{year === 'ALL' && countLabel}</option>
             {activeSemesters.map((semester) => (
-                <option key={semester} value={semester}>BSc Nursing – Semester {semester}</option>
-              ))}
+              <option key={semester} value={semester}>
+                Semester {semester}{year === semester && countLabel}
+              </option>
+            ))}
           </select>
 
           <div className="relative">

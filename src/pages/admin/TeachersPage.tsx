@@ -120,14 +120,22 @@ export function TeachersPage() {
               className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
             />
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            leftIcon={<ArrowUpDown className="h-4 w-4" />}
-            onClick={() => setSort((s) => (s === 'name_asc' ? 'name_desc' : 'name_asc'))}
-          >
-            Name {sort === 'name_asc' ? 'A–Z' : 'Z–A'}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="min-w-0 flex-1 sm:flex-none"
+              leftIcon={<ArrowUpDown className="h-4 w-4" />}
+              onClick={() => setSort((s) => (s === 'name_asc' ? 'name_desc' : 'name_asc'))}
+            >
+              Name {sort === 'name_asc' ? 'A–Z' : 'Z–A'}
+            </Button>
+            {data && !query.isError && search.trim() === debouncedQ && (
+              <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium tabular-nums text-slate-700">
+                {data.total} {debouncedQ ? (data.total === 1 ? 'match' : 'matches') : (data.total === 1 ? 'teacher' : 'teachers')}
+              </span>
+            )}
+          </div>
         </div>
 
         {query.isLoading ? (
