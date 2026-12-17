@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Info } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
@@ -18,6 +19,8 @@ import { matchesStudentSearch } from '../../utils/studentSearch';
 import { downloadOfficialFeeReceipt, downloadOfficialReceiptWithProof } from '../../utils/officialFeeReceipt';
 
 type Payment = Awaited<ReturnType<typeof api.getPassbookPayments>>[number];
+const entryTypeHelp = 'Scheduled fee charge: post the regular college or hostel fee. Other charge: add an extra fee or fine. Credit adjustment or waiver: reduce the balance for a discount or correction. Record refund paid: record money already returned to a student with advance credit. Transfer advance: move existing credit from one fee account to another.';
+
 type Tab = 'payments' | 'history' | 'post' | 'passbook' | 'reports';
 
 export function AdminFeesPage() {
@@ -340,11 +343,16 @@ export function AdminFeesPage() {
               <Select label={kind === 'TRANSFER' ? 'Source account' : 'Fee account'} value={account} onChange={(event) => changeAccount(event.target.value as FeeAccount)}>
                 {FEE_ACCOUNTS.map((value) => <option key={value} value={value}>{FEE_ACCOUNT_LABELS[value]}</option>)}
               </Select>
-              <Select label="Entry type" value={kind} onChange={(event) => setKind(event.target.value as PassbookPostingKind)}>
+              <div className="relative">
+                <Select label="Entry type" value={kind} onChange={(event) => setKind(event.target.value as PassbookPostingKind)}>
                 <option value="BILL">Scheduled fee charge</option><option value="CHARGE">Other charge</option>
                 <option value="CREDIT">Credit adjustment or waiver</option><option value="REFUND">Record refund paid</option>
                 <option value="TRANSFER">Transfer advance</option>
-              </Select>
+                </Select>
+                <button type="button" aria-label="Entry type help" title={entryTypeHelp} className="absolute right-3 top-0 inline-flex min-h-9 min-w-9 items-center justify-center rounded-full text-slate-400 hover:bg-teal-50 hover:text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600">
+                  <Info aria-hidden="true" className="h-4 w-4" />
+                </button>
+              </div>
               {kind === 'TRANSFER' && <Select label="Destination account" value={targetAccount}
                 onChange={(event) => setTargetAccount(event.target.value as FeeAccount)}>
                 {FEE_ACCOUNTS.filter((value) => value !== account).map((value) =>
