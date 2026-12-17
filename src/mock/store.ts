@@ -1919,6 +1919,9 @@ export async function apiPreviewMarksBulk(
   const updates: MarksPreviewChange[] = [];
   const errors: UploadRowError[] = [];
   let unchangedCount = 0;
+  const seenStudents = new Set<string>();
+  const existingByKey = new Map(db.marks.filter((mark) => mark.examId === examId)
+    .map((mark) => [`${mark.studentId}:${mark.subjectId}`, mark]));
 
   for (const row of parsed.rows) {
     const rollRaw = row.values['roll number'] ?? '';
@@ -1936,6 +1939,13 @@ export async function apiPreviewMarksBulk(
       });
       continue;
     }
+
+    if (seenStudents.has(student.id)) {
+      errors.push({ rowNumber: row.rowNumber, field: 'Roll Number', identifier: rollRaw,
+        reason: 'Duplicate roll number within this file. Use one row per student.' });
+      continue;
+    }
+    seenStudents.add(student.id);
 
     for (const sub of subjects) {
       const cellRaw = row.values[sub.name.toLowerCase()] ?? '';
@@ -1956,9 +1966,7 @@ export async function apiPreviewMarksBulk(
         continue;
       }
 
-      const existing = db.marks.find(
-        (m) => m.studentId === student.id && m.subjectId === sub.id && m.examId === examId
-      );
+      const existing = existingByKey.get(`${student.id}:${sub.id}`);
 
       const hasExisting = existing && (existing.isAbsent || existing.marksObtained !== null);
       const oldValue = existing?.marksObtained ?? null;
@@ -2020,7 +2028,7 @@ export async function apiConfirmMarksBulk(previewId: string): Promise<BulkConfir
   cleanupExpiredPreviews();
 
   const entry = previewCache.get(previewId);
-  if (!entry || entry.kind !== 'MARKS') {
+  if (!entry || entry.kind !== 'MARKS' || entry.createdBy !== actor.id) {
     throw new ApiError(404, 'Marks preview expired or invalid. Please upload the file again.');
   }
 
@@ -2028,6 +2036,10 @@ export async function apiConfirmMarksBulk(previewId: string): Promise<BulkConfir
   if (!loadMockModuleSettings().activeSemesters.includes(preview.year)) throw new ApiError(409, `Semester ${preview.year} was disabled after this preview.`);
   const now = new Date().toISOString();
   const allChanges = [...preview.newEntries, ...preview.updates];
+  if (!allChanges.length) throw new ApiError(400, 'There are no valid mark changes to apply.');
+  const existingByKey = new Map(db.marks.filter((mark) => mark.examId === preview.examId)
+    .map((mark) => [`${mark.studentId}:${mark.subjectId}`, mark]));
+  const seen = new Set<string>();
 
   let added = 0;
   let updated = 0;
@@ -2041,11 +2053,15 @@ export async function apiConfirmMarksBulk(previewId: string): Promise<BulkConfir
       throw new ApiError(409, 'The student or subject semester changed. Create a new upload preview.');
     }
     validateMarkInput(ch.newValue, ch.newAbsent, subject.maxMarks ?? exam.maxMarks);
+    const key = `${ch.studentId}:${ch.subjectId}`;
+    const existing = existingByKey.get(key);
+    if (seen.has(key) || (existing?.marksObtained ?? null) !== ch.oldValue || (existing?.isAbsent ?? false) !== ch.oldAbsent) {
+      throw new ApiError(409, 'Marks changed after preview, or the preview contains duplicate entries. Upload the file again.');
+    }
+    seen.add(key);
   }
   for (const ch of allChanges) {
-    const existing = db.marks.find(
-      (m) => m.studentId === ch.studentId && m.subjectId === ch.subjectId && m.examId === preview.examId
-    );
+    const existing = existingByKey.get(`${ch.studentId}:${ch.subjectId}`);
     let marksId: string;
     if (existing) {
       existing.marksObtained = ch.newValue;

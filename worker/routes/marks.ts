@@ -440,9 +440,12 @@ export async function handleMarksRoutes(
         .bind(year)
         .all<{ id: string; roll_number: string; name: string }>(),
       env.DB.prepare(
-        'SELECT id, student_id, subject_id, marks_obtained, is_absent FROM marks WHERE exam_id = ?'
+        `SELECT m.id, m.student_id, m.subject_id, m.marks_obtained, m.is_absent
+         FROM marks m JOIN subjects sb ON sb.id = m.subject_id
+         JOIN students s ON s.id = m.student_id JOIN users u ON u.id = s.user_id
+         WHERE m.exam_id = ? AND sb.semester = ? AND s.semester = ? AND u.is_active = 1`
       )
-        .bind(examId)
+        .bind(examId, year, year)
         .all<{
           id: string;
           student_id: string;
@@ -463,6 +466,7 @@ export async function handleMarksRoutes(
     const updates: Array<Record<string, unknown>> = [];
     const errors: Array<{ rowNumber: number; field: string; identifier?: string; reason: string }> = [];
     let unchangedCount = 0;
+    const seenStudents = new Set<string>();
 
     for (const row of parsed.rows) {
       const rollRaw = row.values['roll number'] ?? '';
@@ -480,6 +484,13 @@ export async function handleMarksRoutes(
         });
         continue;
       }
+
+      if (seenStudents.has(student.id)) {
+        errors.push({ rowNumber: row.rowNumber, field: 'Roll Number', identifier: rollRaw,
+          reason: 'Duplicate roll number within this file. Use one row per student.' });
+        continue;
+      }
+      seenStudents.add(student.id);
 
       for (const sub of subjectsRes.results) {
         const cellRaw = row.values[sub.name.toLowerCase()] ?? '';
@@ -540,12 +551,12 @@ export async function handleMarksRoutes(
     };
 
     const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
-    await env.DB.prepare('DELETE FROM bulk_previews WHERE expires_at < ?').bind(new Date().toISOString()).run();
-    await env.DB.prepare(
-      "INSERT INTO bulk_previews (id, kind, created_by, payload, expires_at) VALUES (?, 'MARKS', ?, ?, ?)"
-    )
-      .bind(preview.previewId, actor.id, JSON.stringify(preview), expiresAt)
-      .run();
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM bulk_previews WHERE expires_at < ?').bind(new Date().toISOString()),
+      env.DB.prepare(
+        "INSERT INTO bulk_previews (id, kind, created_by, payload, expires_at) VALUES (?, 'MARKS', ?, ?, ?)"
+      ).bind(preview.previewId, actor.id, JSON.stringify(preview), expiresAt),
+    ]);
 
     return json(preview);
   }
@@ -556,9 +567,9 @@ export async function handleMarksRoutes(
     if (!body.previewId) throw new HttpError(400, 'previewId is required.');
 
     const stored = await env.DB.prepare(
-      "SELECT payload, expires_at FROM bulk_previews WHERE id = ? AND kind = 'MARKS'"
+      "SELECT payload, expires_at FROM bulk_previews WHERE id = ? AND kind = 'MARKS' AND created_by = ?"
     )
-      .bind(body.previewId)
+      .bind(body.previewId, actor.id)
       .first<{ payload: string; expires_at: string }>();
 
     if (!stored || stored.expires_at < new Date().toISOString()) {
@@ -595,149 +606,102 @@ export async function handleMarksRoutes(
       throw new HttpError(409, `Semester ${preview.year} was disabled after this preview. Enable it and retry.`);
     }
 
-    const [existingMarksRes, studentsRes, subjectsRes, currentExam] = await Promise.all([
-      env.DB.prepare('SELECT id, student_id, subject_id FROM marks WHERE exam_id = ?')
-        .bind(preview.examId)
-        .all<{ id: string; student_id: string; subject_id: string }>(),
-      env.DB.prepare('SELECT id, user_id, roll_number, name, year, semester FROM students WHERE semester = ?')
-        .bind(preview.year)
-         .all<{ id: string; user_id: string; roll_number: string; name: string; year: number; semester: number }>(),
-      env.DB.prepare('SELECT id, max_marks FROM subjects WHERE semester = ?').bind(preview.year)
-        .all<{ id: string; max_marks: number | null }>(),
-      env.DB.prepare('SELECT max_marks FROM exams WHERE id = ?').bind(preview.examId)
-        .first<{ max_marks: number }>(),
-    ]);
-    if (!currentExam) throw new HttpError(404, 'Exam not found.');
-    const currentSubjects = new Map(subjectsRes.results.map((subject) => [subject.id, subject]));
-    const existingIdByKey = new Map(
-      existingMarksRes.results.map((m) => [`${m.student_id}:${m.subject_id}`, m.id])
-    );
-    const studentById = new Map(studentsRes.results.map((s) => [s.id, s]));
-
-    const now = new Date().toISOString();
-    const stmts: D1PreparedStatement[] = [];
-    let added = 0;
-    let updated = 0;
-    const subjectsByStudent = new Map<string, string[]>();
-
-    for (const ch of [...preview.newEntries, ...preview.updates]) {
-      const subject = currentSubjects.get(ch.subjectId);
-      if (!subject || !studentById.has(ch.studentId)) {
-        throw new HttpError(409, 'The student or subject semester changed. Create a new upload preview.');
-      }
-      validateMarkInput(ch.newValue, ch.newAbsent, subject.max_marks ?? currentExam.max_marks);
-      const existingId = existingIdByKey.get(`${ch.studentId}:${ch.subjectId}`);
-      const marksId = existingId ?? uid('mrk');
-
-      if (existingId) {
-        stmts.push(
-          env.DB.prepare(
-            'UPDATE marks SET marks_obtained = ?, is_absent = ?, updated_by = ?, updated_at = ? WHERE id = ?'
-          ).bind(ch.newValue, ch.newAbsent ? 1 : 0, actor.id, now, marksId)
-        );
-        updated += 1;
-      } else {
-        stmts.push(
-          env.DB.prepare(
-            'INSERT INTO marks (id, student_id, subject_id, exam_id, marks_obtained, is_absent, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          ).bind(
-            marksId,
-            ch.studentId,
-            ch.subjectId,
-            preview.examId,
-            ch.newValue,
-            ch.newAbsent ? 1 : 0,
-            actor.id,
-            now
-          )
-        );
-        added += 1;
-      }
-
-      stmts.push(
-        env.DB.prepare(
-          "INSERT INTO marks_change_log (id, marks_id, student_id, subject_id, exam_id, old_value, new_value, old_absent, new_absent, changed_by, changed_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'UPLOAD')"
-        ).bind(
-          uid('mcl'),
-          marksId,
-          ch.studentId,
-          ch.subjectId,
-          preview.examId,
-          ch.oldValue,
-          ch.newValue,
-          ch.oldAbsent ? 1 : 0,
-          ch.newAbsent ? 1 : 0,
-          actor.id,
-          now
-        )
-      );
-
-      const subList = subjectsByStudent.get(ch.studentId) ?? [];
-      subList.push(ch.subjectName ?? ch.subjectId);
-      subjectsByStudent.set(ch.studentId, subList);
-    }
+    const changes = [...preview.newEntries, ...preview.updates];
+    if (!changes.length) throw new HttpError(400, 'There are no valid mark changes to apply.');
 
     const uploadLogId = uid('upl');
-    for (const [studentId, subjects] of subjectsByStudent.entries()) {
-      const stu = studentById.get(studentId);
-      if (!stu) continue;
-      stmts.push(
-        env.DB.prepare(
-          `INSERT INTO student_activity_logs (
-            id, student_id, student_user_id, roll_number, student_name, student_year,
-            actor_user_id, actor_name, actor_role, category, action, summary, details, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'MARKS', 'MARKS_BULK_UPDATED', ?, ?, ?)`
-        ).bind(
-          uid('sal'),
-          stu.id,
-          stu.user_id,
-          stu.roll_number,
-          stu.name,
-          stu.year,
-          actor.id,
-          actor.name,
-          actor.userType,
-          `Updated ${subjects.length} subject mark${subjects.length === 1 ? '' : 's'} in ${preview.examName ?? 'exam'} via Excel upload`,
-          JSON.stringify({
-            examId: preview.examId,
-            examName: preview.examName ?? null,
-            fileName: preview.fileName,
-            uploadLogId,
-            subjects,
-          }),
-          now
-        )
-      );
-    }
-
-    stmts.push(
+    const now = new Date().toISOString();
+    const payload = JSON.stringify(changes.map((change) => ({
+      markId: uid('mrk'), auditId: uid('mcl'), studentId: change.studentId, subjectId: change.subjectId,
+      oldValue: change.oldValue, oldAbsent: Number(change.oldAbsent),
+      newValue: change.newValue, newAbsent: Number(change.newAbsent),
+    })));
+    const candidates = `WITH candidates AS (
+      SELECT json_extract(value, '$.markId') AS mark_id,
+             json_extract(value, '$.auditId') AS audit_id,
+             json_extract(value, '$.studentId') AS student_id,
+             json_extract(value, '$.subjectId') AS subject_id,
+             json_extract(value, '$.oldValue') AS old_value,
+             json_extract(value, '$.oldAbsent') AS old_absent,
+             json_extract(value, '$.newValue') AS new_value,
+             json_extract(value, '$.newAbsent') AS new_absent
+      FROM json_each(?)
+    )`;
+    // The audit upload row is inserted only if every mark still matches the preview.
+    // Its unique ID gates every write in this transaction, including preview consumption.
+    const approved = 'EXISTS (SELECT 1 FROM upload_logs WHERE id = ?)';
+    const [applied] = await env.DB.batch<{ rows_added: number; rows_updated: number }>([
       env.DB.prepare(
-        "INSERT INTO upload_logs (id, upload_type, uploaded_by, uploaded_at, file_name, year, exam_id, rows_total, rows_added, rows_updated, rows_failed, result_summary) VALUES (?, 'MARKS', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      ).bind(
-        uploadLogId,
-        actor.id,
-        now,
-        preview.fileName,
-        preview.year,
-        preview.examId,
-        preview.totalRows,
-        added,
-        updated,
-        preview.errors.length,
-        JSON.stringify(preview.errors)
-      ),
-      env.DB.prepare('DELETE FROM bulk_previews WHERE id = ?').bind(body.previewId)
-    );
-
-    for (let i = 0; i < stmts.length; i += 80) {
-      await env.DB.batch(stmts.slice(i, i + 80));
+        `${candidates}, checked AS (
+           SELECT m.id AS existing_id FROM candidates c
+           JOIN students st ON st.id = c.student_id AND st.semester = ?
+           JOIN users u ON u.id = st.user_id AND u.is_active = 1
+           JOIN subjects sb ON sb.id = c.subject_id AND sb.semester = ?
+           JOIN exams ex ON ex.id = ?
+           LEFT JOIN marks m ON m.student_id = c.student_id AND m.subject_id = c.subject_id AND m.exam_id = ex.id
+           WHERE m.marks_obtained IS c.old_value AND COALESCE(m.is_absent, 0) = c.old_absent
+             AND c.new_absent IN (0, 1)
+             AND (c.new_value IS NULL OR (
+               c.new_absent = 0 AND typeof(c.new_value) IN ('integer', 'real')
+               AND c.new_value BETWEEN 0 AND COALESCE(sb.max_marks, ex.max_marks)
+               AND round(c.new_value * 10) = c.new_value * 10
+             ))
+         )
+         INSERT INTO upload_logs (id, upload_type, uploaded_by, uploaded_at, file_name, year, exam_id,
+                                  rows_total, rows_added, rows_updated, rows_failed, result_summary)
+         SELECT ?, 'MARKS', ?, ?, ?, ?, ?, ?, COUNT(*) - COUNT(existing_id), COUNT(existing_id), ?, ?
+         FROM checked
+         WHERE EXISTS (
+           SELECT 1 FROM bulk_previews WHERE id = ? AND kind = 'MARKS' AND created_by = ? AND expires_at >= ?
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM candidates GROUP BY student_id, subject_id HAVING COUNT(*) > 1
+         )
+         HAVING COUNT(*) = ?
+         RETURNING rows_added, rows_updated`
+      ).bind(payload, preview.year, preview.year, preview.examId, uploadLogId, actor.id, now,
+        preview.fileName, preview.year, preview.examId, preview.totalRows, preview.errors.length, JSON.stringify(preview.errors),
+        body.previewId, actor.id, now, changes.length),
+      env.DB.prepare(
+        `${candidates}
+         INSERT INTO marks (id, student_id, subject_id, exam_id, marks_obtained, is_absent, updated_by, updated_at)
+         SELECT mark_id, student_id, subject_id, ?, new_value, new_absent, ?, ? FROM candidates WHERE ${approved}
+         ON CONFLICT (student_id, subject_id, exam_id) DO UPDATE SET marks_obtained = excluded.marks_obtained,
+           is_absent = excluded.is_absent, updated_by = excluded.updated_by, updated_at = excluded.updated_at`
+      ).bind(payload, preview.examId, actor.id, now, uploadLogId),
+      env.DB.prepare(
+        `${candidates}
+         INSERT INTO marks_change_log (id, marks_id, student_id, subject_id, exam_id, old_value, new_value,
+           old_absent, new_absent, changed_by, changed_at, source)
+         SELECT c.audit_id, m.id, c.student_id, c.subject_id, m.exam_id, c.old_value, c.new_value,
+           c.old_absent, c.new_absent, ?, ?, 'UPLOAD'
+         FROM candidates c JOIN marks m ON m.student_id = c.student_id AND m.subject_id = c.subject_id AND m.exam_id = ?
+         WHERE ${approved}`
+      ).bind(payload, actor.id, now, preview.examId, uploadLogId),
+      env.DB.prepare(
+        `${candidates}
+         INSERT INTO student_activity_logs (id, student_id, student_user_id, roll_number, student_name, student_year,
+           actor_user_id, actor_name, actor_role, category, action, summary, details, created_at)
+         SELECT 'sal-' || lower(hex(randomblob(16))), st.id, st.user_id, st.roll_number, st.name, st.year,
+           ?, ?, ?, 'MARKS', 'MARKS_BULK_UPDATED',
+           'Updated ' || COUNT(*) || ' subject mark(s) in ' || ex.name || ' via Excel upload',
+           json_object('examId', ex.id, 'examName', ex.name, 'fileName', ?, 'uploadLogId', ?, 'subjects', json_group_array(sb.name)),
+           ?
+         FROM candidates c JOIN students st ON st.id = c.student_id JOIN subjects sb ON sb.id = c.subject_id
+         JOIN exams ex ON ex.id = ? WHERE ${approved} GROUP BY st.id`
+      ).bind(payload, actor.id, actor.name, actor.userType, preview.fileName, uploadLogId, now, preview.examId, uploadLogId),
+      env.DB.prepare(`DELETE FROM bulk_previews WHERE id = ? AND ${approved}`).bind(body.previewId, uploadLogId),
+    ]);
+    const totals = applied.results[0];
+    if (!totals) {
+      throw new HttpError(409, 'Marks, enrollment, or subject limits changed after preview, or the preview is no longer valid. Upload the file again.');
     }
 
     return json({
       uploadLogId,
       rowsTotal: preview.totalRows,
-      rowsAdded: added,
-      rowsUpdated: updated,
+      rowsAdded: totals.rows_added,
+      rowsUpdated: totals.rows_updated,
       rowsFailed: preview.errors.length,
       errors: preview.errors,
     });
