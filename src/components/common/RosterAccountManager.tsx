@@ -1,10 +1,11 @@
-import { ArrowRightLeft, Search, Trash2, UserCog, UserMinus, UserPlus } from 'lucide-react';
+import { ArrowRightLeft, Ellipsis, Search, Trash2, UserCog, UserMinus, UserPlus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
-import type { RosterAccount, RosterAccountAction, RosterUserType } from '../../types';
+import type { RosterAccount, RosterAccountAction, RosterSecurityAction, RosterUserType } from '../../types';
+import { refreshRosterSecurity, rosterSecurity } from '../../utils/rosterSecurity';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Input';
 import { Modal } from '../ui/Modal';
@@ -16,9 +17,10 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const [searchTerm, setSearchTerm] = useState('');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
-  const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE'; accounts: RosterAccount[] } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE' | RosterSecurityAction; accounts: RosterAccount[] } | null>(null);
   const [destinationSemester, setDestinationSemester] = useState<number | null>(null);
   const [roleSelection, setRoleSelection] = useState('');
+  const [securityOpen, setSecurityOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [processed, setProcessed] = useState(0);
   const [error, setError] = useState('');
@@ -38,7 +40,9 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     queryKey: ['roster-accounts', userType, inactive, searchTerm, page],
     queryFn: () => api.getRosterAccounts(userType, inactive, searchTerm, page),
   });
-  const semesters = useModuleSettings(userType === 'STUDENT' && !inactive);
+  const modules = useModuleSettings(!inactive);
+  const securityActions: RosterSecurityAction[] = modules.data?.accountLockControlsEnabled
+    ? ['LOCK', 'UNLOCK', 'RESET_PIN'] : ['UNLOCK', 'RESET_PIN'];
   const roles = useQuery({ queryKey: queryKeys.roles, queryFn: api.getRoles,
     enabled: userType === 'TEACHER' && !inactive, staleTime: 5 * 60 * 1000 });
   const accounts = query.data?.items ?? [];
@@ -47,9 +51,10 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const disableActions = disableSelection || !chosen.length;
   const plural = userType === 'STUDENT' ? 'students' : 'teachers';
 
-  function confirm(action: RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE', accountsToChange: RosterAccount[]) {
+  function confirm(action: RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE' | RosterSecurityAction, accountsToChange: RosterAccount[]) {
     setError('');
     setDestinationSemester(null);
+    setSecurityOpen(false);
     setRoleSelection('');
     setConfirmation({ action, accounts: accountsToChange });
   }
@@ -97,6 +102,22 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
         setSelected([]);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not update teacher roles.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (action === 'LOCK' || action === 'UNLOCK' || action === 'RESET_PIN') {
+      try {
+        const { changed } = await api.updateRosterSecurity(targets.map((account) => account.id), action);
+        refreshRosterSecurity(client);
+        showToast(changed
+          ? `${changed} of ${targets.length} accounts ${rosterSecurity[action].result}.`
+          : 'No selected accounts needed this change.');
+        setConfirmation(null);
+        setSelected([]);
+      } catch (cause) {
+        showToast(cause instanceof Error ? cause.message : 'Could not update the selected accounts.', 'error');
       } finally {
         setBusy(false);
       }
@@ -151,7 +172,8 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   }
 
   const action = confirmation?.action;
-  const label = action === 'ASSIGN_ROLE' ? 'Assign Role' : action === 'MOVE_SEMESTER' ? 'Move' : action === 'PURGE' ? 'Permanently Delete' : action === 'REACTIVATE' ? 'Reactivate' : 'Deactivate';
+  const securityAction = action === 'LOCK' || action === 'UNLOCK' || action === 'RESET_PIN' ? rosterSecurity[action] : null;
+  const label = securityAction ? securityAction.label : action === 'ASSIGN_ROLE' ? 'Assign Role' : action === 'MOVE_SEMESTER' ? 'Move' : action === 'PURGE' ? 'Permanently Delete' : action === 'REACTIVATE' ? 'Reactivate' : 'Deactivate';
   const relatedRecords = userType === 'STUDENT' ? 'marks, fee records, and uploaded receipts' : 'attendance, leave, and teacher profile data';
 
   return (
@@ -160,7 +182,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
         {confirmation ? (
           <>
             <p className="text-sm text-slate-700">
-              {action === 'MOVE_SEMESTER'
+              {securityAction ? securityAction.description : action === 'MOVE_SEMESTER'
                 ? 'Choose a destination semester. Past marks stay in their original semesters.'
                 : action === 'ASSIGN_ROLE'
                   ? 'Choose one role for the selected teachers.'
@@ -172,14 +194,14 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
             </p>
             {action === 'MOVE_SEMESTER' && (
               <>
-                <Select label="Destination semester" value={destinationSemester ?? ''} disabled={busy || !semesters.data}
+                <Select label="Destination semester" value={destinationSemester ?? ''} disabled={busy || !modules.data}
                   onChange={(event) => setDestinationSemester(event.target.value ? Number(event.target.value) : null)}>
                   <option value="">Choose a semester</option>
-                  {semesters.data?.activeSemesters.map((semester) => (
+                  {modules.data?.activeSemesters.map((semester) => (
                     <option key={semester} value={semester}>Semester {semester}</option>
                   ))}
                 </Select>
-                {semesters.isError && <Button size="sm" variant="outline" onClick={() => void semesters.refetch()}>Retry Semesters</Button>}
+                {modules.isError && <Button size="sm" variant="outline" onClick={() => void modules.refetch()}>Retry Semesters</Button>}
               </>
             )}
             {action === 'ASSIGN_ROLE' && (
@@ -201,7 +223,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
             )}
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="outline" disabled={busy} onClick={() => { setConfirmation(null); setError(''); }}>Back</Button>
-              <Button variant={action === 'PURGE' || action === 'DEACTIVATE' ? 'danger' : 'primary'} loading={busy}
+              <Button variant={action === 'PURGE' || action === 'DEACTIVATE' || action === 'LOCK' || action === 'RESET_PIN' ? 'danger' : 'primary'} loading={busy}
                 disabled={(action === 'MOVE_SEMESTER' && destinationSemester === null) || (action === 'ASSIGN_ROLE' && !roleSelection)}
                 onClick={() => void applyAction()}>
                 {label} ({confirmation.accounts.length})
@@ -246,6 +268,20 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                       aria-label={`Deactivate selected accounts (${chosen.length})`} title="Deactivate"
                       className="max-sm:gap-0 max-sm:px-2.5" leftIcon={<UserMinus aria-hidden="true" className="h-4 w-4" />}
                       onClick={() => confirm('DEACTIVATE', chosen)}><span className="hidden sm:inline">Deactivate</span></Button>
+                    <div className="relative">
+                      <Button size="sm" variant="outline" disabled={disableActions} aria-label="Account actions"
+                        aria-expanded={securityOpen && !disableActions} title="Account actions" className="gap-0 px-2.5"
+                        leftIcon={<Ellipsis className="h-4 w-4" aria-hidden="true" />}
+                        onClick={() => setSecurityOpen((open) => !open)} />
+                      {securityOpen && !disableActions && (
+                        <div className="absolute right-0 top-full z-20 mt-1 w-40 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+                          {securityActions.map((item) => (
+                            <button key={item} type="button" className="block min-h-9 w-full rounded-lg px-2 text-left text-sm hover:bg-slate-100"
+                              onClick={() => confirm(item, chosen)}>{rosterSecurity[item].label} selected</button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </>
                 )}
               </div>

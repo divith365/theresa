@@ -24,9 +24,42 @@ export async function cleanDeletedAttachments(env: Env, objectPattern = '*'): Pr
 
 export async function handleAccountRoutes(path: string, method: string, request: Request, env: Env): Promise<Response | null> {
   const base = '/api/v1/admin/roster-accounts';
-  if (path !== base && path !== `${base}/cleanup`) return null;
+  if (path !== base && path !== `${base}/cleanup` && path !== `${base}/security`) return null;
   const admin = await requireAuth(request, env, ['ADMIN']);
   const url = new URL(request.url);
+
+  if (path === `${base}/security` && method === 'POST') {
+    const { action, ids, lockedOnly } = await readJson<{ action?: string; ids?: unknown; lockedOnly?: unknown }>(request);
+    if ((action !== 'LOCK' && action !== 'UNLOCK' && action !== 'RESET_PIN') ||
+        !Array.isArray(ids) || !ids.length || ids.length > 50 ||
+        ids.some((id) => typeof id !== 'string' || !id || id.length > 128) ||
+        (lockedOnly !== undefined && typeof lockedOnly !== 'boolean') || (action === 'LOCK' && lockedOnly === true)) {
+      throw new HttpError(400, 'Select up to 50 student or teacher accounts and choose an account action.');
+    }
+    if (action === 'LOCK' && !(await getAppModuleSettings(env.DB)).accountLockControlsEnabled) {
+      throw new HttpError(403, 'Manual account lock controls are disabled.');
+    }
+    const now = new Date().toISOString();
+    const selected = JSON.stringify([...new Set(ids)]);
+    const statusFilter = lockedOnly || action === 'UNLOCK' ? "AND u.status = 'LOCKED'"
+      : action === 'LOCK' ? "AND u.status <> 'LOCKED'" : "AND (u.status <> 'PENDING_PIN' OR u.pin_hash IS NOT NULL)";
+    const eligible = `u.is_active = 1 AND u.user_type IN ('STUDENT', 'TEACHER')
+      AND u.id IN (SELECT value FROM json_each(?)) ${statusFilter}`;
+    const update = action === 'LOCK' ? "status = 'LOCKED', locked_at = ?"
+      : action === 'UNLOCK' ? "status = CASE WHEN pin_hash IS NULL THEN 'PENDING_PIN' ELSE 'ACTIVE' END, locked_at = NULL"
+        : "status = 'PENDING_PIN', pin_hash = NULL, locked_at = NULL";
+    const actionLog = action === 'LOCK' ? 'ACCOUNT_LOCKED_BY_ADMIN' : action;
+    const [, changed] = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details)
+         SELECT 'aal-' || lower(hex(randomblob(16))), ?, ?, u.id, COALESCE(t.name, s.name, 'User'), ?, '{"bulk":true}'
+         FROM users u LEFT JOIN students s ON s.user_id = u.id LEFT JOIN teachers t ON t.user_id = u.id WHERE ${eligible}`
+      ).bind(admin.id, actionLog, now, selected),
+      env.DB.prepare(`UPDATE users AS u SET ${update}, failed_attempts = 0 WHERE ${eligible}`)
+        .bind(...(action === 'LOCK' ? [now, selected] : [selected])),
+    ]);
+    return json({ changed: changed.meta.changes });
+  }
 
   if (path === `${base}/cleanup` && method === 'POST') {
     return json({ pendingFiles: await cleanDeletedAttachments(env) });

@@ -21,6 +21,7 @@ import type {
   LoginLog,
   RosterAccount,
   RosterAccountAction,
+  RosterSecurityAction,
   RosterUserType,
   MarksBulkPreview,
   MarksChangeLog,
@@ -166,6 +167,14 @@ export const api = {
     const params = new URLSearchParams({ userType, inactive: String(inactive), q, page: String(page) });
     return http<PaginatedResult<RosterAccount> & { pendingFiles: number }>(`/api/v1/admin/roster-accounts?${params}`);
   },
+
+  updateRosterSecurity: (ids: string[], action: RosterSecurityAction, lockedOnly = false) =>
+    USE_MOCK
+      ? runMock(() => mock.apiUpdateRosterSecurity(ids, action, lockedOnly))
+      : http<{ changed: number }>('/api/v1/admin/roster-accounts/security', {
+          method: 'POST',
+          body: JSON.stringify({ ids, action, lockedOnly }),
+        }),
 
   moveRosterStudents: (ids: string[], semester: number) =>
     USE_MOCK

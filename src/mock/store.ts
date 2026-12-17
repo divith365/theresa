@@ -58,6 +58,7 @@ import {
   type UserType,
   type RosterAccount,
   type RosterAccountAction,
+  type RosterSecurityAction,
   type RosterUserType,
 } from '../types';
 import { createInitialDatabaseState, mockHashPin, type MockDatabaseState, verifyMockPin } from './seed';
@@ -248,6 +249,36 @@ Promise<PaginatedResult<RosterAccount> & { pendingFiles: number }> {
   const currentPage = Math.min(totalPages, Math.max(1, page));
   return { items: rows.slice((currentPage - 1) * pageSize, currentPage * pageSize),
     total: rows.length, totalPages, page: currentPage, pageSize, pendingFiles: 0 };
+}
+
+export async function apiUpdateRosterSecurity(ids: string[], action: RosterSecurityAction, lockedOnly: boolean) {
+  const { db, user: admin } = requireSession(['ADMIN']);
+  if (!ids.length || ids.length > 50) throw new ApiError(400, 'Select up to 50 accounts.');
+  if (action === 'LOCK' && !loadMockModuleSettings().accountLockControlsEnabled) {
+    throw new ApiError(403, 'Manual account lock controls are disabled.');
+  }
+  const selected = new Set(ids);
+  const now = new Date().toISOString();
+  let changed = 0;
+  for (const user of db.users) {
+    if (!selected.has(user.id) || !user.isActive || user.userType === 'ADMIN') continue;
+    if ((lockedOnly || action === 'UNLOCK') && user.status !== 'LOCKED') continue;
+    if (action === 'LOCK' && user.status === 'LOCKED') continue;
+    if (action === 'RESET_PIN' && user.status === 'PENDING_PIN' && user.pinHash === null) continue;
+    if (action === 'RESET_PIN') user.pinHash = null;
+    user.status = action === 'LOCK' ? 'LOCKED' : user.pinHash ? 'ACTIVE' : 'PENDING_PIN';
+    user.lockedAt = action === 'LOCK' ? now : null;
+    user.failedAttempts = 0;
+    const profile = (user.userType === 'STUDENT' ? db.students : db.teachers).find((entry) => entry.userId === user.id);
+    if (profile) {
+      profile.status = user.status;
+      profile.failedAttempts = 0;
+    }
+    recordAdminAction(db, admin, action === 'LOCK' ? 'ACCOUNT_LOCKED_BY_ADMIN' : action, user, profile?.name ?? 'User', { bulk: true });
+    changed += 1;
+  }
+  if (changed) saveDb(db);
+  return { changed };
 }
 
 export async function apiMoveRosterStudents(ids: string[], semester: number) {

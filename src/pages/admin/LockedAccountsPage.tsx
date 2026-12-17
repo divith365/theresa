@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, LockOpen, ShieldCheck } from 'lucide-react';
+import { KeyRound, LockOpen, ShieldCheck, UsersRound } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
-import type { LockedUserItem } from '../../types';
+import type { LockedUserItem, RosterSecurityAction } from '../../types';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/Modal';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { refreshRosterSecurity, rosterSecurity } from '../../utils/rosterSecurity';
 import { formatIST } from '../../utils/date';
 import { formatPhoneDisplay } from '../../utils/phone';
 
@@ -20,13 +21,41 @@ export function LockedAccountsPage() {
   const [selected, setSelected] = useState<{ item: LockedUserItem; action: 'UNLOCK' | 'RESET_PIN' } | null>(
     null
   );
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedAction, setSelectedAction] = useState<Exclude<RosterSecurityAction, 'LOCK'> | null>(null);
   const [busy, setBusy] = useState(false);
+  const [groupActionsOpen, setGroupActionsOpen] = useState(false);
   const [bulkAction, setBulkAction] = useState<{ userType: 'TEACHER' | 'STUDENT'; action: 'LOCK' | 'UNLOCK' } | null>(null);
 
   const query = useQuery({
     queryKey: queryKeys.lockedUsers,
     queryFn: () => api.getLockedUsers(),
   });
+
+  const eligible = (query.data ?? []).filter((item) => item.userType === 'TEACHER' || item.userType === 'STUDENT');
+  const selectedAccounts = eligible.filter((item) => selectedIds.includes(item.userId));
+  const pageSelection = eligible.slice(0, 50);
+  const allSelected = pageSelection.length > 0 && pageSelection.every((item) => selectedIds.includes(item.userId));
+
+  async function applySelectedAction() {
+    if (!selectedAction || !selectedAccounts.length || busy) return;
+    setBusy(true);
+    try {
+      const { changed } = await api.updateRosterSecurity(
+        selectedAccounts.map((item) => item.userId), selectedAction, true
+      );
+      refreshRosterSecurity(queryClient);
+      showToast(changed
+        ? `${changed} of ${selectedAccounts.length} accounts ${rosterSecurity[selectedAction].result}.`
+        : 'The selected accounts are no longer locked.');
+      setSelectedAction(null);
+      setSelectedIds([]);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Action failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const handleConfirm = async () => {
     if (!selected) return;
@@ -73,24 +102,42 @@ export function LockedAccountsPage() {
   return (
     <AppShell
       title="Locked Accounts"
-      subtitle="Accounts locked after 3 failed PIN attempts"
+      subtitle="Manual locks and failed PIN attempts"
       showBack
       backTo="/admin"
-    >
-      {moduleSettings?.accountLockControlsEnabled && <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4">
-        <h2 className="text-sm font-bold text-slate-900">Bulk account controls</h2>
-        <p className="mt-1 text-xs text-slate-500">Lock or unlock all active accounts in a group. Unlock also clears failed-attempt locks.</p>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">
-          {(['TEACHER', 'STUDENT'] as const).map((userType) => {
-            const label = userType === 'TEACHER' ? 'Teachers' : 'Students & parents';
-            return <div key={userType} className="flex flex-wrap items-center gap-2">
-              <span className="mr-auto text-sm font-medium text-slate-700">{label}</span>
-              <Button size="sm" variant="outline" onClick={() => setBulkAction({ userType, action: 'LOCK' })}>Lock all</Button>
-              <Button size="sm" variant="primary" onClick={() => setBulkAction({ userType, action: 'UNLOCK' })}>Unlock all</Button>
-            </div>;
-          })}
+      headerRight={moduleSettings?.accountLockControlsEnabled && (
+        <div className="relative">
+          <Button size="sm" variant="outline" disabled={busy}
+            aria-label="Group account actions" aria-expanded={groupActionsOpen} title="Group account actions"
+            className="max-sm:gap-0 max-sm:px-2.5" leftIcon={<UsersRound aria-hidden="true" className="h-4 w-4" />}
+            onClick={() => setGroupActionsOpen((open) => !open)}>
+            <span className="hidden sm:inline">Group Actions</span>
+          </Button>
+          {groupActionsOpen && (
+            <div className="absolute right-0 top-full z-30 mt-1 w-56 divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+              {(['TEACHER', 'STUDENT'] as const).map((userType) => (
+                <div key={userType} className="px-2 py-1.5">
+                  <p className="px-1.5 text-xs font-semibold text-slate-600">
+                    {userType === 'TEACHER' ? 'Teachers' : 'Students & parents'}
+                  </p>
+                  <div className="flex gap-1">
+                    {(['LOCK', 'UNLOCK'] as const).map((action) => (
+                      <button key={action} type="button" className="min-h-9 flex-1 rounded-lg px-1.5 text-left text-sm hover:bg-slate-100"
+                        onClick={() => {
+                          setGroupActionsOpen(false);
+                          setBulkAction({ userType, action });
+                        }}>
+                        {action === 'LOCK' ? 'Lock all' : 'Unlock all'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-      </section>}
+      )}
+    >
       {query.isLoading ? (
         <LoadingSkeleton rows={3} />
       ) : query.isError ? (
@@ -105,13 +152,40 @@ export function LockedAccountsPage() {
           description="All teacher and student accounts are currently unlocked."
         />
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2">
+          {eligible.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex min-h-9 shrink-0 items-center gap-2 text-xs text-slate-700">
+                <input type="checkbox" aria-label="Select locked student and teacher accounts" checked={allSelected}
+                  disabled={busy} onChange={(event) => setSelectedIds(event.target.checked ? pageSelection.map((item) => item.userId) : [])} />
+                {selectedAccounts.length ? `${selectedAccounts.length} selected` : eligible.length > 50 ? 'Select first 50' : 'Select all'}
+              </label>
+              <div className="flex gap-1.5">
+                <Button size="sm" variant="outline" disabled={busy || !selectedAccounts.length} title="Unlock selected"
+                  aria-label="Unlock selected accounts" className="max-sm:gap-0 max-sm:px-2.5"
+                  leftIcon={<LockOpen aria-hidden="true" className="h-4 w-4" />} onClick={() => setSelectedAction('UNLOCK')}>
+                  <span className="hidden sm:inline">Unlock Selected</span>
+                </Button>
+                <Button size="sm" variant="outline" disabled={busy || !selectedAccounts.length} title="Reset PIN and unlock selected"
+                  aria-label="Reset PIN and unlock selected accounts" className="max-sm:gap-0 max-sm:px-2.5"
+                  leftIcon={<KeyRound aria-hidden="true" className="h-4 w-4" />} onClick={() => setSelectedAction('RESET_PIN')}>
+                  <span className="hidden sm:inline">Reset PIN &amp; Unlock</span>
+                </Button>
+              </div>
+            </div>
+          )}
           {query.data.map((item) => (
             <div
               key={item.userId}
               className="flex flex-col justify-between gap-3 rounded-2xl border border-rose-200 bg-white p-4 sm:flex-row sm:items-center"
             >
-              <div className="space-y-1">
+              <div className="flex min-w-0 items-start gap-2">
+                {item.userType !== 'ADMIN' && <input type="checkbox" aria-label={`Select ${item.name}`}
+                  className="mt-1 shrink-0" checked={selectedIds.includes(item.userId)}
+                  disabled={busy || (selectedAccounts.length >= 50 && !selectedIds.includes(item.userId))}
+                  onChange={(event) => setSelectedIds((ids) => event.target.checked
+                    ? [...ids, item.userId] : ids.filter((id) => id !== item.userId))} />}
+                <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-sm font-bold text-slate-900">{item.name}</p>
                   <Badge tone="rose">{item.userType}</Badge>
@@ -123,6 +197,7 @@ export function LockedAccountsPage() {
                 <p className="text-xs text-slate-400 tabular-nums">
                   Locked at: {formatIST(item.lockedAt)}
                 </p>
+                </div>
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -130,9 +205,10 @@ export function LockedAccountsPage() {
                   size="sm"
                   variant="primary"
                   leftIcon={<LockOpen className="h-4 w-4" />}
+                  aria-label={`Unlock ${item.name}`} title="Unlock" className="max-sm:gap-0 max-sm:px-3"
                   onClick={() => setSelected({ item, action: 'UNLOCK' })}
                 >
-                  Unlock
+                  <span className="hidden sm:inline">Unlock</span>
                 </Button>
                 <Button
                   size="sm"
@@ -162,6 +238,16 @@ export function LockedAccountsPage() {
             : `Clear ${selected?.item.name}'s PIN and unlock? They will set a new 6-digit PIN on next login.`
         }
         confirmLabel={selected?.action === 'UNLOCK' ? 'Unlock Account' : 'Reset PIN'}
+      />
+      <ConfirmDialog
+        open={selectedAction !== null}
+        onClose={() => setSelectedAction(null)}
+        onConfirm={() => void applySelectedAction()}
+        loading={busy}
+        variant={selectedAction === 'RESET_PIN' ? 'danger' : 'primary'}
+        title={`${selectedAction === 'RESET_PIN' ? 'Reset PIN & Unlock' : 'Unlock'} (${selectedAccounts.length})?`}
+        description={selectedAction ? rosterSecurity[selectedAction].description : ''}
+        confirmLabel={selectedAction === 'RESET_PIN' ? 'Reset PIN & Unlock' : 'Unlock Selected'}
       />
       <ConfirmDialog
         open={bulkAction !== null}

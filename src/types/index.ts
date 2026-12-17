@@ -3,6 +3,7 @@ import type { FeeAccount, PassbookEntry, PassbookStudent } from '../../shared/fe
 
 export type UserType = 'ADMIN' | 'TEACHER' | 'STUDENT';
 export type RosterUserType = 'TEACHER' | 'STUDENT';
+export type RosterSecurityAction = 'LOCK' | 'UNLOCK' | 'RESET_PIN';
 export type RosterAccountAction = 'DEACTIVATE' | 'REACTIVATE' | 'PURGE';
 export interface RosterAccount {
   id: string;
