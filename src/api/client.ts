@@ -1,4 +1,5 @@
 import * as mock from '../mock/store';
+import type { StudentSort, TeacherSort } from '../../shared/rosterSort';
 import type { FeeAccount, PassbookEntry, PassbookPosting, PassbookReportScope, PassbookStudent, StudentPassbook } from '../../shared/feePassbook';
 import type {
   AdminActionLog,
@@ -311,7 +312,7 @@ export const api = {
   // Teachers
   getTeachers: (params?: {
     q?: string;
-    sort?: 'name_asc' | 'name_desc';
+    sort?: TeacherSort;
     page?: number;
     pageSize?: number;
   }): Promise<PaginatedResult<TeacherProfile>> => {
@@ -376,7 +377,7 @@ export const api = {
   getStudents: (params?: {
     year?: number | 'ALL';
     q?: string;
-    sort?: 'roll_asc' | 'roll_desc' | 'name_asc' | 'name_desc';
+    sort?: StudentSort;
     page?: number;
     pageSize?: number;
   }): Promise<PaginatedResult<StudentRecord>> => {

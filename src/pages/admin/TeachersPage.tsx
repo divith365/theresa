@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
+import type { TeacherSort, TeacherSortField } from '../../../shared/rosterSort';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpDown, ChevronRight, Download, Pencil, Plus, Search, Upload, UserCog, Users } from 'lucide-react';
+import { ChevronRight, Download, Pencil, Plus, Search, Upload, UserCog, Users } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { RosterAccountManager } from '../../components/common/RosterAccountManager';
+import { RosterSortButton, rosterSortDirection } from '../../components/common/RosterSortButton';
 import { AppShell } from '../../components/layout/AppShell';
 import { TeacherFormModal } from '../../components/teachers/TeacherFormModal';
 import { Badge, StatusBadge } from '../../components/ui/Badge';
@@ -21,7 +23,7 @@ export function TeachersPage() {
   const { showToast } = useToast();
   const [search, setSearch] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
-  const [sort, setSort] = useState<'name_asc' | 'name_desc'>('name_asc');
+  const [sort, setSort] = useState<TeacherSort>('name_asc');
   const [page, setPage] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
@@ -43,6 +45,10 @@ export function TeachersPage() {
   });
 
   const data = query.data;
+  const toggleSort = (field: TeacherSortField) => {
+    setSort((current) => `${field}_${current === `${field}_asc` ? 'desc' : 'asc'}`);
+    setPage(1);
+  };
   const canExport = !query.isError && (data?.total ?? 0) > 0 && search.trim() === debouncedQ;
 
   const handleExport = async () => {
@@ -120,16 +126,11 @@ export function TeachersPage() {
               className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
             />
           </div>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              className="min-w-0 flex-1 sm:flex-none"
-              leftIcon={<ArrowUpDown className="h-4 w-4" />}
-              onClick={() => setSort((s) => (s === 'name_asc' ? 'name_desc' : 'name_asc'))}
-            >
-              Name {sort === 'name_asc' ? 'A–Z' : 'Z–A'}
-            </Button>
+          <div className="flex items-center gap-1 text-xs text-slate-600">
+            <div className="mr-auto flex items-center gap-1 md:hidden">
+              <RosterSortButton field="name" label="Name" sort={sort} onSort={toggleSort} compact />
+              <RosterSortButton field="status" label="Status" sort={sort} onSort={toggleSort} compact />
+            </div>
             {data && !query.isError && search.trim() === debouncedQ && (
               <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium tabular-nums text-slate-700">
                 {data.total} {debouncedQ ? (data.total === 1 ? 'match' : 'matches') : (data.total === 1 ? 'teacher' : 'teachers')}
@@ -201,10 +202,14 @@ export function TeachersPage() {
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <tr>
-                    <th className="px-4 py-3">Teacher</th>
+                    <th scope="col" aria-sort={rosterSortDirection(sort, 'name')} className="px-4 py-3">
+                      <RosterSortButton field="name" label="Name" sort={sort} onSort={toggleSort} />
+                    </th>
                     <th className="px-4 py-3">Phone</th>
                     <th className="px-4 py-3">Role Label</th>
-                    <th className="px-4 py-3">Status</th>
+                    <th scope="col" aria-sort={rosterSortDirection(sort, 'status')} className="px-4 py-3">
+                      <RosterSortButton field="status" label="Status" sort={sort} onSort={toggleSort} />
+                    </th>
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>

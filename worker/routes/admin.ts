@@ -359,7 +359,10 @@ export async function handleAdminRoutes(
     await requireAuth(request, env, ['ADMIN']);
     const url = new URL(request.url);
     const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
-    const sort = url.searchParams.get('sort') === 'name_desc' ? 'DESC' : 'ASC';
+    const sort = url.searchParams.get('sort');
+    const nameDirection = sort === 'name_desc' ? 'DESC' : 'ASC';
+    const statusOrder = sort === 'status_asc' ? 'u.status ASC, '
+      : sort === 'status_desc' ? 'u.status DESC, ' : '';
     const page = Math.max(1, Number(url.searchParams.get('page') ?? 1) || 1);
     const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get('pageSize') ?? 25) || 25));
 
@@ -383,7 +386,7 @@ export async function handleAdminRoutes(
        JOIN users u ON u.id = t.user_id
        LEFT JOIN role_labels r ON r.id = t.role_label_id
        ${whereClause}
-       ORDER BY t.name COLLATE NOCASE ${sort}
+       ORDER BY ${statusOrder}t.name COLLATE NOCASE ${nameDirection}, t.id
        LIMIT ? OFFSET ?`;
 
     type TeacherListRow = Parameters<typeof mapTeacherRow>[0];

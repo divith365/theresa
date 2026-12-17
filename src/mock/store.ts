@@ -1,4 +1,5 @@
 import { MAX_ROSTER_SELECTION } from '../../shared/roster';
+import { sortStudents, type StudentSort, type TeacherSort } from '../../shared/rosterSort';
 import { isNewPin } from '../../shared/pin';
 import { FEE_ACCOUNTS, passbookBalance, type FeeAccount, type PassbookEntry, type PassbookPosting, type PassbookReportScope } from '../../shared/feePassbook';
 import {
@@ -845,7 +846,7 @@ export async function apiDeleteRole(roleId: string): Promise<void> {
 
 export async function apiGetTeachers(params?: {
   q?: string;
-  sort?: 'name_asc' | 'name_desc';
+  sort?: TeacherSort;
   page?: number;
   pageSize?: number;
 }): Promise<PaginatedResult<TeacherProfile>> {
@@ -865,9 +866,12 @@ export async function apiGetTeachers(params?: {
     );
   }
 
-  list.sort((a, b) =>
-    sort === 'name_desc' ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name)
-  );
+  list.sort((a, b) => {
+    const statusOrder = sort === 'status_asc' ? a.status.localeCompare(b.status)
+      : sort === 'status_desc' ? b.status.localeCompare(a.status) : 0;
+    const nameOrder = sort === 'name_desc' ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name);
+    return statusOrder || nameOrder || a.id.localeCompare(b.id);
+  });
 
   const total = list.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -1216,7 +1220,7 @@ function attachMockAdminFeeSummaries(
 export async function apiGetStudents(params?: {
   year?: number | 'ALL';
   q?: string;
-  sort?: 'roll_asc' | 'roll_desc' | 'name_asc' | 'name_desc';
+  sort?: StudentSort;
   page?: number;
   pageSize?: number;
 }): Promise<PaginatedResult<StudentRecord>> {
@@ -1240,19 +1244,7 @@ export async function apiGetStudents(params?: {
     );
   }
 
-  list.sort((a, b) => {
-    switch (sort) {
-      case 'roll_desc':
-        return b.rollNumber.localeCompare(a.rollNumber, undefined, { numeric: true });
-      case 'name_asc':
-        return a.name.localeCompare(b.name);
-      case 'name_desc':
-        return b.name.localeCompare(a.name);
-      case 'roll_asc':
-      default:
-        return a.rollNumber.localeCompare(b.rollNumber, undefined, { numeric: true });
-    }
-  });
+  sortStudents(list, sort);
 
   const total = list.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));

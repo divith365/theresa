@@ -1,3 +1,4 @@
+import { sortStudents } from '../../shared/rosterSort';
 import { parseUploadedSpreadsheet } from '../excel';
 import {
   isPhoneTaken,
@@ -14,7 +15,6 @@ import { type AccountStatus, type Env, HttpError, uid } from '../types';
 import { getStudentFeeSummariesMap } from './fees';
 
 const rollOrder = new Intl.Collator(undefined, { numeric: true });
-const nameOrder = new Intl.Collator();
 
 interface StudentRow {
   id: string;
@@ -172,19 +172,7 @@ export async function handleStudentRoutes(
       );
     }
 
-    list.sort((a, b) => {
-      switch (sort) {
-        case 'roll_desc':
-          return rollOrder.compare(b.rollNumber, a.rollNumber);
-        case 'name_asc':
-          return nameOrder.compare(a.name, b.name);
-        case 'name_desc':
-          return nameOrder.compare(b.name, a.name);
-        case 'roll_asc':
-        default:
-          return rollOrder.compare(a.rollNumber, b.rollNumber);
-      }
-    });
+    sortStudents(list, sort);
 
     const total = list.length;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
