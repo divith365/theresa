@@ -19,7 +19,13 @@ import { matchesStudentSearch } from '../../utils/studentSearch';
 import { downloadOfficialFeeReceipt, downloadOfficialReceiptWithProof } from '../../utils/officialFeeReceipt';
 
 type Payment = Awaited<ReturnType<typeof api.getPassbookPayments>>[number];
-const entryTypeHelp = 'Scheduled fee charge: post the regular college or hostel fee. Other charge: add an extra fee or fine. Credit adjustment or waiver: reduce the balance for a discount or correction. Record refund paid: record money already returned to a student with advance credit. Transfer advance: move existing credit from one fee account to another.';
+const entryTypeHelp: Record<PassbookPostingKind, string> = {
+  BILL: 'Use this for a regular scheduled fee charge.',
+  CHARGE: 'Use this to add an extra charge, such as an exam fee or fine.',
+  CREDIT: 'Use this to reduce the amount due for a discount, waiver, or correction.',
+  REFUND: 'Use this after money has been returned to a student who has an advance balance.',
+  TRANSFER: 'Use this to move an advance balance from one fee account to another.',
+};
 
 type Tab = 'payments' | 'history' | 'post' | 'passbook' | 'reports';
 
@@ -38,6 +44,7 @@ export function AdminFeesPage() {
   const [account, setAccount] = useState<FeeAccount>('COLLEGE');
   const [targetAccount, setTargetAccount] = useState<FeeAccount>('ACCOMMODATION');
   const [kind, setKind] = useState<PassbookPostingKind>('BILL');
+  const [showEntryTypeHelp, setShowEntryTypeHelp] = useState(false);
   const [period, setPeriod] = useState('');
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
@@ -349,9 +356,13 @@ export function AdminFeesPage() {
                 <option value="CREDIT">Credit adjustment or waiver</option><option value="REFUND">Record refund paid</option>
                 <option value="TRANSFER">Transfer advance</option>
                 </Select>
-                <button type="button" aria-label="Entry type help" title={entryTypeHelp} className="absolute right-3 top-0 inline-flex min-h-9 min-w-9 items-center justify-center rounded-full text-slate-400 hover:bg-teal-50 hover:text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600">
+                <button type="button" aria-label="Entry type help" aria-expanded={showEntryTypeHelp}
+                  aria-controls="entry-type-help" title={entryTypeHelp[kind]}
+                  onClick={() => setShowEntryTypeHelp((visible) => !visible)}
+                  className="absolute right-3 top-0 inline-flex min-h-9 min-w-9 items-center justify-center rounded-full text-slate-400 hover:bg-teal-50 hover:text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600">
                   <Info aria-hidden="true" className="h-4 w-4" />
                 </button>
+                {showEntryTypeHelp && <p id="entry-type-help" className="mt-1 rounded-lg bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600">{entryTypeHelp[kind]}</p>}
               </div>
               {kind === 'TRANSFER' && <Select label="Destination account" value={targetAccount}
                 onChange={(event) => setTargetAccount(event.target.value as FeeAccount)}>

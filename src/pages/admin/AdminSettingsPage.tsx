@@ -558,7 +558,7 @@ export function AdminSettingsPage() {
           </>
         )}
 
-        {modulesQuery.data && (session?.isSuperAdmin || settings.featureEntitlements.feeManagementEnabled) && renderSection('Fee Settings (College & Hostel)', IndianRupee, FEE_MODULES,
+        {modulesQuery.data && (session?.isSuperAdmin || settings.featureEntitlements.feeManagementEnabled) && renderSection('Fee Settings', IndianRupee, FEE_MODULES,
           settings.feeManagementEnabled && <FeeSettingsCard />)}
 
         {(session?.isSuperAdmin || settings.featureEntitlements.marksEnabled) && <SettingsSection title="BSc Nursing Semester Subject Settings" icon={BookOpen}>
