@@ -35,7 +35,13 @@ function sanitizeFilenamePart(value: string): string {
     .replace(/^_+|_+$/g, '') || 'Student';
 }
 
-function drawCollegeHeader(doc: jsPDF, logo: Uint8Array | null, pageWidth: number, margin: number): number {
+function drawCollegeHeader(
+  doc: jsPDF,
+  logo: Uint8Array | null,
+  studentPhoto: Uint8Array | null,
+  pageWidth: number,
+  margin: number,
+): number {
   const contentWidth = pageWidth - margin * 2;
 
   // Top teal rule
@@ -48,6 +54,22 @@ function drawCollegeHeader(doc: jsPDF, logo: Uint8Array | null, pageWidth: numbe
       doc.addImage(logo, 'JPEG', margin, headerTop, 17, 17);
     } catch {
       // Ignore image embedding failure and continue with text header
+    }
+  }
+
+  if (studentPhoto) {
+    try {
+      const { width, height, fileType } = doc.getImageProperties(studentPhoto);
+      if (width > 0 && height > 0) {
+        const size = 17;
+        const scale = size / Math.max(width, height);
+        const photoWidth = width * scale;
+        const photoHeight = height * scale;
+        doc.addImage(studentPhoto, fileType, pageWidth - margin - (size + photoWidth) / 2,
+          headerTop + (size - photoHeight) / 2, photoWidth, photoHeight);
+      }
+    } catch {
+      // A missing or unreadable image should not prevent the statement from downloading.
     }
   }
 
@@ -187,8 +209,9 @@ export async function createStudentMarksPdf({
   marks,
   downloadedBy,
 }: DownloadStudentMarksPdfParams) {
-  const [{ jsPDF: JsPDFCtor }, logo, trustworkMark] = await Promise.all([
+  const [{ jsPDF: JsPDFCtor }, logo, trustworkMark, studentPhoto] = await Promise.all([
     import('jspdf'), loadPdfImage('/images/college-logo.jpg'), loadTrustworkMark(),
+    student.photoUrl ? loadPdfImage(student.photoUrl) : null,
   ]);
 
   const doc = new JsPDFCtor({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -199,7 +222,7 @@ export async function createStudentMarksPdf({
   const footerReserveY = pageHeight - 34;
   const downloadedAt = formatIST(new Date().toISOString());
 
-  let y = drawCollegeHeader(doc, logo, pageWidth, margin);
+  let y = drawCollegeHeader(doc, logo, studentPhoto, pageWidth, margin);
   y = drawStudentMetaCard(doc, student, downloadedAt, margin, y, contentWidth);
 
   const byKey = new Map(marks.map((m) => [`${m.subjectId}:${m.examId}`, m]));
@@ -216,7 +239,7 @@ export async function createStudentMarksPdf({
 
     if (y + rowH > footerReserveY) {
       doc.addPage();
-      y = drawCollegeHeader(doc, logo, pageWidth, margin);
+      y = drawCollegeHeader(doc, logo, studentPhoto, pageWidth, margin);
       y = drawTableHeader(doc, exams, margin, y, slColW, subjectColW, examColW);
     }
 

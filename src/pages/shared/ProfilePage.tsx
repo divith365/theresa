@@ -270,7 +270,10 @@ export function ProfilePage() {
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
                   <ProfilePhotoUpload kind="student" id={studentQuery.data.id} name={studentQuery.data.name}
                     photoUrl={studentQuery.data.photoUrl}
-                    onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.myStudentProfile })} />
+                    onSaved={() => {
+                      void queryClient.invalidateQueries({ queryKey: queryKeys.myStudentProfile });
+                      void queryClient.invalidateQueries({ queryKey: queryKeys.myStudentMarks });
+                    }} />
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h2 className="text-lg font-bold text-slate-900">{studentQuery.data.name}</h2>

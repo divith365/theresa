@@ -311,7 +311,7 @@ export async function handleMeRoutes(
     }
     const stuRow = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
-              s.parent_phone, sc.address, sc.emergency_contact, sc.email,
+              s.parent_phone, s.photo_url, sc.address, sc.emergency_contact, sc.email,
               s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
@@ -328,6 +328,7 @@ export async function handleMeRoutes(
         name: string;
         phone: string;
         parent_phone: string | null;
+        photo_url: string | null;
         address: string | null;
         emergency_contact: string | null;
         email: string | null;
@@ -382,6 +383,7 @@ export async function handleMeRoutes(
         name: stuRow.name,
         phone: stuRow.phone,
         parentPhone: stuRow.parent_phone,
+        photoUrl: stuRow.photo_url,
         address: stuRow.address ?? null,
         emergencyContact: stuRow.emergency_contact ?? null,
         email: stuRow.email ?? null,

@@ -308,7 +308,7 @@ export function StudentDetailPage() {
                     if (!data || pdfBusy) return;
                     setPdfBusy(true);
                     void downloadStudentMarksPdf({
-                      student: { ...student, semester: resultSemester },
+                      student: { ...student, semester: resultSemester, photoUrl: isAdmin ? student.photoUrl : null },
                       subjects: resultSubjects,
                       exams: data.exams,
                       marks: resultMarks,
