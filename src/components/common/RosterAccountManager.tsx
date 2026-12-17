@@ -1,42 +1,56 @@
-import { Trash2, UserMinus } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowRightLeft, Search, Trash2, UserCog, UserMinus, UserPlus } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import type { RosterAccount, RosterAccountAction, RosterUserType } from '../../types';
 import { Button } from '../ui/Button';
-import { Input, Select } from '../ui/Input';
+import { Select } from '../ui/Input';
 import { Modal } from '../ui/Modal';
 import { Pagination } from '../ui/States';
 
 export function RosterAccountManager({ userType, onClose }: { userType: RosterUserType; onClose: () => void }) {
   const [inactive, setInactive] = useState(false);
   const [q, setQ] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
-  const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction | 'MOVE_SEMESTER'; accounts: RosterAccount[] } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE'; accounts: RosterAccount[] } | null>(null);
   const [destinationSemester, setDestinationSemester] = useState<number | null>(null);
   const [roleSelection, setRoleSelection] = useState('');
-  const [assigningRole, setAssigningRole] = useState(false);
   const [busy, setBusy] = useState(false);
   const [processed, setProcessed] = useState(0);
   const [error, setError] = useState('');
   const { showToast } = useToast();
   const client = useQueryClient();
+  useEffect(() => {
+    const next = q.trim();
+    if (next === searchTerm) return;
+    const timer = window.setTimeout(() => {
+      setSearchTerm(next);
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [q, searchTerm]);
+  const searchSettled = q.trim() === searchTerm;
   const query = useQuery({
-    queryKey: ['roster-accounts', userType, inactive, q, page],
-    queryFn: () => api.getRosterAccounts(userType, inactive, q, page),
+    queryKey: ['roster-accounts', userType, inactive, searchTerm, page],
+    queryFn: () => api.getRosterAccounts(userType, inactive, searchTerm, page),
   });
   const semesters = useModuleSettings(userType === 'STUDENT' && !inactive);
   const roles = useQuery({ queryKey: queryKeys.roles, queryFn: api.getRoles,
     enabled: userType === 'TEACHER' && !inactive, staleTime: 5 * 60 * 1000 });
   const accounts = query.data?.items ?? [];
   const chosen = accounts.filter((account) => selected.includes(account.id));
+  const disableSelection = busy || !searchSettled;
+  const disableActions = disableSelection || !chosen.length;
   const plural = userType === 'STUDENT' ? 'students' : 'teachers';
 
-  function confirm(action: RosterAccountAction | 'MOVE_SEMESTER', accountsToChange: RosterAccount[]) {
+  function confirm(action: RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE', accountsToChange: RosterAccount[]) {
     setError('');
+    setDestinationSemester(null);
+    setRoleSelection('');
     setConfirmation({ action, accounts: accountsToChange });
   }
 
@@ -61,6 +75,28 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
         setDestinationSemester(null);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not move the selected students.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (action === 'ASSIGN_ROLE') {
+      try {
+        const result = await api.assignRosterTeacherRole(
+          targets.map((account) => account.id),
+          roleSelection === 'clear' ? null : roleSelection
+        );
+        void client.invalidateQueries({ queryKey: ['roster-accounts', 'TEACHER'] });
+        void client.invalidateQueries({ queryKey: ['teachers'] });
+        void client.invalidateQueries({ queryKey: ['teacher'] });
+        void client.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+        showToast(result.changed
+          ? `Role updated for ${result.changed} of ${targets.length} selected teachers.`
+          : 'None of the selected teachers needed a role update.');
+        setConfirmation(null);
+        setSelected([]);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not update teacher roles.');
       } finally {
         setBusy(false);
       }
@@ -99,33 +135,6 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     }
   }
 
-  async function assignRole() {
-    if (busy || !chosen.length || !roleSelection) return;
-    setBusy(true);
-    setAssigningRole(true);
-    setError('');
-    try {
-      const result = await api.assignRosterTeacherRole(
-        chosen.map((account) => account.id),
-        roleSelection === 'clear' ? null : roleSelection
-      );
-      void client.invalidateQueries({ queryKey: ['roster-accounts', 'TEACHER'] });
-      void client.invalidateQueries({ queryKey: ['teachers'] });
-      void client.invalidateQueries({ queryKey: ['teacher'] });
-      void client.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
-      showToast(result.changed
-        ? `Role updated for ${result.changed} of ${chosen.length} selected teachers.`
-        : 'None of the selected teachers needed a role update.');
-      setSelected([]);
-      setRoleSelection('');
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not update teacher roles.');
-    } finally {
-      setAssigningRole(false);
-      setBusy(false);
-    }
-  }
-
   async function retryFiles() {
     setBusy(true);
     setError('');
@@ -142,23 +151,48 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   }
 
   const action = confirmation?.action;
-  const label = action === 'MOVE_SEMESTER' ? 'Move' : action === 'PURGE' ? 'Permanently Delete' : action === 'REACTIVATE' ? 'Reactivate' : 'Deactivate';
+  const label = action === 'ASSIGN_ROLE' ? 'Assign Role' : action === 'MOVE_SEMESTER' ? 'Move' : action === 'PURGE' ? 'Permanently Delete' : action === 'REACTIVATE' ? 'Reactivate' : 'Deactivate';
   const relatedRecords = userType === 'STUDENT' ? 'marks, fee records, and uploaded receipts' : 'attendance, leave, and teacher profile data';
 
   return (
-    <Modal open onClose={() => { if (!busy) onClose(); }} title={confirmation ? `${label} accounts?` : `Manage ${plural}`} maxWidthClass="max-w-2xl">
-      <div className="space-y-4">
+    <Modal open onClose={() => { if (!busy) onClose(); }} title={action === 'MOVE_SEMESTER' ? 'Move Students' : action === 'ASSIGN_ROLE' ? 'Assign Teacher Role' : confirmation ? `${label} accounts?` : `Manage ${plural}`} maxWidthClass="max-w-2xl">
+      <div className="space-y-2.5">
         {confirmation ? (
           <>
             <p className="text-sm text-slate-700">
               {action === 'MOVE_SEMESTER'
-                ? `Move the selected students to Semester ${destinationSemester}? Their marks stay in the original semesters.`
-                : action === 'PURGE'
+                ? 'Choose a destination semester. Past marks stay in their original semesters.'
+                : action === 'ASSIGN_ROLE'
+                  ? 'Choose one role for the selected teachers.'
+                  : action === 'PURGE'
                 ? `This permanently removes the selected accounts and their records, including ${relatedRecords}. This cannot be undone.`
                 : action === 'REACTIVATE'
                   ? 'Move the selected accounts back to the active list. Their PINs and lock status are kept.'
                   : 'Disable login for the selected accounts and move them to the Inactive list. Their records are kept.'}
             </p>
+            {action === 'MOVE_SEMESTER' && (
+              <>
+                <Select label="Destination semester" value={destinationSemester ?? ''} disabled={busy || !semesters.data}
+                  onChange={(event) => setDestinationSemester(event.target.value ? Number(event.target.value) : null)}>
+                  <option value="">Choose a semester</option>
+                  {semesters.data?.activeSemesters.map((semester) => (
+                    <option key={semester} value={semester}>Semester {semester}</option>
+                  ))}
+                </Select>
+                {semesters.isError && <Button size="sm" variant="outline" onClick={() => void semesters.refetch()}>Retry Semesters</Button>}
+              </>
+            )}
+            {action === 'ASSIGN_ROLE' && (
+              <>
+                <Select label="Teacher role" value={roleSelection} disabled={busy || roles.isPending}
+                  onChange={(event) => setRoleSelection(event.target.value)}>
+                  <option value="">Choose a role</option>
+                  <option value="clear">No role assigned</option>
+                  {roles.data?.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+                </Select>
+                {roles.isError && <Button size="sm" variant="outline" onClick={() => void roles.refetch()}>Retry Roles</Button>}
+              </>
+            )}
             <ul className="max-h-44 list-disc overflow-auto pl-5 text-sm">
               {confirmation.accounts.map((account) => <li key={account.id}>{account.name} · {account.rollNumber ?? account.phone}</li>)}
             </ul>
@@ -167,88 +201,76 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
             )}
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="outline" disabled={busy} onClick={() => { setConfirmation(null); setError(''); }}>Back</Button>
-              <Button variant={action === 'REACTIVATE' || action === 'MOVE_SEMESTER' ? 'primary' : 'danger'} loading={busy} onClick={() => void applyAction()}>
-                {label} {confirmation.accounts.length === 1 ? 'Account' : `${confirmation.accounts.length} Accounts`}
+              <Button variant={action === 'PURGE' || action === 'DEACTIVATE' ? 'danger' : 'primary'} loading={busy}
+                disabled={(action === 'MOVE_SEMESTER' && destinationSemester === null) || (action === 'ASSIGN_ROLE' && !roleSelection)}
+                onClick={() => void applyAction()}>
+                {label} ({confirmation.accounts.length})
               </Button>
             </div>
           </>
         ) : (
           <>
-            <div className="flex gap-2">
-              {[false, true].map((value) => (
-                <Button key={String(value)} variant={inactive === value ? 'primary' : 'outline'} aria-pressed={inactive === value}
-                  disabled={busy} onClick={() => { setInactive(value); setPage(1); setSelected([]); setError(''); }}>
-                  {value ? 'Inactive' : 'Active'}
-                </Button>
-              ))}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                {[false, true].map((value) => (
+                  <Button key={String(value)} size="sm" variant={inactive === value ? 'primary' : 'outline'}
+                    aria-pressed={inactive === value} disabled={busy}
+                    onClick={() => { setInactive(value); setPage(1); setSelected([]); setError(''); }}>
+                    {value ? 'Inactive' : 'Active'}
+                  </Button>
+                ))}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {inactive ? (
+                  <>
+                    <Button size="sm" variant="outline" disabled={disableActions}
+                      aria-label={`Reactivate selected accounts (${chosen.length})`} title="Reactivate"
+                      className="max-sm:gap-0 max-sm:px-2.5" leftIcon={<UserPlus aria-hidden="true" className="h-4 w-4" />}
+                      onClick={() => confirm('REACTIVATE', chosen)}><span className="hidden sm:inline">Reactivate</span></Button>
+                    <Button size="sm" variant="danger" disabled={disableActions}
+                      aria-label={`Delete selected accounts (${chosen.length})`} title="Permanently delete"
+                      className="max-sm:gap-0 max-sm:px-2.5" leftIcon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
+                      onClick={() => confirm('PURGE', chosen)}><span className="hidden sm:inline">Delete</span></Button>
+                  </>
+                ) : (
+                  <>
+                    <Button size="sm" variant="outline" disabled={disableActions}
+                      aria-label={userType === 'STUDENT' ? 'Move selected students' : 'Assign roles to selected teachers'}
+                      title={userType === 'STUDENT' ? 'Move semester' : 'Assign role'}
+                      className="max-sm:gap-0 max-sm:px-2.5"
+                      leftIcon={userType === 'STUDENT' ? <ArrowRightLeft aria-hidden="true" className="h-4 w-4" /> : <UserCog aria-hidden="true" className="h-4 w-4" />}
+                      onClick={() => confirm(userType === 'STUDENT' ? 'MOVE_SEMESTER' : 'ASSIGN_ROLE', chosen)}>
+                      <span className="hidden sm:inline">{userType === 'STUDENT' ? 'Move' : 'Role'}</span>
+                    </Button>
+                    <Button size="sm" variant="danger" disabled={disableActions}
+                      aria-label={`Deactivate selected accounts (${chosen.length})`} title="Deactivate"
+                      className="max-sm:gap-0 max-sm:px-2.5" leftIcon={<UserMinus aria-hidden="true" className="h-4 w-4" />}
+                      onClick={() => confirm('DEACTIVATE', chosen)}><span className="hidden sm:inline">Deactivate</span></Button>
+                  </>
+                )}
+              </div>
             </div>
-            <Input label={`Search ${plural}`} type="search" value={q}
-              onChange={(event) => { setQ(event.target.value); setPage(1); setSelected([]); }} />
+
+            <div className="flex items-center gap-2">
+              <label className="flex min-h-9 shrink-0 items-center gap-1.5 text-xs text-slate-600" title="Select this page">
+                <input type="checkbox" aria-label="Select this page"
+                  checked={accounts.length > 0 && chosen.length === accounts.length}
+                  disabled={disableSelection || !accounts.length}
+                  onChange={(event) => setSelected(event.target.checked ? accounts.map((account) => account.id) : [])} />
+                <span className="tabular-nums">{chosen.length ? `${chosen.length} selected` : 'Select page'}</span>
+              </label>
+              <div className="relative min-w-0 flex-1">
+                <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <input type="search" aria-label={`Search ${plural}`} value={q} disabled={busy}
+                  placeholder={userType === 'STUDENT' ? 'Name or roll no.' : 'Name or phone'}
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-2 text-sm"
+                  onChange={(event) => { setQ(event.target.value); setSelected([]); setError(''); }} />
+              </div>
+            </div>
             {Boolean(query.data?.pendingFiles) && (
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span>{query.data?.pendingFiles} files awaiting deletion.</span>
                 <Button size="sm" variant="outline" loading={busy} onClick={() => void retryFiles()}>Retry File Cleanup</Button>
-              </div>
-            )}
-            {accounts.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={chosen.length === accounts.length} disabled={busy}
-                    onChange={(event) => setSelected(event.target.checked ? accounts.map((account) => account.id) : [])} />
-                  Select this page
-                </label>
-                {inactive ? (
-                  <div className="flex flex-wrap gap-2">
-                    <Button size="sm" variant="outline" disabled={!chosen.length || busy}
-                      onClick={() => confirm('REACTIVATE', chosen)}>Reactivate Selected ({chosen.length})</Button>
-                    <Button size="sm" variant="danger" disabled={!chosen.length || busy}
-                      aria-label={`Delete selected accounts (${chosen.length})`} title="Delete selected accounts"
-                      className="max-sm:gap-0 max-sm:px-3" leftIcon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
-                      onClick={() => confirm('PURGE', chosen)}><span className="hidden sm:inline">Delete Selected ({chosen.length})</span></Button>
-                  </div>
-                ) : (
-                  <Button size="sm" variant="danger" disabled={!chosen.length || busy}
-                    aria-label={`Deactivate selected accounts (${chosen.length})`} title="Deactivate selected accounts"
-                    className="max-sm:gap-0 max-sm:px-3" leftIcon={<UserMinus className="h-4 w-4" aria-hidden="true" />}
-                    onClick={() => confirm('DEACTIVATE', chosen)}><span className="hidden sm:inline">Deactivate Selected ({chosen.length})</span></Button>
-                )}
-              </div>
-            )}
-            {userType === 'STUDENT' && !inactive && accounts.length > 0 && (
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="min-w-40 flex-1">
-                  <Select label="Destination semester" value={destinationSemester ?? ''}
-                    disabled={busy || !semesters.data}
-                    onChange={(event) => setDestinationSemester(event.target.value ? Number(event.target.value) : null)}>
-                    <option value="">Choose a semester</option>
-                    {semesters.data?.activeSemesters.map((semester) => (
-                      <option key={semester} value={semester}>Semester {semester}</option>
-                    ))}
-                  </Select>
-                </div>
-                <Button size="sm" variant="outline"
-                  disabled={!chosen.length || destinationSemester === null || busy}
-                  onClick={() => confirm('MOVE_SEMESTER', chosen)}>
-                  Move Selected{chosen.length ? ` (${chosen.length})` : ''}
-                </Button>
-              </div>
-            )}
-            {userType === 'TEACHER' && !inactive && accounts.length > 0 && (
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="min-w-40 flex-1">
-                  <Select label="Role for selected teachers" value={roleSelection}
-                    disabled={busy || roles.isPending}
-                    onChange={(event) => setRoleSelection(event.target.value)}>
-                    <option value="">Choose a role</option>
-                    <option value="clear">No role assigned</option>
-                    {roles.data?.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
-                  </Select>
-                </div>
-                <Button size="sm" variant="outline" disabled={!chosen.length || !roleSelection || busy}
-                  loading={assigningRole} onClick={() => void assignRole()}>
-                  Apply Role{chosen.length ? ` (${chosen.length})` : ''}
-                </Button>
-                {roles.isError && <Button size="sm" variant="outline" onClick={() => void roles.refetch()}>Retry Roles</Button>}
               </div>
             )}
             {query.isPending && <p role="status" className="text-sm text-slate-600">Loading accounts…</p>}
@@ -256,9 +278,9 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
             {query.isSuccess && !accounts.length && <p className="text-sm text-slate-600">No {inactive ? 'inactive' : 'active'} {plural} found.</p>}
             <ul className="divide-y divide-slate-200">
               {accounts.map((account) => (
-                <li key={account.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <li key={account.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
                   <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={selected.includes(account.id)} disabled={busy}
+                    <input type="checkbox" checked={selected.includes(account.id)} disabled={disableSelection}
                       onChange={(event) => setSelected((previous) => event.target.checked
                         ? [...previous, account.id] : previous.filter((id) => id !== account.id))} />
                     <span><span className="font-medium">{account.name}</span><br />
