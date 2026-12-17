@@ -97,6 +97,36 @@ function drawCollegeHeader(
   return dividerY + 4;
 }
 
+function drawCollegeWatermark(
+  doc: jsPDF,
+  logo: Uint8Array | null,
+  pageWidth: number,
+  tableTop: number,
+  footerTop: number,
+) {
+  const centerX = pageWidth / 2;
+  const centerY = Math.min(tableTop + 60, (tableTop + footerTop) / 2);
+  const crestSize = 52;
+  doc.saveGraphicsState();
+  try {
+    if (logo) {
+      try {
+        doc.setGState(doc.GState({ opacity: 0.065 }));
+        doc.addImage(logo, 'JPEG', centerX - crestSize / 2, centerY - crestSize / 2, crestSize, crestSize);
+      } catch {
+        // Keep the college name watermark when the crest cannot be embedded.
+      }
+    }
+    doc.setGState(doc.GState({ opacity: 0.09 }));
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.setTextColor(15, 118, 110);
+    doc.text(COLLEGE_NAME, centerX, centerY + crestSize / 2 + 9, { align: 'center' });
+  } finally {
+    doc.restoreGraphicsState();
+  }
+}
+
 function drawStudentMetaCard(
   doc: jsPDF,
   student: StudentRecord,
@@ -231,8 +261,10 @@ export async function createStudentMarksPdf({
   const examColW = Math.min(28, Math.max(20, (contentWidth * 0.56) / examCount));
   const subjectColW = contentWidth - slColW - examColW * exams.length;
 
+  drawCollegeWatermark(doc, logo, pageWidth, y, footerReserveY);
   y = drawTableHeader(doc, exams, margin, y, slColW, subjectColW, examColW);
 
+  const stripeOpacity = doc.GState({ opacity: 0.42 });
   subjects.forEach((sub, rowIdx) => {
     const subjectLines = doc.splitTextToSize(sub.name, subjectColW - 6) as string[];
     const rowH = Math.max(9.5, subjectLines.length * 4.5 + 4);
@@ -240,12 +272,16 @@ export async function createStudentMarksPdf({
     if (y + rowH > footerReserveY) {
       doc.addPage();
       y = drawCollegeHeader(doc, logo, studentPhoto, pageWidth, margin);
+      drawCollegeWatermark(doc, logo, pageWidth, y, footerReserveY);
       y = drawTableHeader(doc, exams, margin, y, slColW, subjectColW, examColW);
     }
 
     if (rowIdx % 2 === 1) {
-      doc.setFillColor(248, 250, 252);
+      doc.saveGraphicsState();
+      doc.setGState(stripeOpacity);
+      doc.setFillColor(241, 245, 249);
       doc.rect(margin, y, contentWidth, rowH, 'F');
+      doc.restoreGraphicsState();
     }
 
     doc.setDrawColor(226, 232, 240);
@@ -313,8 +349,7 @@ export async function createStudentMarksPdf({
   const roleSuffix = downloadedBy.role ? ` (${downloadedBy.role})` : '';
   addTrustworkFooters(doc, trustworkMark, margin, [
     `Downloaded by: ${downloadedBy.name}${idSuffix}${roleSuffix}`,
-    `Date of Download: ${downloadedAt}`,
-  ]);
+  ], { includeGeneratedLabel: false });
   return doc;
 }
 

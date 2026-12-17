@@ -48,11 +48,17 @@ function drawPhoneIcon(doc: jsPDF, x: number, y: number) {
   doc.line(x + 2.1, y - 0.1, x + 2.4, y - 0.6);
 }
 
-export function addTrustworkFooters(doc: jsPDF, mark: Uint8Array | null, margin: number, details: string[] = []) {
+export function addTrustworkFooters(
+  doc: jsPDF,
+  mark: Uint8Array | null,
+  margin: number,
+  details: string[] = [],
+  { includeGeneratedLabel = true }: { includeGeneratedLabel?: boolean } = {},
+) {
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const pages = doc.getNumberOfPages();
-  const generatedLabel = getPdfGenerationLabel();
+  const generatedLabel = includeGeneratedLabel ? getPdfGenerationLabel() : null;
   for (let page = 1; page <= pages; page++) {
     doc.setPage(page);
     doc.setDrawColor('#cbd5e1');
@@ -61,16 +67,19 @@ export function addTrustworkFooters(doc: jsPDF, mark: Uint8Array | null, margin:
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor('#475569');
-    details.forEach((line, index) => doc.text(line, margin, pageHeight - 27 - (details.length - 1 - index) * 4.5,
+    const detailsBottom = pageHeight - (generatedLabel ? 27 : 22);
+    details.forEach((line, index) => doc.text(line, margin, detailsBottom - (details.length - 1 - index) * 4.5,
       { maxWidth: pageWidth - margin * 2 }));
-    doc.setFontSize(5.5);
-    doc.setTextColor('#64748b');
-    let fittedGeneratedLabel = generatedLabel;
-    const generatedLabelWidth = pageWidth - margin * 2;
-    while (fittedGeneratedLabel.length > 24 && doc.getTextWidth(fittedGeneratedLabel) > generatedLabelWidth) {
-      fittedGeneratedLabel = `${fittedGeneratedLabel.slice(0, -5).trimEnd()}…`;
+    if (generatedLabel) {
+      doc.setFontSize(5.5);
+      doc.setTextColor('#64748b');
+      let fittedGeneratedLabel = generatedLabel;
+      const generatedLabelWidth = pageWidth - margin * 2;
+      while (fittedGeneratedLabel.length > 24 && doc.getTextWidth(fittedGeneratedLabel) > generatedLabelWidth) {
+        fittedGeneratedLabel = `${fittedGeneratedLabel.slice(0, -5).trimEnd()}…`;
+      }
+      doc.text(fittedGeneratedLabel, margin, pageHeight - 22);
     }
-    doc.text(fittedGeneratedLabel, margin, pageHeight - 22);
     let drawn = false;
     if (mark) {
       try {
