@@ -1,5 +1,5 @@
-import { ArrowRightLeft, Ellipsis, Search, Trash2, UserCog, UserMinus, UserPlus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowRightLeft, Ellipsis, Info, Search, Trash2, UserCog, UserMinus, UserPlus } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
@@ -177,7 +177,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const relatedRecords = userType === 'STUDENT' ? 'marks, fee records, and uploaded receipts' : 'attendance, leave, and teacher profile data';
 
   return (
-    <Modal open onClose={() => { if (!busy) onClose(); }} title={action === 'MOVE_SEMESTER' ? 'Move Students' : action === 'ASSIGN_ROLE' ? 'Assign Teacher Role' : confirmation ? `${label} accounts?` : `Manage ${plural}`} maxWidthClass="max-w-2xl">
+    <Modal open onClose={() => { if (!busy) onClose(); }} title={action === 'MOVE_SEMESTER' ? 'Move Students' : action === 'ASSIGN_ROLE' ? 'Assign Teacher Role' : confirmation ? `${label} accounts?` : `Manage ${plural}`} titleAccessory={!confirmation && <RosterHelp userType={userType} />} maxWidthClass="max-w-2xl">
       <div className="space-y-2.5">
         {confirmation ? (
           <>
@@ -342,5 +342,46 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
         {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       </div>
     </Modal>
+  );
+}
+
+function RosterHelp({ userType }: { userType: RosterUserType }) {
+  const id = useId();
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const open = hovered || pinned;
+
+  return (
+    <div onPointerEnter={(event) => { if (event.pointerType === 'mouse') setHovered(true); }}
+      onPointerLeave={() => setHovered(false)}>
+      <button type="button" aria-label="Account management help" aria-expanded={open} aria-controls={id}
+        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-teal-800 focus-visible:outline-2 focus-visible:outline-teal-700"
+        onClick={() => setPinned((value) => !value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && open) {
+            event.stopPropagation();
+            setHovered(false);
+            setPinned(false);
+          }
+        }}>
+        <Info aria-hidden="true" className="h-4 w-4" />
+      </button>
+      {open && (
+        <div id={id} className="absolute inset-x-4 top-12 z-30 max-h-[min(65vh,24rem)] max-w-sm overflow-auto rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
+          <dl className="space-y-1.5 text-xs leading-relaxed text-slate-700">
+            <div><dt className="inline font-semibold">Deactivate:</dt> <dd className="inline">Moves the account to Inactive, blocks sign-in, and keeps its records.</dd></div>
+            <div><dt className="inline font-semibold">Inactive:</dt> <dd className="inline">Reactivate to restore access, or permanently delete the account and its records.</dd></div>
+            <div><dt className="inline font-semibold">Lock:</dt> <dd className="inline">Blocks sign-in while the account stays on the Active list. Three wrong PIN attempts can also lock it.</dd></div>
+            <div><dt className="inline font-semibold">Unlock:</dt> <dd className="inline">Restores sign-in with the existing PIN, if one is set.</dd></div>
+            <div><dt className="inline font-semibold">Reset PIN:</dt> <dd className="inline">Clears the saved PIN so the person can choose a new six-digit PIN.</dd></div>
+            {userType === 'STUDENT' ? (
+              <div><dt className="inline font-semibold">Move Semester:</dt> <dd className="inline">Moves selected students to an enabled semester and keeps marks under their original semesters.</dd></div>
+            ) : (
+              <div><dt className="inline font-semibold">Assign Role:</dt> <dd className="inline">Assigns or clears a role for the selected teachers.</dd></div>
+            )}
+          </dl>
+        </div>
+      )}
+    </div>
   );
 }

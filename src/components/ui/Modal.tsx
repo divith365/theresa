@@ -7,6 +7,7 @@ interface ModalProps {
   onClose: () => void;
   title: string;
   subtitle?: string;
+  titleAccessory?: React.ReactNode;
   children: React.ReactNode;
   maxWidthClass?: string;
 }
@@ -16,6 +17,7 @@ export function Modal({
   onClose,
   title,
   subtitle,
+  titleAccessory,
   children,
   maxWidthClass = 'max-w-lg',
 }: ModalProps) {
@@ -45,9 +47,12 @@ export function Modal({
       <div
         className={`relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl ${maxWidthClass}`}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
+        <div className="relative flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <div>
-            <h2 className="text-base font-bold text-slate-900">{title}</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900">{title}</h2>
+              {titleAccessory}
+            </div>
             {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
           </div>
           <button
