@@ -12,13 +12,14 @@ import { Modal } from '../ui/Modal';
 import { Pagination } from '../ui/States';
 
 export function RosterAccountManager({ userType, onClose }: { userType: RosterUserType; onClose: () => void }) {
+  const selectionHintId = useId();
   const [inactive, setInactive] = useState(false);
   const [q, setQ] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [semesterFilter, setSemesterFilter] = useState<number | undefined>();
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
-  const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE' | RosterSecurityAction; accounts: RosterAccount[] } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE' | RosterSecurityAction; accounts: RosterAccount[]; matchingCount: number } | null>(null);
   const [destinationSemester, setDestinationSemester] = useState<number | null>(null);
   const [roleSelection, setRoleSelection] = useState('');
   const [securityOpen, setSecurityOpen] = useState(false);
@@ -56,6 +57,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     enabled: userType === 'TEACHER' && !inactive, staleTime: 5 * 60 * 1000 });
   const accounts = query.data?.items ?? [];
   const chosen = accounts.filter((account) => selected.includes(account.id));
+  const matchingCount = query.data?.total ?? 0;
   const disableSelection = busy || !searchSettled;
   const disableActions = disableSelection || !chosen.length;
   const plural = userType === 'STUDENT' ? 'students' : 'teachers';
@@ -65,7 +67,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     setDestinationSemester(null);
     setSecurityOpen(false);
     setRoleSelection('');
-    setConfirmation({ action, accounts: accountsToChange });
+    setConfirmation({ action, accounts: accountsToChange, matchingCount });
   }
 
   async function applyAction() {
@@ -155,7 +157,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
       for (const key of ['roster-accounts', 'students', 'student', 'teachers', 'teacher', 'search', 'marks', 'fees', 'admin', 'logs']) {
         void client.invalidateQueries({ queryKey: [key] });
       }
-      setConfirmation(failed.length ? { action, accounts: failed } : null);
+      setConfirmation(failed.length ? { ...confirmation, accounts: failed } : null);
       setSelected(failed.map((account) => account.id));
       if (failed.length) {
         setError(failed.length === 1 ? `${failed[0].name}: ${firstError}` : `${failed.length} accounts could not be updated. First error: ${firstError}`);
@@ -224,6 +226,10 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                 {roles.isError && <Button size="sm" variant="outline" onClick={() => void roles.refetch()}>Retry Roles</Button>}
               </>
             )}
+            <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700">
+              This affects {confirmation.accounts.length} of {confirmation.matchingCount} matching accounts.
+              Only the accounts listed below will be changed.
+            </p>
             <ul className="max-h-44 list-disc overflow-auto pl-5 text-sm">
               {confirmation.accounts.map((account) => <li key={account.id}>{account.name} · {account.rollNumber ?? account.phone}</li>)}
             </ul>
@@ -297,12 +303,19 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
             </div>
 
             <div className="flex items-center gap-2">
-              <label className="flex min-h-9 shrink-0 items-center gap-1.5 text-xs text-slate-600" title="Select this page">
-                <input type="checkbox" aria-label="Select this page"
+              <label className="flex min-h-9 shrink-0 items-center gap-1.5 text-slate-600" title="Select accounts on this page only">
+                <input type="checkbox" aria-label="Select this page only" aria-describedby={selectionHintId}
                   checked={accounts.length > 0 && chosen.length === accounts.length}
                   disabled={disableSelection || !accounts.length}
                   onChange={(event) => setSelected(event.target.checked ? accounts.map((account) => account.id) : [])} />
-                <span className="tabular-nums">{chosen.length ? `${chosen.length} selected` : 'Select page'}</span>
+                <span className="text-xs leading-tight">
+                  This page only
+                  <span id={selectionHintId} aria-live="polite" className="block text-[10px] tabular-nums text-slate-500">
+                    {query.data && searchSettled
+                      ? chosen.length ? `${chosen.length} of ${matchingCount} selected` : `${accounts.length} of ${matchingCount} shown`
+                      : 'No selection'}
+                  </span>
+                </span>
               </label>
               <div className="relative min-w-0 flex-1">
                 <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
