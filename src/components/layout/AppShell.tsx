@@ -54,7 +54,9 @@ export function AppShell({
   const location = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(() =>
+    window.__theresaInstallPrompt ?? null
+  );
   const [dismissInstall, setDismissInstall] = useState(false);
   const moduleSettingsQuery = useModuleSettings(Boolean(session));
   const attendanceEnabled = moduleSettingsQuery.data?.attendanceEnabled === true;
@@ -75,7 +77,9 @@ export function AppShell({
     const onOffline = () => setIsOnline(false);
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
-      setInstallPrompt(e as BeforeInstallPromptEvent);
+      const prompt = e as BeforeInstallPromptEvent;
+      window.__theresaInstallPrompt = prompt;
+      setInstallPrompt(prompt);
     };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
@@ -108,8 +112,10 @@ export function AppShell({
     if (!installPrompt) return;
     await installPrompt.prompt();
     const res = await installPrompt.userChoice;
+    window.__theresaInstallPrompt = null;
+    setInstallPrompt(null);
     if (res.outcome === 'accepted') {
-      setInstallPrompt(null);
+      setDismissInstall(true);
     }
   };
 

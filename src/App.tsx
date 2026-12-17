@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { createBrowserRouter, Navigate, Outlet, RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -7,6 +7,68 @@ import type { UserType } from './types';
 import { useModuleSettings } from './api/hooks';
 import { AppShell } from './components/layout/AppShell';
 import { EmptyState, ErrorBanner } from './components/ui/States';
+import { Download } from 'lucide-react';
+import { isIosDevice, isStandalonePwa } from './utils/push';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+declare global {
+  interface Window {
+    __theresaInstallPrompt?: BeforeInstallPromptEvent | null;
+  }
+}
+
+function InstallPrompt() {
+  const [prompt, setPrompt] = useState<BeforeInstallPromptEvent | null>(() =>
+    window.__theresaInstallPrompt ?? null
+  );
+  const iosInstallHelp = isIosDevice() && !isStandalonePwa();
+
+  useEffect(() => {
+    const onBeforeInstall = (event: Event) => {
+      event.preventDefault();
+      const installEvent = event as BeforeInstallPromptEvent;
+      window.__theresaInstallPrompt = installEvent;
+      setPrompt(installEvent);
+    };
+    const onInstalled = () => {
+      window.__theresaInstallPrompt = null;
+      setPrompt(null);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const install = async () => {
+    if (!prompt) return;
+    await prompt.prompt();
+    await prompt.userChoice;
+    window.__theresaInstallPrompt = null;
+    setPrompt(null);
+  };
+
+  if (isStandalonePwa()) return null;
+  if (prompt) {
+    return (
+      <button type="button" onClick={() => void install()}
+        className="mx-auto inline-flex min-h-10 items-center gap-2 rounded-xl border border-teal-200 bg-white px-3 text-sm font-semibold text-teal-800 shadow-xs hover:bg-teal-50">
+        <Download aria-hidden="true" className="h-4 w-4" />
+        Install app
+      </button>
+    );
+  }
+  if (iosInstallHelp) {
+    return <p className="mx-auto text-center text-xs text-slate-600">Install Theresa using Share <span aria-hidden="true">↑</span> then <span className="font-semibold">Add to Home Screen</span>.</p>;
+  }
+  return <p className="mx-auto text-center text-xs text-slate-600">To install, open your browser menu and choose <span className="font-semibold">Install app</span> or <span className="font-semibold">Add to Home screen</span>.</p>;
+}
 
 import { LoginPage } from './pages/auth/LoginPage';
 import { AdminAttendancePage } from './pages/admin/AdminAttendancePage';
@@ -59,7 +121,7 @@ function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
   const { session, isLoading } = useAuth();
   if (isLoading) return <FullScreenLoader />;
   if (session) return <Navigate to={roleHome(session.userType)} replace />;
-  return <>{children}</>;
+  return <>{children}<div className="fixed inset-x-0 bottom-3 z-40 px-4"><InstallPrompt /></div></>;
 }
 
 function RequireRole({ allowed }: { allowed: UserType[] }) {
