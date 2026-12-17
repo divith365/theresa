@@ -45,15 +45,15 @@ export function StudentMarksMatrix({ subjects, exams, marks }: StudentMarksMatri
                   const entry = byKey.get(`${sub.id}:${ex.id}`);
                   const text = entry
                     ? formatMarksValue(entry.marksObtained, entry.isAbsent)
-                    : '–';
+                    : '-';
                   return (
                     <td key={ex.id} className="px-3 py-3 text-center tabular-nums">
                       {entry?.isAbsent ? (
                         <span className="inline-flex rounded-md bg-rose-50 px-2 py-0.5 text-xs font-bold text-rose-700">
                           AB
                         </span>
-                      ) : text === '–' ? (
-                        <span className="text-slate-400">–</span>
+                      ) : text === '-' ? (
+                        <span className="text-slate-400"><span className="sr-only">Marks not entered</span><span aria-hidden="true">-</span></span>
                       ) : (
                         <span className="font-semibold text-slate-900">
                           {text}

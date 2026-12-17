@@ -74,7 +74,7 @@ export function getISTDateKey(iso: string): string {
 
 export function formatMarksValue(marksObtained: number | null, isAbsent: boolean): string {
   if (isAbsent) return 'AB';
-  if (marksObtained === null || marksObtained === undefined) return '–';
+  if (marksObtained === null || marksObtained === undefined) return '-';
   return Number.isInteger(marksObtained) ? String(marksObtained) : marksObtained.toFixed(1);
 }
 

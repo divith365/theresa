@@ -248,7 +248,7 @@ export async function createStudentMarksPdf({
       doc.line(colX, y, colX, y + rowH);
 
       const entry = byKey.get(`${sub.id}:${ex.id}`);
-      const val = entry ? formatMarksValue(entry.marksObtained, entry.isAbsent) : '–';
+      const val = entry ? formatMarksValue(entry.marksObtained, entry.isAbsent) : '-';
       const cellCenterX = colX + examColW / 2;
       const cellY = y + rowH / 2 + 1.3;
 
@@ -257,11 +257,11 @@ export async function createStudentMarksPdf({
         doc.setFontSize(8.8);
         doc.setTextColor(190, 18, 60);
         doc.text('AB', cellCenterX, cellY, { align: 'center' });
-      } else if (val === '–') {
+      } else if (val === '-') {
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(9);
         doc.setTextColor(148, 163, 184);
-        doc.text('–', cellCenterX, cellY, { align: 'center' });
+        doc.text('-', cellCenterX, cellY, { align: 'center' });
       } else {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(9);
@@ -280,7 +280,7 @@ export async function createStudentMarksPdf({
     doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
     doc.text(
-      'Note: AB indicates Absent. – indicates marks not yet entered. System-generated statement.',
+      'System-generated statement.',
       margin,
       y
     );

@@ -118,9 +118,6 @@ export function StudentMarksPage() {
 
           <StudentMarksMatrix subjects={data.subjects} exams={data.exams} marks={data.marks} />
 
-          <p className="text-xs text-slate-500">
-            <span className="font-semibold">AB</span> indicates Absent. <span className="font-semibold">–</span> indicates marks not yet entered.
-          </p>
         </div>
       ) : null}
       </div>
