@@ -412,10 +412,8 @@ export function AdminFeesPage() {
               ) : <Input label="Billing cycle" required maxLength={30} placeholder="2026-27"
                 value={period} onChange={(event) => setPeriod(event.target.value)} />)}
               <Input label="Amount per student (₹)" value={amount} type="number" min="0.01" max="100000000" step="0.01" required
+                hint={amountInWords(amount) || undefined}
                 onChange={(event) => setAmount(event.target.value)} />
-              {amountInWords(amount) && <p aria-live="polite" className="-mt-2 text-xs text-slate-500">
-                {amountInWords(amount)}
-              </p>}
               <Input label="Reason" value={reason} required maxLength={200} onChange={(event) => setReason(event.target.value)} />
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
