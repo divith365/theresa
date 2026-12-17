@@ -60,6 +60,7 @@ export function StudentFormModal({
   const validate = () => {
     if (!rollNumber.trim()) return 'Roll number is required.';
     if (!name.trim()) return 'Student name is required.';
+    if (name.trim().length > 100) return 'Student name must be 100 characters or fewer.';
     if (!isValidIndianPhone(phone)) return 'Student phone must be a valid 10-digit Indian mobile number.';
     if (parentPhone.trim() && !isValidIndianPhone(parentPhone)) {
       return 'Parent phone must be a valid 10-digit Indian mobile number.';
@@ -160,6 +161,7 @@ export function StudentFormModal({
             label="Student Full Name"
             required
             value={name}
+            maxLength={100}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Kavya Subramanian"
           />
@@ -171,7 +173,8 @@ export function StudentFormModal({
               type="tel"
               inputMode="numeric"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              maxLength={10}
+              onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
               placeholder="10-digit mobile"
               hint="Must be unique across all users"
             />
@@ -180,7 +183,8 @@ export function StudentFormModal({
               type="tel"
               inputMode="numeric"
               value={parentPhone}
-              onChange={(e) => setParentPhone(e.target.value)}
+              maxLength={10}
+              onChange={(e) => setParentPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
               placeholder="Optional 10-digit mobile"
             />
           </div>

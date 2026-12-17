@@ -36,6 +36,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
     queryKey: queryKeys.roles,
     queryFn: () => api.getRoles(),
     enabled: open,
+    staleTime: 5 * 60 * 1000,
   });
 
   useEffect(() => {
@@ -112,6 +113,10 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
       setError('Teacher name is required.');
       return;
     }
+    if (name.trim().length > 100) {
+      setError('Teacher name must be 100 characters or fewer.');
+      return;
+    }
     if (!isValidIndianPhone(phone)) {
       setError('Enter a valid 10-digit Indian mobile number.');
       return;
@@ -144,6 +149,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
             label="Teacher Name"
             required
             value={name}
+            maxLength={100}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Mrs. Priya Dharshini"
           />
@@ -154,7 +160,8 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
             type="tel"
             inputMode="numeric"
             value={phone}
-            onChange={(e) => setPhone(e.target.value)}
+            maxLength={10}
+            onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
             placeholder="10-digit mobile"
             hint="Unique across Admin, Teacher, and Student accounts"
           />
@@ -164,7 +171,8 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
             type="tel"
             inputMode="numeric"
             value={emergencyContact}
-            onChange={(e) => setEmergencyContact(e.target.value)}
+            maxLength={10}
+            onChange={(e) => setEmergencyContact(e.target.value.replace(/\D/g, '').slice(0, 10))}
             placeholder="10-digit mobile number"
           />
 

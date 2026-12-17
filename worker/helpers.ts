@@ -69,7 +69,11 @@ export async function requireAuth(
   }
 
   const user = await env.DB.prepare(
-    'SELECT id, phone, user_type, status, is_active, is_super_admin FROM users WHERE id = ?'
+    `SELECT u.id, u.phone, u.user_type, u.status, u.is_active, u.is_super_admin,
+            CASE WHEN u.user_type = 'ADMIN' THEN CASE WHEN u.is_super_admin = 1 THEN 'Super Admin' ELSE 'College Admin' END
+                 WHEN u.user_type = 'TEACHER' THEN COALESCE((SELECT name FROM teachers WHERE user_id = u.id), 'Teacher')
+                 ELSE COALESCE((SELECT name FROM students WHERE user_id = u.id), 'Student') END AS name
+     FROM users u WHERE u.id = ?`
   )
     .bind(claims.sub)
     .first<{
@@ -79,6 +83,7 @@ export async function requireAuth(
       status: 'PENDING_PIN' | 'ACTIVE' | 'LOCKED';
       is_active: number;
       is_super_admin: number;
+      name: string;
     }>();
 
   if (!user || user.is_active !== 1) {
@@ -91,13 +96,12 @@ export async function requireAuth(
     throw new HttpError(403, 'You do not have permission to access this resource.');
   }
 
-  const name = await getUserDisplayName(env.DB, user.id, user.user_type);
   return {
     id: user.id,
     phone: user.phone,
     userType: user.user_type,
     status: user.status,
-    name,
+    name: user.name,
     isSuperAdmin: user.is_super_admin === 1,
   };
 }

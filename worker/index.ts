@@ -19,8 +19,25 @@ export default {
     const path = url.pathname;
 
     if (path.startsWith('/api/')) {
+      const started = performance.now();
+      let startupMs = 0;
+      const timed = (response: Response) => {
+        const duration = performance.now() - started;
+        const headers = new Headers(response.headers);
+        headers.append('Server-Timing', `worker;dur=${duration.toFixed(1)}, startup;dur=${startupMs.toFixed(1)}`);
+        if (duration >= 1000) {
+          console.info(JSON.stringify({ event: 'slow_api_request', method: request.method,
+            status: response.status, durationMs: Math.round(duration), startupMs: Math.round(startupMs),
+            rayId: request.headers.get('CF-Ray') }));
+        }
+        return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+      };
       try {
-        await ensureSeeded(env);
+        try {
+          await ensureSeeded(env);
+        } finally {
+          startupMs = performance.now() - started;
+        }
 
         const res =
           (await handleAuthRoutes(path, request.method, request, env)) ??
@@ -35,21 +52,20 @@ export default {
           (await handleAttendanceRoutes(path, request.method, request, env)) ??
           (await handleFeeRoutes(path, request.method, request, env, ctx));
 
-        if (res) return res;
-        return json({ error: 'API endpoint not found.' }, 404);
+        return timed(res ?? json({ error: 'API endpoint not found.' }, 404));
       } catch (err) {
         if (err instanceof HttpError) {
-          return json(
+          return timed(json(
             {
               error: err.message,
               code: err.code,
               details: err.details,
             },
             err.status
-          );
+          ));
         }
         console.error('Worker unhandled error:', err);
-        return json({ error: 'Internal server error.' }, 500);
+        return timed(json({ error: 'Internal server error.' }, 500));
       }
     }
 

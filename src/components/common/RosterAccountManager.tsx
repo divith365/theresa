@@ -58,9 +58,9 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
       const verb = action === 'DEACTIVATE' ? 'Deactivated' : action === 'REACTIVATE' ? 'Reactivated' : 'Permanently deleted';
       const resultText = `${verb} ${changed} of ${targets.length} selected.`;
       if (changed || !failed.length) showToast(pendingFiles ? `${resultText} File cleanup is pending.` : resultText);
-      await Promise.all(['roster-accounts', 'students', 'student', 'teachers', 'teacher', 'search', 'marks', 'fees', 'admin', 'logs'].map(
-        (key) => client.invalidateQueries({ queryKey: [key] })
-      ));
+      for (const key of ['roster-accounts', 'students', 'student', 'teachers', 'teacher', 'search', 'marks', 'fees', 'admin', 'logs']) {
+        void client.invalidateQueries({ queryKey: [key] });
+      }
       setConfirmation(failed.length ? { action, accounts: failed } : null);
       setSelected(failed.map((account) => account.id));
       if (failed.length) {

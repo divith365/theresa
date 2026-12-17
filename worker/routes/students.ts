@@ -151,10 +151,8 @@ export async function handleStudentRoutes(
        FROM students s
        JOIN users u ON u.id = s.user_id
        LEFT JOIN student_contact_details sc ON sc.student_id = s.id
-       WHERE u.is_active = 1 AND (? IS NULL OR s.semester = ?)`
-    )
-      .bind(semesterFilter, semesterFilter)
-      .all<StudentRow>();
+       WHERE u.is_active = 1${semesterFilter === null ? '' : ' AND s.semester = ?'}`
+    ).bind(...(semesterFilter === null ? [] : [semesterFilter])).all<StudentRow>();
 
     let list = rows.results.map(mapStudent);
     if (q) {
@@ -220,25 +218,32 @@ export async function handleStudentRoutes(
 
     const rollNumber = (body.rollNumber ?? '').trim();
     const name = (body.name ?? '').trim();
-    const phone = normalizeIndianPhone(body.phone ?? '');
-    const parentPhone = body.parentPhone?.trim() ? normalizeIndianPhone(body.parentPhone) : null;
+    const rawPhone = body.phone ?? '';
+    const rawParentPhone = body.parentPhone?.trim() ?? '';
+    const phone = normalizeIndianPhone(rawPhone);
+    const parentPhone = rawParentPhone ? normalizeIndianPhone(rawParentPhone) : null;
     const registrationNumber = body.registrationNumber?.trim() || null;
 
     if (!rollNumber) throw new HttpError(400, 'Roll number is required.');
     if (!name) throw new HttpError(400, 'Student name is required.');
+    if (name.length > 100) throw new HttpError(400, 'Student name must be 100 characters or fewer.');
+    if (rawPhone.replace(/\D/g, '').length > 10) throw new HttpError(400, 'Student phone cannot exceed 10 digits.');
     if (!isValidIndianPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit student mobile number.');
+    if (rawParentPhone && rawParentPhone.replace(/\D/g, '').length > 10) {
+      throw new HttpError(400, 'Parent phone cannot exceed 10 digits.');
+    }
     if (parentPhone && !isValidIndianPhone(parentPhone)) {
       throw new HttpError(400, 'Parent phone must be a valid 10-digit Indian mobile number.');
     }
-    if (await isPhoneTaken(env.DB, phone)) {
+    const [phoneTaken, dupRoll] = await Promise.all([
+      isPhoneTaken(env.DB, phone),
+      env.DB.prepare(
+        'SELECT s.id FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.semester = ? AND LOWER(s.roll_number) = LOWER(?)'
+      ).bind(semester, rollNumber).first(),
+    ]);
+    if (phoneTaken) {
       throw new HttpError(409, `Phone number ${phone} is already registered to another account.`);
     }
-
-    const dupRoll = await env.DB.prepare(
-      'SELECT s.id FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.semester = ? AND LOWER(s.roll_number) = LOWER(?)'
-    )
-      .bind(semester, rollNumber)
-      .first();
     if (dupRoll) {
       throw new HttpError(409, `Roll number ${rollNumber} already exists in Semester ${semester}.`);
     }
@@ -688,7 +693,7 @@ export async function handleStudentRoutes(
       throw new HttpError(400, `Semester ${nextSemester} is disabled. Enable it before moving students into it.`);
     }
     let nextRoll = existing.roll_number;
-    if (body.rollNumber !== undefined || nextSemester !== existing.semester) {
+    if ((body.rollNumber !== undefined && body.rollNumber.trim() !== existing.roll_number) || nextSemester !== existing.semester) {
       const r = body.rollNumber?.trim() ?? existing.roll_number;
       if (!r) throw new HttpError(400, 'Roll number is required.');
       const dup = await env.DB.prepare(
@@ -704,14 +709,16 @@ export async function handleStudentRoutes(
     if (body.name !== undefined) {
       const trimmed = body.name.trim();
       if (!trimmed) throw new HttpError(400, 'Student name is required.');
+      if (trimmed.length > 100) throw new HttpError(400, 'Student name must be 100 characters or fewer.');
       nextName = trimmed;
     }
 
     let nextPhone = existing.phone;
     if (body.phone !== undefined) {
+      if (body.phone.replace(/\D/g, '').length > 10) throw new HttpError(400, 'Student phone cannot exceed 10 digits.');
       const phone = normalizeIndianPhone(body.phone);
       if (!isValidIndianPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit student mobile number.');
-      if (await isPhoneTaken(env.DB, phone, existing.user_id)) {
+      if (phone !== existing.phone && await isPhoneTaken(env.DB, phone, existing.user_id)) {
         throw new HttpError(409, `Phone number ${phone} is already registered to another account.`);
       }
       nextPhone = phone;
@@ -719,7 +726,9 @@ export async function handleStudentRoutes(
 
     let nextParent = existing.parent_phone;
     if (body.parentPhone !== undefined) {
-      const pp = body.parentPhone?.trim() ? normalizeIndianPhone(body.parentPhone) : null;
+      const rawParentPhone = body.parentPhone?.trim() ?? '';
+      if (rawParentPhone && rawParentPhone.replace(/\D/g, '').length > 10) throw new HttpError(400, 'Parent phone cannot exceed 10 digits.');
+      const pp = rawParentPhone ? normalizeIndianPhone(rawParentPhone) : null;
       if (pp && !isValidIndianPhone(pp)) {
         throw new HttpError(400, 'Parent phone must be a valid 10-digit Indian mobile number.');
       }

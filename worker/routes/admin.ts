@@ -353,11 +353,6 @@ export async function handleAdminRoutes(
           `SELECT COUNT(*) AS c FROM teachers t JOIN users u ON u.id = t.user_id ${whereClause}`
         );
 
-    const total = (await countStmt.first<{ c: number }>())?.c ?? 0;
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    const safePage = Math.min(page, totalPages);
-    const offset = (safePage - 1) * pageSize;
-
     const listSql = `SELECT t.id, t.user_id, t.name, u.phone, u.status, u.failed_attempts, u.is_active,
               t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification, t.emergency_contact,
               t.email, t.updated_at, t.created_at
@@ -368,30 +363,23 @@ export async function handleAdminRoutes(
        ORDER BY t.name COLLATE NOCASE ${sort}
        LIMIT ? OFFSET ?`;
 
-    const listStmt = q
-      ? env.DB.prepare(listSql).bind(likeQ, likeQ, likeQ, pageSize, offset)
-      : env.DB.prepare(listSql).bind(pageSize, offset);
-
-    const rows = await listStmt.all<{
-      id: string;
-      user_id: string;
-      name: string;
-      phone: string;
-      status: AccountStatus;
-      failed_attempts: number;
-      is_active: number;
-      role_label_id: string | null;
-      role_label_name: string | null;
-      photo_url: string | null;
-      qualification: string | null;
-      emergency_contact: string | null;
-      email: string | null;
-      updated_at: string;
-      created_at: string;
-    }>();
+    type TeacherListRow = Parameters<typeof mapTeacherRow>[0];
+    const listStmt = (pageNumber: number) => {
+      const offset = (pageNumber - 1) * pageSize;
+      return q
+        ? env.DB.prepare(listSql).bind(likeQ, likeQ, likeQ, pageSize, offset)
+        : env.DB.prepare(listSql).bind(pageSize, offset);
+    };
+    const [count, requestedRows] = await env.DB.batch<unknown>([countStmt, listStmt(page)]);
+    const total = (count.results[0] as { c: number } | undefined)?.c ?? 0;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const rows = safePage === page || total === 0
+      ? requestedRows.results as TeacherListRow[]
+      : (await listStmt(safePage).all<TeacherListRow>()).results;
 
     return json({
-      items: rows.results.map(mapTeacherRow),
+      items: rows.map(mapTeacherRow),
       total,
       page: safePage,
       pageSize,
@@ -409,14 +397,20 @@ export async function handleAdminRoutes(
       emergencyContact?: string | null;
     }>(request);
     const name = (body.name ?? '').trim();
-    const phone = normalizeIndianPhone(body.phone ?? '');
+    const rawPhone = body.phone ?? '';
+    const phone = normalizeIndianPhone(rawPhone);
     const qualification = (body.qualification ?? '').trim();
     const rawEmergencyContact = (body.emergencyContact ?? '').trim();
     const emergencyContact = rawEmergencyContact ? normalizeIndianPhone(rawEmergencyContact) : null;
 
     if (!name) throw new HttpError(400, 'Teacher name is required.');
+    if (name.length > 100) throw new HttpError(400, 'Teacher name must be 100 characters or fewer.');
+    if (rawPhone.replace(/\D/g, '').length > 10) throw new HttpError(400, 'Teacher mobile number cannot exceed 10 digits.');
     if (!isValidIndianPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit Indian mobile number.');
     if (qualification.length > 160) throw new HttpError(400, 'Qualification must be 160 characters or fewer.');
+    if (rawEmergencyContact && rawEmergencyContact.replace(/\D/g, '').length > 10) {
+      throw new HttpError(400, 'Emergency contact cannot exceed 10 digits.');
+    }
     if (rawEmergencyContact && !isValidIndianPhone(rawEmergencyContact)) {
       throw new HttpError(400, 'Enter a valid 10-digit Indian emergency contact number.');
     }
@@ -1089,14 +1083,16 @@ async function updateTeacherInternal(
   if (input.name !== undefined) {
     const trimmed = input.name.trim();
     if (!trimmed) throw new HttpError(400, 'Teacher name is required.');
+    if (trimmed.length > 100) throw new HttpError(400, 'Teacher name must be 100 characters or fewer.');
     nextName = trimmed;
   }
 
   let nextPhone = existing.phone;
   if (input.phone !== undefined) {
+    if (input.phone.replace(/\D/g, '').length > 10) throw new HttpError(400, 'Teacher mobile number cannot exceed 10 digits.');
     const phone = normalizeIndianPhone(input.phone);
     if (!isValidIndianPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit Indian mobile number.');
-    if (await isPhoneTaken(env.DB, phone, existing.userId)) {
+    if (phone !== existing.phone && await isPhoneTaken(env.DB, phone, existing.userId)) {
       throw new HttpError(409, `Phone number ${phone} is already registered to another account.`);
     }
     nextPhone = phone;
@@ -1108,7 +1104,7 @@ async function updateTeacherInternal(
     if (input.roleLabelId === null || input.roleLabelId === '') {
       nextRoleId = null;
       nextRoleName = null;
-    } else {
+    } else if (input.roleLabelId !== existing.roleLabelId) {
       const role = await env.DB.prepare('SELECT id, name FROM role_labels WHERE id = ?')
         .bind(input.roleLabelId)
         .first<{ id: string; name: string }>();
@@ -1129,6 +1125,7 @@ async function updateTeacherInternal(
   let nextEmergencyContact: string | null = null;
   if (input.emergencyContact !== undefined) {
     const raw = (input.emergencyContact ?? '').trim();
+    if (raw && raw.replace(/\D/g, '').length > 10) throw new HttpError(400, 'Emergency contact cannot exceed 10 digits.');
     nextEmergencyContact = raw ? normalizeIndianPhone(raw) : null;
     if (raw && !isValidIndianPhone(raw)) {
       throw new HttpError(400, 'Enter a valid 10-digit Indian emergency contact number.');
