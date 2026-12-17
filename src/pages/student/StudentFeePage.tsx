@@ -21,7 +21,12 @@ import type { StudentFeeReceipt } from '../../types';
 export function StudentFeePage() {
   const client = useQueryClient();
   const { showToast } = useToast();
-  const fees = useQuery({ queryKey: queryKeys.myFees, queryFn: api.getMyFees, refetchOnWindowFocus: 'always' });
+  const fees = useQuery({
+    queryKey: queryKeys.myFees,
+    queryFn: api.getMyFees,
+    refetchInterval: 10 * 1000,
+    refetchOnWindowFocus: 'always',
+  });
   const [uploadId, setUploadId] = useState('');
   const [account, setAccount] = useState<FeeAccount>('COLLEGE');
   const [amount, setAmount] = useState('');

@@ -68,21 +68,26 @@ export function AdminFeesPage() {
   const enabledSemesters = modules.data?.activeSemesters ?? [];
   const payments = useQuery({ queryKey: ['fees', 'passbook-payments', studentSemesterFilter],
     queryFn: () => api.getPassbookPayments(studentSemesterFilter === 'CHOOSE' ? 'ALL' : studentSemesterFilter),
-    enabled: tab === 'payments' && studentSemesterFilter !== 'CHOOSE' });
+    enabled: tab === 'payments' && studentSemesterFilter !== 'CHOOSE',
+    refetchInterval: 10 * 1000, refetchOnWindowFocus: 'always' });
   const receiptHistory = useQuery({ queryKey: ['fees', 'approved-receipt-history', historyQuery, studentSemesterFilter],
     queryFn: () => api.getApprovedFeeReceipts(historyQuery, studentSemesterFilter === 'CHOOSE' ? 'ALL' : studentSemesterFilter),
-    enabled: tab === 'history' && studentSemesterFilter !== 'CHOOSE' });
+    enabled: tab === 'history' && studentSemesterFilter !== 'CHOOSE',
+    refetchInterval: 15 * 1000, refetchOnWindowFocus: 'always' });
   const showRoster = tab === 'post' || tab === 'passbook';
   const rosterSemester = tab === 'post' ? postingSemester : studentSemesterFilter;
   const roster = useQuery({ queryKey: ['fees', 'passbook-roster', rosterSemester],
     queryFn: () => api.getPassbookRoster(rosterSemester === 'CHOOSE' ? 'ALL' : rosterSemester),
     enabled: showRoster && rosterSemester !== 'CHOOSE' });
   const passbook = useQuery({ queryKey: ['fees', 'passbook', studentId], queryFn: () => api.getStudentPassbook(studentId),
-    enabled: tab === 'passbook' && Boolean(studentId) });
+    enabled: tab === 'passbook' && Boolean(studentId),
+    refetchInterval: 15 * 1000, refetchOnWindowFocus: 'always' });
   const reviewPassbook = useQuery({
     queryKey: ['fees', 'review-passbook', payment?.studentId],
     queryFn: () => api.getStudentPassbook(payment!.studentId),
     enabled: Boolean(payment && payment.status === 'PENDING' && reviewMode === 'RECEIVED'),
+    refetchInterval: 15 * 1000,
+    refetchOnWindowFocus: 'always',
   });
   const students = roster.data ?? [];
   const q = search.trim().toLowerCase();

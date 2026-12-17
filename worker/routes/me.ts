@@ -161,7 +161,7 @@ export async function handleMeRoutes(
     const row = await env.DB.prepare(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, s.photo_url, sc.address, sc.emergency_contact, sc.email,
-              s.program, s.year, u.status, u.failed_attempts, u.is_active,
+              s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
               s.created_at, s.created_by
        FROM students s
        JOIN users u ON u.id = s.user_id
@@ -183,6 +183,7 @@ export async function handleMeRoutes(
         email: string | null;
         program: string;
         year: number;
+        semester: number;
         status: string;
         failed_attempts: number;
         is_active: number;
@@ -206,6 +207,7 @@ export async function handleMeRoutes(
       email: row.email ?? null,
       program: row.program,
       year: row.year,
+      semester: row.semester,
       status: row.status,
       failedAttempts: row.failed_attempts,
       isActive: row.is_active === 1,
