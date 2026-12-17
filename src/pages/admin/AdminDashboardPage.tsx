@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   CalendarOff,
   Clock,
+  ChevronDown,
   Eye,
   EyeOff,
   GraduationCap,
@@ -31,6 +32,8 @@ export function AdminDashboardPage() {
   const navigate = useNavigate();
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [feeGraphsOpen, setFeeGraphsOpen] = useState(false);
+  const [feeOverviewOpen, setFeeOverviewOpen] = useState(true);
+  const [collegeOverviewOpen, setCollegeOverviewOpen] = useState(true);
 
   const modulesQuery = useModuleSettings();
   // Do not briefly show teacher actions before portal feature settings load.
@@ -95,12 +98,17 @@ export function AdminDashboardPage() {
         {feeManagementEnabled && (
           <section className="space-y-2" aria-label="Fee overview">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Fee Overview</h2>
-              <button type="button" aria-expanded={feeGraphsOpen} onClick={() => setFeeGraphsOpen((open) => !open)}
+              <button type="button" aria-expanded={feeOverviewOpen} onClick={() => setFeeOverviewOpen((open) => !open)}
+                className="flex min-h-9 min-w-0 items-center gap-2 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${feeOverviewOpen ? 'rotate-0' : '-rotate-90'}`} />
+                <span>Fee Overview</span>
+              </button>
+              {feeOverviewOpen && <button type="button" aria-expanded={feeGraphsOpen} onClick={() => setFeeGraphsOpen((open) => !open)}
                 className="min-h-8 shrink-0 rounded-lg border border-teal-200 bg-white px-2.5 text-xs font-semibold text-teal-800 hover:bg-teal-50 sm:min-h-10 sm:rounded-xl sm:px-3 sm:text-sm">
                 {feeGraphsOpen ? 'Hide graph' : 'Show graph'}
-              </button>
+              </button>}
             </div>
+            {feeOverviewOpen && (<>
             {feeOverview.isPending || modulesQuery.isPending ? <LoadingSkeleton rows={2} /> : feeOverview.data && modulesQuery.data && (
               <div className="space-y-2">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -148,6 +156,7 @@ export function AdminDashboardPage() {
               onRetry={() => void modulesQuery.refetch()} />}
             {feeOverview.isError && <ErrorBanner message="Could not load fee totals."
               onRetry={() => void feeOverview.refetch()} />}
+            </>)}
           </section>
         )}
 
@@ -219,11 +228,13 @@ export function AdminDashboardPage() {
 
         {/* Stat Cards (Section 5.8) */}
         <section className="space-y-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            College Overview
-          </h2>
+          <button type="button" aria-expanded={collegeOverviewOpen} onClick={() => setCollegeOverviewOpen((open) => !open)}
+            className="flex min-h-9 items-center gap-2 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <ChevronDown className={`h-4 w-4 transition-transform ${collegeOverviewOpen ? 'rotate-0' : '-rotate-90'}`} />
+            <span>College Overview</span>
+          </button>
 
-          {statsQuery.isLoading ? (
+          {collegeOverviewOpen && (statsQuery.isLoading ? (
             <LoadingSkeleton rows={2} />
           ) : statsQuery.isError ? (
             <ErrorBanner
@@ -275,7 +286,7 @@ export function AdminDashboardPage() {
                 onClick={() => navigate('/admin/logs?tab=uploads')}
               />
             </div>
-          ) : null}
+          ) : null)}
         </section>
       </div>
     </AppShell>

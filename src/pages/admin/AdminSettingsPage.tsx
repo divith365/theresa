@@ -349,6 +349,8 @@ export function AdminSettingsPage() {
       ? items.length > 0 && items.every((item) => settings.featureEntitlements[item.key])
       : groupItems.length > 0 && groupItems.every((item) => Boolean(settings[item.key]));
     const groupDisabled = updatingKey !== null || (!session?.isSuperAdmin && groupItems.length === 0);
+    const visibleItems = session?.isSuperAdmin ? items : groupItems;
+    if (!session?.isSuperAdmin && visibleItems.length === 0) return null;
     const headerControl = (
       <div className="flex shrink-0 items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
       <span className="text-[10px] font-semibold text-slate-500 sm:text-xs">
@@ -377,7 +379,7 @@ export function AdminSettingsPage() {
     return (
     <SettingsSection title={heading} icon={IconHeader} headerControl={headerControl}>
       <div className="space-y-3">
-        {items.map((item) => {
+        {visibleItems.map((item) => {
           const Icon = item.icon;
           const notEntitled = !settings.featureEntitlements[item.key];
           const unavailable = notEntitled || (item.key === 'studentFeeEnabled' && !settings.feeManagementEnabled);
@@ -485,12 +487,12 @@ export function AdminSettingsPage() {
           </>
         )}
 
-        {modulesQuery.data && renderSection('Fee Settings (College & Hostel)', IndianRupee, FEE_MODULES,
+        {modulesQuery.data && (session?.isSuperAdmin || settings.featureEntitlements.feeManagementEnabled) && renderSection('Fee Settings (College & Hostel)', IndianRupee, FEE_MODULES,
           settings.feeManagementEnabled && <FeeSettingsCard />)}
 
-        <SettingsSection title="BSc Nursing Semester Subject Settings" icon={BookOpen}>
+        {(session?.isSuperAdmin || settings.featureEntitlements.marksEnabled) && <SettingsSection title="BSc Nursing Semester Subject Settings" icon={BookOpen}>
           <CurriculumSettingsCard />
-        </SettingsSection>
+        </SettingsSection>}
 
         <SettingsSection title="Teacher Role Settings" icon={Tags}>
           <TeacherRolesCard />
