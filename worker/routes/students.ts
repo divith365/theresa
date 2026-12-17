@@ -13,6 +13,9 @@ import { getAppModuleSettings } from '../settings';
 import { type AccountStatus, type Env, HttpError, uid } from '../types';
 import { getStudentFeeSummariesMap } from './fees';
 
+const rollOrder = new Intl.Collator(undefined, { numeric: true });
+const nameOrder = new Intl.Collator();
+
 interface StudentRow {
   id: string;
   user_id: string;
@@ -60,9 +63,10 @@ function mapStudent(r: StudentRow) {
 async function withAdminFeeSummaries<T extends { id: string; year: number }>(
   db: D1Database,
   userType: string,
-  items: T[]
+  items: T[],
+  settings?: Awaited<ReturnType<typeof getAppModuleSettings>>
 ) {
-  if (userType !== 'ADMIN' || items.length === 0 || !(await getAppModuleSettings(db)).feeManagementEnabled) return items;
+  if (userType !== 'ADMIN' || items.length === 0 || !(settings ?? await getAppModuleSettings(db)).feeManagementEnabled) return items;
   const feeMap = await getStudentFeeSummariesMap(db, items);
   return items.map((item) => ({
     ...item,
@@ -110,7 +114,7 @@ export async function handleStudentRoutes(
       .all<StudentRow>();
 
     const all = rows.results.map(mapStudent).sort((a, b) =>
-      a.rollNumber.localeCompare(b.rollNumber, undefined, { numeric: true })
+      rollOrder.compare(a.rollNumber, b.rollNumber)
     );
     const total = all.length;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -169,14 +173,14 @@ export async function handleStudentRoutes(
     list.sort((a, b) => {
       switch (sort) {
         case 'roll_desc':
-          return b.rollNumber.localeCompare(a.rollNumber, undefined, { numeric: true });
+          return rollOrder.compare(b.rollNumber, a.rollNumber);
         case 'name_asc':
-          return a.name.localeCompare(b.name);
+          return nameOrder.compare(a.name, b.name);
         case 'name_desc':
-          return b.name.localeCompare(a.name);
+          return nameOrder.compare(b.name, a.name);
         case 'roll_asc':
         default:
-          return a.rollNumber.localeCompare(b.rollNumber, undefined, { numeric: true });
+          return rollOrder.compare(a.rollNumber, b.rollNumber);
       }
     });
 
@@ -593,22 +597,31 @@ export async function handleStudentRoutes(
   const stuMatch = path.match(/^\/api\/v1\/students\/([^/]+)$/);
   if (stuMatch && method === 'GET') {
     const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
-    const marksEnabled = (await getAppModuleSettings(env.DB)).marksEnabled;
     const stuId = decodeURIComponent(stuMatch[1]);
-    const row = await env.DB.prepare(
-      `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
-              s.parent_phone, sc.address, sc.emergency_contact, sc.email,
-              s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
-              s.created_at, s.created_by
-       FROM students s
-       JOIN users u ON u.id = s.user_id
-       LEFT JOIN student_contact_details sc ON sc.student_id = s.id
-       WHERE s.id = ? AND u.is_active = 1`
-    )
-      .bind(stuId)
-      .first<StudentRow>();
+    const [settings, row] = await Promise.all([
+      getAppModuleSettings(env.DB),
+      env.DB.prepare(
+        `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
+                s.parent_phone, sc.address, sc.emergency_contact, sc.email,
+                s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
+                s.created_at, s.created_by
+         FROM students s
+         JOIN users u ON u.id = s.user_id
+         LEFT JOIN student_contact_details sc ON sc.student_id = s.id
+         WHERE s.id = ? AND u.is_active = 1`
+      )
+        .bind(stuId)
+        .first<StudentRow>(),
+    ]);
 
     if (!row) throw new HttpError(404, 'Student not found.');
+
+    const student = mapStudent(row);
+    const feeSummary = withAdminFeeSummaries(env.DB, actor.userType, [student], settings);
+    if (!settings.marksEnabled) {
+      const [enrichedStudent] = await feeSummary;
+      return json({ student: enrichedStudent, subjects: [], exams: [], marks: [] });
+    }
 
     const [subjectsRes, examsRes, marksRes, enrichedStudents] = await Promise.all([
       env.DB.prepare(
@@ -624,17 +637,16 @@ export async function handleStudentRoutes(
         max_marks: number;
         display_order: number;
       }>(),
-      marksEnabled ? env.DB.prepare(
+      env.DB.prepare(
         'SELECT subject_id, exam_id, marks_obtained, is_absent FROM marks WHERE student_id = ?'
       )
-        .bind(row.id).all<{ subject_id: string; exam_id: string; marks_obtained: number | null; is_absent: number }>()
-        : Promise.resolve({ results: [] as Array<{ subject_id: string; exam_id: string; marks_obtained: number | null; is_absent: number }> }),
-      withAdminFeeSummaries(env.DB, actor.userType, [mapStudent(row)]),
+        .bind(row.id).all<{ subject_id: string; exam_id: string; marks_obtained: number | null; is_absent: number }>(),
+      feeSummary,
     ]);
 
     return json({
       student: enrichedStudents[0],
-      subjects: marksEnabled ? subjectsRes.results.map((s) => ({
+      subjects: subjectsRes.results.map((s) => ({
         id: s.id,
         name: s.name,
         program: s.program,
@@ -642,13 +654,13 @@ export async function handleStudentRoutes(
         semester: s.semester,
         maxMarks: s.max_marks,
         displayOrder: s.display_order,
-      })) : [],
-      exams: marksEnabled ? examsRes.results.map((e) => ({
+      })),
+      exams: examsRes.results.map((e) => ({
         id: e.id,
         name: e.name,
         maxMarks: e.max_marks,
         displayOrder: e.display_order,
-      })) : [],
+      })),
       marks: marksRes.results.map((m) => ({
         subjectId: m.subject_id,
         examId: m.exam_id,

@@ -44,19 +44,21 @@ export async function handleAccountRoutes(path: string, method: string, request:
     const filter = `FROM ${table} p JOIN users u ON u.id = p.user_id
       WHERE u.user_type = ? AND u.is_active = ?
         AND (LOWER(p.name) LIKE ? OR u.phone LIKE ? OR LOWER(COALESCE(${roll}, '')) LIKE ?)`;
-    const [count, pending] = await Promise.all([
-      env.DB.prepare(`SELECT COUNT(*) AS total ${filter}`).bind(userType, active, q, q, q).first<{ total: number }>(),
-      env.DB.prepare('SELECT COUNT(*) AS count FROM account_attachment_cleanup').first<{ count: number }>(),
-    ]);
-    const total = count?.total ?? 0;
     const pageSize = 25;
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    const currentPage = Math.min(totalPages, page);
-    const { results: items } = await env.DB.prepare(
+    const list = (pageNumber: number) => env.DB.prepare(
       `SELECT u.id, p.name, u.phone, ${semester} AS semester, ${roll} AS rollNumber
        ${filter} ORDER BY p.name COLLATE NOCASE, p.id LIMIT ? OFFSET ?`
-    ).bind(userType, active, q, q, q, pageSize, (currentPage - 1) * pageSize).all();
-    return json({ items, total, totalPages, page: currentPage, pageSize, pendingFiles: pending?.count ?? 0 });
+    ).bind(userType, active, q, q, q, pageSize, (pageNumber - 1) * pageSize);
+    const [count, pending, requested] = await env.DB.batch<Record<string, unknown>>([
+      env.DB.prepare(`SELECT COUNT(*) AS total ${filter}`).bind(userType, active, q, q, q),
+      env.DB.prepare('SELECT COUNT(*) AS count FROM account_attachment_cleanup'),
+      list(page),
+    ]);
+    const total = Number(count.results[0]?.total ?? 0);
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const currentPage = Math.min(totalPages, page);
+    const items = currentPage === page || total === 0 ? requested.results : (await list(currentPage).all()).results;
+    return json({ items, total, totalPages, page: currentPage, pageSize, pendingFiles: Number(pending.results[0]?.count ?? 0) });
   }
 
   if (path !== base || method !== 'POST') return null;

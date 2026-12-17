@@ -23,37 +23,19 @@ export async function handleAdminRoutes(
     await requireAuth(request, env, ['ADMIN']);
     const cutoff24h = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
 
-    const [stuCount, tchCount, pendingCount, lockedCount, failed24h, lastMarks] = await Promise.all([
-      env.DB.prepare(
-        'SELECT COUNT(*) AS c FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1'
-      ).first<{ c: number }>(),
-      env.DB.prepare(
-        'SELECT COUNT(*) AS c FROM teachers t JOIN users u ON u.id = t.user_id WHERE u.is_active = 1'
-      ).first<{ c: number }>(),
-      env.DB.prepare(
-        "SELECT COUNT(*) AS c FROM users WHERE is_active = 1 AND status = 'PENDING_PIN'"
-      ).first<{ c: number }>(),
-      env.DB.prepare(
-        "SELECT COUNT(*) AS c FROM users WHERE is_active = 1 AND status = 'LOCKED'"
-      ).first<{ c: number }>(),
-      env.DB.prepare(
-        "SELECT COUNT(*) AS c FROM login_logs WHERE created_at >= ? AND result IN ('FAIL_WRONG_PIN', 'FAIL_LOCKED', 'FAIL_UNKNOWN_PHONE', 'FAIL_DEACTIVATED')"
-      )
-        .bind(cutoff24h)
-        .first<{ c: number }>(),
-      env.DB.prepare(
-        "SELECT uploaded_at FROM upload_logs WHERE upload_type = 'MARKS' ORDER BY uploaded_at DESC LIMIT 1"
-      ).first<{ uploaded_at: string }>(),
-    ]);
+    const stats = await env.DB.prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1) AS totalStudents,
+         (SELECT COUNT(*) FROM teachers t JOIN users u ON u.id = t.user_id WHERE u.is_active = 1) AS totalTeachers,
+         (SELECT COUNT(*) FROM users WHERE is_active = 1 AND status = 'PENDING_PIN') AS pendingPinCount,
+         (SELECT COUNT(*) FROM users WHERE is_active = 1 AND status = 'LOCKED') AS lockedCount,
+         (SELECT COUNT(*) FROM login_logs WHERE created_at >= ?
+            AND result IN ('FAIL_WRONG_PIN', 'FAIL_LOCKED', 'FAIL_UNKNOWN_PHONE', 'FAIL_DEACTIVATED')) AS failedLogins24h,
+         (SELECT uploaded_at FROM upload_logs WHERE upload_type = 'MARKS'
+            ORDER BY uploaded_at DESC LIMIT 1) AS lastMarksUploadAt`
+    ).bind(cutoff24h).first();
 
-    return json({
-      totalStudents: stuCount?.c ?? 0,
-      totalTeachers: tchCount?.c ?? 0,
-      pendingPinCount: pendingCount?.c ?? 0,
-      lockedCount: lockedCount?.c ?? 0,
-      failedLogins24h: failed24h?.c ?? 0,
-      lastMarksUploadAt: lastMarks?.uploaded_at ?? null,
-    });
+    return json(stats);
   }
 
   // Locked Users
