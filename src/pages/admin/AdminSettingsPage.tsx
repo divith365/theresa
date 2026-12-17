@@ -27,7 +27,9 @@ import { FeeSettingsCard } from '../../components/settings/FeeSettingsCard';
 import { TeacherRolesCard } from '../../components/settings/TeacherRolesCard';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { ConfirmDialog } from '../../components/ui/Modal';
+import { ConfirmDialog, Modal } from '../../components/ui/Modal';
+import { Input } from '../../components/ui/Input';
+import { PinInput } from '../../components/ui/PinInput';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useToast } from '../../context/ToastContext';
 import type { ModuleSettings } from '../../types';
@@ -176,6 +178,11 @@ function SuperAdminAccountPanel() {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [selected, setSelected] = useState<{ userId: string; phone: string; action: 'LOCK' | 'UNLOCK' } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [credentials, setCredentials] = useState<{ userId: string; phone: string } | 'create' | null>(null);
+  const [newPhone, setNewPhone] = useState('');
+  const [temporaryPin, setTemporaryPin] = useState('');
+  const [credentialError, setCredentialError] = useState('');
+  const [savingCredentials, setSavingCredentials] = useState(false);
   const query = useQuery({
     queryKey: ['superadmin', 'adminAccounts'],
     queryFn: () => api.getSuperAdminAccounts(),
@@ -208,14 +215,45 @@ function SuperAdminAccountPanel() {
     } finally { setBusy(false); }
   };
 
-  return <div className="mt-4 border-t border-slate-200 pt-4">
-    <h3 className="text-sm font-bold text-slate-900">College Admin accounts</h3>
-    <p className="mt-1 text-xs text-slate-500">Set the College Admin login phone, review failed attempts, and lock or unlock the account.</p>
+  const openCredentials = (target: NonNullable<typeof credentials>) => {
+    setNewPhone('');
+    setTemporaryPin('');
+    setCredentialError('');
+    setCredentials(target);
+  };
+
+  const saveCredentials = async () => {
+    if (!credentials || savingCredentials) return;
+    setSavingCredentials(true);
+    setCredentialError('');
+    try {
+      if (credentials === 'create') await api.createCollegeAdmin(newPhone, temporaryPin);
+      else await api.resetCollegeAdminPin(credentials.userId, temporaryPin);
+      setTemporaryPin('');
+      setCredentials(null);
+      void queryClient.invalidateQueries({ queryKey: ['superadmin', 'adminAccounts'] });
+      showToast(credentials === 'create' ? 'College Admin created.' : 'College Admin PIN reset.');
+    } catch (err) {
+      setCredentialError(err instanceof ApiError ? err.message : 'Could not save the College Admin account.');
+    } finally {
+      setSavingCredentials(false);
+    }
+  };
+
+  const closeCredentials = () => {
+    if (savingCredentials) return;
+    setTemporaryPin('');
+    setCredentials(null);
+  };
+
+  return <div className="space-y-3">
+    <Button size="sm" onClick={() => openCredentials('create')}>Create College Admin</Button>
     {query.isLoading ? <LoadingSkeleton rows={1} /> : query.isError ? <ErrorBanner message="Could not load College Admin accounts." onRetry={() => void query.refetch()} /> : !query.data?.length ? <p className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">No separate College Admin account exists yet.</p> :
       <div className="mt-3 space-y-3">{query.data.map((account) => (
         <div key={account.userId} className="rounded-xl border border-slate-200 p-3">
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <Badge tone={account.status === 'LOCKED' ? 'rose' : 'slate'}>{account.status.replace('_', ' ')}</Badge>
+            {account.mustChangePin && <Badge tone="slate">Temporary PIN</Badge>}
             <span className="text-xs text-slate-600">Failed PIN attempts: {account.failedAttempts}</span>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -228,12 +266,41 @@ function SuperAdminAccountPanel() {
               className="min-h-10 min-w-0 flex-1 rounded-lg border border-slate-300 px-3 text-sm tabular-nums"
             />
             <Button size="sm" variant="outline" loading={savingId === account.userId} leftIcon={<Save className="h-4 w-4" />} onClick={() => void savePhone(account.userId, account.phone)}>Save phone</Button>
+            <Button size="sm" variant="outline" onClick={() => openCredentials(account)}>Reset PIN</Button>
             {account.status === 'LOCKED' ?
               <Button size="sm" leftIcon={<LockOpen className="h-4 w-4" />} onClick={() => setSelected({ userId: account.userId, phone: account.phone, action: 'UNLOCK' })}>Unlock</Button> :
               <Button size="sm" variant="outline" leftIcon={<Lock className="h-4 w-4" />} onClick={() => setSelected({ userId: account.userId, phone: account.phone, action: 'LOCK' })}>Lock</Button>}
           </div>
         </div>
       ))}</div>}
+    <Modal
+      open={credentials !== null}
+      onClose={closeCredentials}
+      title={credentials === 'create' ? 'Create College Admin' : 'Reset College Admin PIN'}
+      subtitle={credentials && credentials !== 'create' ? credentials.phone : undefined}
+      maxWidthClass="max-w-md"
+    >
+      <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void saveCredentials(); }}>
+        {credentials === 'create' && (
+          <Input label="Mobile number" type="tel" inputMode="numeric" maxLength={10}
+            value={newPhone} onChange={(event) => setNewPhone(event.target.value.replace(/\D/g, ''))} autoFocus />
+        )}
+        <PinInput label="Temporary 6-digit PIN" value={temporaryPin} onChange={setTemporaryPin}
+          idPrefix="college-admin-temporary-pin" autoFocus={credentials !== 'create'} />
+        <p className="text-xs text-slate-600">
+          {credentials !== 'create' && 'Resetting the PIN unlocks the account and signs it out. '}
+          The College Admin must choose a new PIN at sign-in.
+        </p>
+        {credentialError && <p role="alert" className="text-sm text-rose-700">{credentialError}</p>}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={closeCredentials} disabled={savingCredentials}>Cancel</Button>
+          <Button type="submit" loading={savingCredentials}
+            disabled={temporaryPin.length !== 6 || (credentials === 'create' && newPhone.length !== 10)}>
+            {credentials === 'create' ? 'Create account' : 'Reset PIN'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
     <ConfirmDialog
       open={selected !== null}
       onClose={() => setSelected(null)}

@@ -250,6 +250,7 @@ export interface LockedUserItem {
 }
 
 export interface SuperAdminAccount {
+  mustChangePin?: boolean;
   userId: string;
   phone: string;
   status: AccountStatus;

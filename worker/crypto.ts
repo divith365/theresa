@@ -101,7 +101,7 @@ async function getHmacKey(secret: string): Promise<CryptoKey> {
 }
 
 export async function signSessionJwt(
-  user: { id: string; userType: UserType; phone: string },
+  user: { id: string; userType: UserType; phone: string; sessionVersion?: number },
   secret: string
 ): Promise<{ token: string; expiresAt: string }> {
   const now = Math.floor(Date.now() / 1000);
@@ -112,6 +112,7 @@ export async function signSessionJwt(
       sub: user.id,
       userType: user.userType,
       phone: user.phone,
+      sessionVersion: user.sessionVersion,
       iat: now,
       exp,
     } satisfies JwtClaims)

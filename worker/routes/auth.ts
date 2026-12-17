@@ -60,6 +60,9 @@ export async function handleAuthRoutes(
     if (!user) {
       throw new HttpError(404, 'Phone number not registered. Contact your college admin.');
     }
+    if (user.user_type === 'ADMIN') {
+      throw new HttpError(403, 'Contact Super Admin to set a temporary PIN.');
+    }
     if (user.status !== 'PENDING_PIN') {
       throw new HttpError(400, 'PIN is already set for this account. Please log in with your PIN.');
     }
@@ -121,7 +124,7 @@ export async function handleAuthRoutes(
 
   if (path === '/api/v1/auth/login' && method === 'POST') {
     await enforceLoginRateLimit(env.DB, request);
-    const body = await readJson<{ phone?: string; pin?: string }>(request);
+    const body = await readJson<{ phone?: string; pin?: string; newPin?: string }>(request);
     const phone = normalizeIndianPhone(body.phone ?? '');
     const pin = body.pin ?? '';
 
@@ -131,7 +134,7 @@ export async function handleAuthRoutes(
     validatePinFormat(pin, true);
 
     const user = await env.DB.prepare(
-      'SELECT id, phone, user_type, pin_hash, status, failed_attempts, is_active, is_super_admin FROM users WHERE phone = ?'
+      'SELECT id, phone, user_type, pin_hash, status, failed_attempts, is_active, is_super_admin, must_change_pin, session_version FROM users WHERE phone = ?'
     )
       .bind(phone)
       .first<{
@@ -143,6 +146,8 @@ export async function handleAuthRoutes(
         failed_attempts: number;
         is_active: number;
         is_super_admin: number;
+        must_change_pin: number;
+        session_version: number;
       }>();
 
     if (!user) {
@@ -200,12 +205,15 @@ export async function handleAuthRoutes(
            SET failed_attempts = failed_attempts + 1,
                status = CASE WHEN failed_attempts + 1 >= 3 THEN 'LOCKED' ELSE status END,
                locked_at = CASE WHEN failed_attempts + 1 >= 3 THEN COALESCE(locked_at, ?) ELSE locked_at END
-           WHERE id = ? AND is_active = 1 AND status = 'ACTIVE'`
-        ).bind(now, user.id).run();
+           WHERE id = ? AND is_active = 1 AND status = 'ACTIVE' AND pin_hash IS ? AND phone = ?`
+        ).bind(now, user.id, user.pin_hash, phone).run();
         const current = await env.DB.prepare(
           'SELECT status, failed_attempts, is_active FROM users WHERE id = ?'
         ).bind(user.id).first<{ status: AccountStatus; failed_attempts: number; is_active: number }>();
-        if (update.meta.changes === 0 || !current || current.is_active !== 1) {
+        if (update.meta.changes === 0 && current?.status === 'ACTIVE' && current.is_active === 1) {
+          throw new HttpError(409, 'Your account changed. Enter your current PIN.');
+        }
+        if (!current || current.is_active !== 1 || update.meta.changes === 0) {
           const code = current?.is_active !== 1 ? 'DEACTIVATED' : 'LOCKED';
           throw new HttpError(403, code === 'LOCKED' ? 'Account locked. Contact your account administrator.' : 'Account has been deactivated.', code);
         }
@@ -247,22 +255,34 @@ export async function handleAuthRoutes(
       throw new HttpError(401, 'Invalid phone number or PIN.', 'WRONG_PIN');
     }
 
-    // Success
+    let replacementHash: string | null = null;
+    if (user.must_change_pin) {
+      if (body.newPin === undefined) {
+        throw new HttpError(400, 'Choose a new 6-digit PIN to sign in.', 'PIN_CHANGE_REQUIRED');
+      }
+      if (typeof body.newPin !== 'string') throw new HttpError(400, 'PIN must be exactly 6 digits.');
+      validatePinFormat(body.newPin);
+      if (body.newPin === pin) throw new HttpError(400, 'Choose a PIN different from your temporary PIN.');
+      replacementHash = await hashPin(body.newPin);
+    } else if (body.newPin !== undefined) {
+      throw new HttpError(409, 'The temporary PIN is no longer active. Sign in with your current PIN.', 'PIN_SETUP_CHANGED');
+    }
+
     const loginUpdate = await env.DB.prepare(
-      `UPDATE users SET failed_attempts = 0, last_login_at = ?
-       WHERE id = ? AND is_active = 1 AND status = 'ACTIVE'`
+      `UPDATE users SET failed_attempts = 0, last_login_at = ?, pin_hash = COALESCE(?, pin_hash), must_change_pin = 0
+       WHERE id = ? AND is_active = 1 AND status = 'ACTIVE' AND pin_hash IS ? AND phone = ? AND session_version = ?`
     )
-      .bind(new Date().toISOString(), user.id)
+      .bind(new Date().toISOString(), replacementHash, user.id, user.pin_hash, phone, user.session_version)
       .run();
     if (loginUpdate.meta.changes === 0) {
-      throw new HttpError(403, 'Account is locked or inactive. Contact your account administrator.', 'LOCKED');
+      throw new HttpError(409, 'Your account changed while signing in. Enter your current PIN.');
     }
 
     await recordLoginLog(env.DB, {
       phoneAttempted: phone,
       userId: user.id,
       userType: user.user_type,
-      result: 'SUCCESS',
+      result: replacementHash ? 'PIN_CHANGED' : 'SUCCESS',
       request,
     });
 
@@ -281,7 +301,7 @@ export async function handleAuthRoutes(
     }
 
     const { token, expiresAt } = await signSessionJwt(
-      { id: user.id, userType: user.user_type, phone: user.phone },
+      { id: user.id, userType: user.user_type, phone: user.phone, sessionVersion: user.session_version },
       getJwtSecret(env)
     );
 

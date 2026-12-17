@@ -223,11 +223,11 @@ export const api = {
     return session;
   },
 
-  login: async (phone: string, pin: string): Promise<AuthSession> => {
+  login: async (phone: string, pin: string, newPin?: string): Promise<AuthSession> => {
     if (USE_MOCK) return runMock(() => mock.apiLogin(phone, pin));
     const session = await http<AuthSession>('/api/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ phone, pin }),
+      body: JSON.stringify({ phone, pin, newPin }),
     });
     setClientSession(session);
     return session;
@@ -923,6 +923,16 @@ export const api = {
   getSuperAdminAccounts: (): Promise<SuperAdminAccount[]> =>
     USE_MOCK ? runMock(() => mock.apiGetSuperAdminAccounts()) :
       http<SuperAdminAccount[]>('/api/v1/superadmin/admin-accounts'),
+
+  createCollegeAdmin: (phone: string, temporaryPin: string): Promise<{ userId: string }> =>
+    http<{ userId: string }>('/api/v1/superadmin/admin-accounts', {
+      method: 'POST', body: JSON.stringify({ phone, temporaryPin }),
+    }),
+
+  resetCollegeAdminPin: (userId: string, temporaryPin: string): Promise<{ ok: true }> =>
+    http<{ ok: true }>(`/api/v1/superadmin/admin-accounts/${encodeURIComponent(userId)}/reset-pin`, {
+      method: 'POST', body: JSON.stringify({ temporaryPin }),
+    }),
 
   updateCollegeAdminPhone: (userId: string, phone: string): Promise<{ ok: true; phone: string }> =>
     http<{ ok: true; phone: string }>(`/api/v1/superadmin/admin-accounts/${encodeURIComponent(userId)}`, {

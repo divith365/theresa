@@ -70,7 +70,7 @@ export async function requireAuth(
   }
 
   const user = await env.DB.prepare(
-    `SELECT u.id, u.phone, u.user_type, u.status, u.is_active, u.is_super_admin,
+    `SELECT u.id, u.phone, u.user_type, u.status, u.is_active, u.is_super_admin, u.session_version, u.must_change_pin,
             CASE WHEN u.user_type = 'ADMIN' THEN CASE WHEN u.is_super_admin = 1 THEN 'Super Admin' ELSE 'College Admin' END
                  WHEN u.user_type = 'TEACHER' THEN COALESCE((SELECT name FROM teachers WHERE user_id = u.id), 'Teacher')
                  ELSE COALESCE((SELECT name FROM students WHERE user_id = u.id), 'Student') END AS name
@@ -84,11 +84,16 @@ export async function requireAuth(
       status: 'PENDING_PIN' | 'ACTIVE' | 'LOCKED';
       is_active: number;
       is_super_admin: number;
+      session_version: number;
+      must_change_pin: number;
       name: string;
     }>();
 
   if (!user || user.is_active !== 1) {
     throw new HttpError(401, 'Account is inactive or no longer exists.');
+  }
+  if (user.must_change_pin || user.session_version !== (claims.sessionVersion ?? 0)) {
+    throw new HttpError(401, 'Session expired. Please log in again.');
   }
   if (user.status === 'LOCKED') {
     throw new HttpError(403, 'Account locked. Contact admin.', 'LOCKED');

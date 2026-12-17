@@ -12,7 +12,7 @@ import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { TrustworkSupport } from '../../components/common/TrustworkSupport';
 import { formatPhoneDisplay, isValidIndianPhone, normalizeIndianPhone } from '../../utils/phone';
 
-type LoginStep = 'PHONE' | 'ENTER_PIN' | 'SET_PIN' | 'LOCKED';
+type LoginStep = 'PHONE' | 'ENTER_PIN' | 'SET_PIN' | 'REPLACE_TEMPORARY_PIN' | 'LOCKED';
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -24,6 +24,7 @@ export function LoginPage() {
   const [normalizedPhone, setNormalizedPhone] = useState('');
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
+  const temporaryPin = useRef('');
   const [error, setError] = useState('');
   const loginInFlight = useRef(false);
   const [loading, setLoading] = useState(false);
@@ -63,6 +64,10 @@ export function LoginPage() {
         return;
       }
       if (res.status === 'PENDING_PIN') {
+        if (res.userType === 'ADMIN') {
+          setError('Contact Super Admin for a temporary PIN.');
+          return;
+        }
         setStep('SET_PIN');
         return;
       }
@@ -88,11 +93,20 @@ export function LoginPage() {
 
     setLoading(true);
     try {
-      const session = await api.setPin(normalizedPhone, pin);
+      const session = step === 'REPLACE_TEMPORARY_PIN'
+        ? await api.login(normalizedPhone, temporaryPin.current, pin)
+        : await api.setPin(normalizedPhone, pin);
+      temporaryPin.current = '';
       setSession(session);
       showToast('PIN set successfully. Welcome!');
       routeAfterLogin(session.userType);
     } catch (err) {
+      if (err instanceof ApiError && ['WRONG_PIN', 'LOCKED', 'NOT_FOUND', 'PIN_SETUP_CHANGED'].includes(err.code ?? '')) {
+        temporaryPin.current = '';
+        setPin('');
+        setConfirmPin('');
+        setStep(err.code === 'LOCKED' ? 'LOCKED' : 'PHONE');
+      }
       setError(err instanceof ApiError ? err.message : 'Failed to set PIN.');
     } finally {
       setLoading(false);
@@ -114,6 +128,13 @@ export function LoginPage() {
       setSession(session);
       routeAfterLogin(session.userType);
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'PIN_CHANGE_REQUIRED') {
+        temporaryPin.current = pinValue;
+        setPin('');
+        setConfirmPin('');
+        setStep('REPLACE_TEMPORARY_PIN');
+        return;
+      }
       if (err instanceof ApiError && err.code === 'LOCKED') {
         setStep('LOCKED');
         setPin('');
@@ -139,6 +160,7 @@ export function LoginPage() {
   };
 
   const handleBackToPhone = () => {
+    temporaryPin.current = '';
     setStep('PHONE');
     setPin('');
     setConfirmPin('');
@@ -199,7 +221,7 @@ export function LoginPage() {
             </form>
           )}
 
-          {step === 'SET_PIN' && (
+          {(step === 'SET_PIN' || step === 'REPLACE_TEMPORARY_PIN') && (
             <form onSubmit={(e) => void handleSetPin(e)} className="space-y-4">
               <div className="flex items-center gap-2">
                 <button
@@ -213,7 +235,7 @@ export function LoginPage() {
                 <div>
                   <h2 className="text-base font-bold text-slate-900">Set Your 6-Digit PIN</h2>
                   <p className="text-xs text-slate-500 tabular-nums">
-                    First-time setup for {formatPhoneDisplay(normalizedPhone)}
+                    {step === 'REPLACE_TEMPORARY_PIN' ? 'Replace the temporary PIN for' : 'First-time setup for'} {formatPhoneDisplay(normalizedPhone)}
                   </p>
                 </div>
               </div>

@@ -19,6 +19,7 @@ export interface Env {
 }
 
 export interface JwtClaims {
+  sessionVersion?: number;
   sub: string;
   userType: UserType;
   phone: string;

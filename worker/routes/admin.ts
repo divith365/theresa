@@ -1,3 +1,4 @@
+import { hashPin } from '../crypto';
 import { parseUploadedSpreadsheet } from '../excel';
 import {
   isPhoneTaken,
@@ -8,6 +9,7 @@ import {
   recordAdminAction,
   recordStudentActivity,
   requireAuth,
+  validatePinFormat,
 } from '../helpers';
 import { getAppModuleSettings } from '../settings';
 import { type AccountStatus, type Env, HttpError, uid, type UserType } from '../types';
@@ -125,10 +127,49 @@ export async function handleAdminRoutes(
     const superAdmin = await requireAuth(request, env, ['ADMIN']);
     if (!superAdmin.isSuperAdmin) throw new HttpError(403, 'Super Admin access required.');
     const rows = await env.DB.prepare(
-      `SELECT id, phone, status, failed_attempts, locked_at FROM users
+      `SELECT id, phone, status, failed_attempts, locked_at, must_change_pin FROM users
        WHERE user_type = 'ADMIN' AND is_super_admin = 0 AND is_active = 1 ORDER BY created_at ASC`
-    ).all<{ id: string; phone: string; status: AccountStatus; failed_attempts: number; locked_at: string | null }>();
-    return json(rows.results.map((r) => ({ userId: r.id, phone: r.phone, status: r.status, failedAttempts: r.failed_attempts, lockedAt: r.locked_at })));
+    ).all<{ id: string; phone: string; status: AccountStatus; failed_attempts: number; locked_at: string | null; must_change_pin: number }>();
+    return json(rows.results.map((r) => ({ userId: r.id, phone: r.phone, status: r.status, failedAttempts: r.failed_attempts, lockedAt: r.locked_at, mustChangePin: r.must_change_pin === 1 })));
+  }
+
+  if (path === '/api/v1/superadmin/admin-accounts' && method === 'POST') {
+    const superAdmin = await requireAuth(request, env, ['ADMIN']);
+    if (!superAdmin.isSuperAdmin) throw new HttpError(403, 'Super Admin access required.');
+    const body = await readJson<{ phone?: string; temporaryPin?: string }>(request);
+    const phone = normalizeIndianPhone(typeof body.phone === 'string' ? body.phone : '');
+    if (!isValidIndianPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit Indian mobile number.');
+    const temporaryPin = typeof body.temporaryPin === 'string' ? body.temporaryPin : '';
+    validatePinFormat(temporaryPin);
+
+    const userId = uid('usr');
+    const result = await env.DB.prepare(
+      `INSERT INTO users (id, phone, user_type, pin_hash, status, created_at, created_by, must_change_pin)
+       VALUES (?, ?, 'ADMIN', ?, 'ACTIVE', ?, ?, 1)
+       ON CONFLICT(phone) DO NOTHING`
+    ).bind(userId, phone, await hashPin(temporaryPin), new Date().toISOString(), superAdmin.id).run();
+    if (result.meta.changes !== 1) throw new HttpError(409, 'That phone number is already used by another account.');
+    await recordAdminAction(env.DB, superAdmin.id, 'COLLEGE_ADMIN_CREATED', userId, phone);
+    return json({ userId }, 201);
+  }
+
+  const collegeAdminReset = path.match(/^\/api\/v1\/superadmin\/admin-accounts\/([^/]+)\/reset-pin$/);
+  if (collegeAdminReset && method === 'POST') {
+    const superAdmin = await requireAuth(request, env, ['ADMIN']);
+    if (!superAdmin.isSuperAdmin) throw new HttpError(403, 'Super Admin access required.');
+    const userId = decodeURIComponent(collegeAdminReset[1]);
+    const body = await readJson<{ temporaryPin?: string }>(request);
+    const temporaryPin = typeof body.temporaryPin === 'string' ? body.temporaryPin : '';
+    validatePinFormat(temporaryPin);
+
+    const result = await env.DB.prepare(
+      `UPDATE users SET pin_hash = ?, must_change_pin = 1, session_version = session_version + 1,
+         status = 'ACTIVE', failed_attempts = 0, locked_at = NULL
+       WHERE id = ? AND user_type = 'ADMIN' AND is_super_admin = 0 AND is_active = 1`
+    ).bind(await hashPin(temporaryPin), userId).run();
+    if (result.meta.changes !== 1) throw new HttpError(404, 'College Admin account not found.');
+    await recordAdminAction(env.DB, superAdmin.id, 'COLLEGE_ADMIN_PIN_RESET', userId, 'Temporary PIN set');
+    return json({ ok: true });
   }
 
   const superAdminAccountMatch = path.match(/^\/api\/v1\/superadmin\/admin-accounts\/([^/]+)$/);
