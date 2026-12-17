@@ -3,8 +3,8 @@ import { ArrowDownLeft, ArrowUpRight } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { useModuleSettings } from '../../api/hooks';
-import { FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, type FeeAccount, type PassbookOutstandingRow, type PassbookReportScope } from '../../../shared/feePassbook';
-import { summarizePassbooks } from '../../../shared/passbookReport';
+import { FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, type FeeAccount, type PassbookReportScope } from '../../../shared/feePassbook';
+import { noDuePassbookStudents, outstandingPassbookRows, summarizePassbooks } from '../../../shared/passbookReport';
 import { useToast } from '../../context/ToastContext';
 import { formatINR } from '../../utils/date';
 import { Button } from '../ui/Button';
@@ -37,23 +37,21 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
   });
   const report = useMemo(() => query.data ? summarizePassbooks(query.data) : null, [query.data]);
   const outstandingQuery = useQuery({
-    queryKey: ['fees', 'passbook-outstanding', outstandingScope, enabledSemesters],
+    queryKey: ['fees', 'passbook-report', outstandingScope, enabledSemesters],
     queryFn: () => api.getPassbookReport(outstandingScope),
     enabled: moduleSettings.isSuccess,
   });
   const outstandingReport = useMemo(() => outstandingQuery.data ? summarizePassbooks(outstandingQuery.data) : null, [outstandingQuery.data]);
   const noDueQuery = useQuery({
-    queryKey: ['fees', 'passbook-no-dues', noDueScope, enabledSemesters],
+    queryKey: ['fees', 'passbook-report', noDueScope, enabledSemesters],
     queryFn: () => api.getPassbookReport(noDueScope),
     enabled: moduleSettings.isSuccess,
   });
   const noDueReport = useMemo(() => noDueQuery.data ? summarizePassbooks(noDueQuery.data) : null, [noDueQuery.data]);
-  const outstandingRows = useMemo<PassbookOutstandingRow[]>(() => outstandingReport?.students.flatMap(({ student, accounts }) =>
-    FEE_ACCOUNTS.filter((account) => (outstandingAccount === 'ALL' || outstandingAccount === account) && accounts[account].due > 0)
-      .map((account) => ({ student, account, duePaise: accounts[account].due }))) ?? [], [outstandingReport, outstandingAccount]);
-  const noDueStudents = useMemo(() => noDueReport?.students.filter(({ accounts }) =>
-    FEE_ACCOUNTS.filter((account) => noDueAccount === 'ALL' || noDueAccount === account)
-      .every((account) => accounts[account].due === 0)) ?? [], [noDueReport, noDueAccount]);
+  const outstandingRows = useMemo(() => outstandingPassbookRows(outstandingReport?.students ?? [], outstandingAccount),
+    [outstandingReport, outstandingAccount]);
+  const noDueStudents = useMemo(() => noDuePassbookStudents(noDueReport?.students ?? [], noDueAccount),
+    [noDueReport, noDueAccount]);
   const noDueStudentIds = useMemo(() => new Set(noDueStudents.map(({ student }) => student.id)), [noDueStudents]);
   const noDuePassbooks = useMemo(() => noDueQuery.data?.filter(({ student }) => noDueStudentIds.has(student.id)) ?? [],
     [noDueQuery.data, noDueStudentIds]);
@@ -184,7 +182,7 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
           <div>
             <div className="flex flex-wrap items-baseline gap-x-2">
               <h2 className="font-semibold text-slate-900">Students With No Dues</h2>
-              {outstandingReport && <span className="text-xs font-semibold text-emerald-900">({noDueStudents.length} {noDueStudents.length === 1 ? 'student' : 'students'})</span>}
+              {noDueReport && <span className="text-xs font-semibold text-emerald-900">({noDueStudents.length} {noDueStudents.length === 1 ? 'student' : 'students'})</span>}
             </div>
             <p className="mt-1 text-xs text-slate-600">Students with no balance due in the selected account(s).</p>
           </div>

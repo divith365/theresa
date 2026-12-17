@@ -1,4 +1,4 @@
-import { FEE_ACCOUNTS, type FeeAccount, type StudentPassbook } from './feePassbook';
+import { FEE_ACCOUNTS, type FeeAccount, type PassbookOutstandingRow, type StudentPassbook } from './feePassbook';
 
 export interface AccountTotals {
   debits: number;
@@ -46,4 +46,18 @@ export function summarizePassbooks(passbooks: StudentPassbook[]) {
     return { student, accounts };
   });
   return { totals, students, semesters: [...semesters.entries()].sort(([a], [b]) => a - b) };
+}
+
+type ReportStudents = ReturnType<typeof summarizePassbooks>['students'];
+
+export function outstandingPassbookRows(students: ReportStudents, account: FeeAccount | 'ALL'): PassbookOutstandingRow[] {
+  const accounts = account === 'ALL' ? FEE_ACCOUNTS : [account];
+  return students.flatMap(({ student, accounts: totals }) =>
+    accounts.filter((selected) => totals[selected].due > 0)
+      .map((selected) => ({ student, account: selected, duePaise: totals[selected].due })));
+}
+
+export function noDuePassbookStudents(students: ReportStudents, account: FeeAccount | 'ALL'): ReportStudents {
+  const accounts = account === 'ALL' ? FEE_ACCOUNTS : [account];
+  return students.filter(({ accounts: totals }) => accounts.every((selected) => totals[selected].due === 0));
 }
