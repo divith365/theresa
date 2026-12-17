@@ -166,13 +166,13 @@ export function LoginPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-8">
+    <div className="relative flex min-h-[100svh] flex-col items-center justify-center bg-slate-50 px-4 py-3 sm:py-6">
       <div className="fixed right-3 top-3 z-50"><TrustworkSupport /></div>
-      <div className="w-full max-w-md space-y-5">
+      <div className="w-full max-w-md space-y-3 sm:space-y-4">
         <CollegeBanner />
 
         {/* Auth Card */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           {step === 'PHONE' && (
             <form onSubmit={(e) => void handleCheckPhone(e)} className="space-y-5">
               <div className="flex items-center gap-3 rounded-xl bg-teal-50 px-4 py-3.5">
@@ -192,8 +192,15 @@ export function LoginPage() {
                 autoComplete="tel"
                 autoFocus
                 leftAddon={<Phone className="h-4 w-4" />}
+                maxLength={16}
                 value={phoneInput}
-                onChange={(e) => setPhoneInput(e.target.value)}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  const digits = raw.replace(/\D/g, '');
+                  if (digits.length <= 10 || (digits.length === 12 && digits.startsWith('91')) || (digits.length === 11 && digits.startsWith('0'))) {
+                    setPhoneInput(raw);
+                  }
+                }}
                 error={error}
               />
 
