@@ -33,7 +33,7 @@ function parseCellInput(raw: string, maxMarks: number): ParsedEdit {
     return { valid: true, marksObtained: null, isAbsent: true };
   }
   if (!/^\d+(\.\d+)?$/.test(trimmed)) {
-    return { valid: false, marksObtained: null, isAbsent: false, error: 'Enter 0–75 or AB' };
+    return { valid: false, marksObtained: null, isAbsent: false, error: `Enter 0–${maxMarks} or AB` };
   }
   const num = Number(trimmed);
   if (num < 0 || num > maxMarks) {
@@ -424,6 +424,7 @@ export function MarksPage() {
                                   type="text"
                                   inputMode="decimal"
                                   aria-label={`${row.name} ${sub.name} marks`}
+                                  aria-invalid={Boolean(err)}
                                   placeholder="–"
                                   value={val}
                                   onChange={(e) =>

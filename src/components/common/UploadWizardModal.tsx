@@ -275,7 +275,7 @@ export function UploadWizardModal({
                   <p className="text-sm font-semibold text-slate-900">1. Download Excel Template</p>
                   <p className="text-xs text-slate-500">
                     {type === 'MARKS'
-                      ? 'Use the template for the selected semester and exam. Marks exports cannot be uploaded.'
+                      ? 'Use the template for the selected semester and exam. Marks above the subject maximum are rejected. Marks exports cannot be uploaded.'
                       : <>
                         Includes required headers and a sample row.
                         <span className="block">(delete sample row before uploading)</span>
@@ -528,6 +528,7 @@ export function UploadWizardModal({
           <PreviewFooter
             hasValid={marksPreview.newEntries.length + marksPreview.updates.length > 0}
             hasErrors={marksPreview.errors.length > 0}
+            validOnlyLabel="Apply Valid Marks Only"
             loading={loading}
             onBack={resetToUploadStep}
             onConfirm={() => void handleConfirm()}
@@ -577,12 +578,14 @@ function ErrorPreviewList({
 function PreviewFooter({
   hasValid,
   hasErrors,
+  validOnlyLabel = 'Apply Valid Rows Only',
   loading,
   onBack,
   onConfirm,
 }: {
   hasValid: boolean;
   hasErrors: boolean;
+  validOnlyLabel?: string;
   loading: boolean;
   onBack: () => void;
   onConfirm: () => void;
@@ -598,7 +601,7 @@ function PreviewFooter({
         loading={loading}
         onClick={onConfirm}
       >
-        {hasErrors ? 'Apply Valid Rows Only' : 'Confirm & Apply'}
+        {hasErrors ? validOnlyLabel : 'Confirm & Apply'}
       </Button>
     </div>
   );
