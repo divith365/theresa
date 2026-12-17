@@ -488,6 +488,14 @@ export const api = {
           body: JSON.stringify({ previewId }),
         }),
 
+  uploadProfilePhoto: (kind: 'student' | 'teacher', id: string, photo: string) =>
+    USE_MOCK
+      ? runMock(() => mock.apiUploadProfilePhoto(kind, id, photo))
+      : http<{ photoUrl: string }>(`/api/v1/profile-photos/${kind}/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ photo }),
+        }),
+
   // Teacher self
   getMyTeacherProfile: (): Promise<TeacherProfile> =>
     USE_MOCK

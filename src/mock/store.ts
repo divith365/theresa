@@ -1,3 +1,4 @@
+import { isNewPin } from '../../shared/pin';
 import { FEE_ACCOUNTS, passbookBalance, type FeeAccount, type PassbookEntry, type PassbookPosting, type PassbookReportScope } from '../../shared/feePassbook';
 import {
   type AccountStatus,
@@ -323,10 +324,8 @@ function cleanupExpiredPreviews() {
   }
 }
 
-function validatePinFormat(pin: string) {
-  if (!/^\d{4}$/.test(pin)) {
-    throw new ApiError(400, 'PIN must be exactly 4 digits.');
-  }
+function validatePinFormat(pin: string): void {
+  if (!isNewPin(pin)) throw new ApiError(400, 'PIN must be exactly 6 digits.');
 }
 
 // =======================
@@ -421,7 +420,7 @@ export async function apiLogin(rawPhone: string, pin: string): Promise<AuthSessi
   }
 
   if (user.status === 'PENDING_PIN') {
-    throw new ApiError(400, 'Please set your 4-digit PIN first.', 'PENDING_PIN');
+    throw new ApiError(400, 'Please set your 6-digit PIN first.', 'PENDING_PIN');
   }
 
   if (!verifyMockPin(pin, user.pinHash)) {
@@ -4339,4 +4338,15 @@ export async function apiDeleteCurriculumSubject(subjectId: string): Promise<{ d
   db.subjects = db.subjects.filter((item) => item.id !== subjectId);
   saveDb(db);
   return { deleted: true };
+}
+
+export async function apiUploadProfilePhoto(kind: 'student' | 'teacher', id: string, photo: string) {
+  const { db, user } = requireSession();
+  const profile = (kind === 'student' ? db.students : db.teachers).find((record) => record.id === id && record.isActive);
+  if (!profile || (user.userType !== 'ADMIN' && profile.userId !== user.id)) {
+    throw new ApiError(404, 'Profile not found.');
+  }
+  profile.photoUrl = photo;
+  saveDb(db);
+  return { photoUrl: photo };
 }

@@ -183,7 +183,7 @@ export async function handleAdminRoutes(
         actorRole: 'ADMIN',
         category: 'ACCOUNT',
         action: 'PIN_RESET',
-        summary: 'Admin reset 4-digit PIN (account set to Pending PIN)',
+        summary: 'Admin reset PIN (account set to Pending PIN)',
       }).catch(() => {});
     }
     return json({ ok: true });

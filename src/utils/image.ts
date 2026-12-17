@@ -1,4 +1,4 @@
-const MAX_TEACHER_PHOTO_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_PROFILE_PHOTO_BYTES = 15 * 1024 * 1024;
 const TEACHER_TARGET_MAX_DIM = 512;
 
 const MAX_NOTICE_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -39,7 +39,7 @@ function renderResizedCanvas(img: HTMLImageElement, maxDim: number): HTMLCanvasE
 }
 
 /**
- * Validates a teacher profile photo (JPG/PNG/WebP, <= 2 MB), resizes to <= 512px,
+ * Validates a profile photo (JPG/PNG/WebP, <= 15 MB), resizes to <= 512px,
  * and compresses to WebP (with JPEG fallback if browser lacks WebP encoding).
  */
 export async function processTeacherPhoto(file: File): Promise<string> {
@@ -47,8 +47,8 @@ export async function processTeacherPhoto(file: File): Promise<string> {
   if (!validTypes.includes(file.type.toLowerCase())) {
     throw new Error('Only JPG, PNG, and WebP images are allowed.');
   }
-  if (file.size > MAX_TEACHER_PHOTO_BYTES) {
-    throw new Error('Image must be 2 MB or smaller.');
+  if (file.size > MAX_PROFILE_PHOTO_BYTES) {
+    throw new Error('Image must be 15 MB or smaller.');
   }
 
   const dataUrl = await readFileAsDataUrl(file);

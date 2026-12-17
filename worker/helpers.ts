@@ -1,3 +1,4 @@
+import { isExistingPin, isNewPin } from '../shared/pin';
 import { extractSessionToken, verifySessionJwt } from './crypto';
 import { type AuthedUser, type Env, HttpError, uid, type UserType } from './types';
 
@@ -30,9 +31,9 @@ export function isValidIndianPhone(raw: string): boolean {
   return /^[6-9]\d{9}$/.test(normalizeIndianPhone(raw));
 }
 
-export function validatePinFormat(pin: string): void {
-  if (!/^\d{4}$/.test(pin)) {
-    throw new HttpError(400, 'PIN must be exactly 4 digits.');
+export function validatePinFormat(pin: string, allowLegacy = false): void {
+  if (!(allowLegacy ? isExistingPin(pin) : isNewPin(pin))) {
+    throw new HttpError(400, allowLegacy ? 'Enter your 4- or 6-digit PIN.' : 'PIN must be exactly 6 digits.');
   }
 }
 

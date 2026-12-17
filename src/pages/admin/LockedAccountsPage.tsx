@@ -158,7 +158,7 @@ export function LockedAccountsPage() {
         description={
           selected?.action === 'UNLOCK'
             ? `Unlock ${selected?.item.name}? Their existing PIN will stay unchanged and failed attempts will reset to 0.`
-            : `Clear ${selected?.item.name}'s PIN and unlock? They will set a new 4-digit PIN on next login.`
+            : `Clear ${selected?.item.name}'s PIN and unlock? They will set a new 6-digit PIN on next login.`
         }
         confirmLabel={selected?.action === 'UNLOCK' ? 'Unlock Account' : 'Reset PIN'}
       />

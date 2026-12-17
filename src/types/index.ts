@@ -73,6 +73,7 @@ export interface StudentFeeSummaryBrief {
 }
 
 export interface StudentRecord {
+  photoUrl?: string | null;
   id: string;
   userId: string;
   rollNumber: string;

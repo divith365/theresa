@@ -112,7 +112,7 @@ export function createInitialDatabaseState(): MockDatabaseState {
     id: 'usr-admin-1',
     phone: '9000000001',
     userType: 'ADMIN',
-    pinHash: mockHashPin('1234'),
+    pinHash: mockHashPin('123456'),
     status: 'ACTIVE',
     failedAttempts: 0,
     lockedAt: null,
@@ -168,7 +168,7 @@ export function createInitialDatabaseState(): MockDatabaseState {
       roleLabelId: 'role-cc',
       roleLabelName: 'Class Coordinator',
       status: 'ACTIVE' as const,
-      pin: '1234',
+      pin: '123456',
       qualification: 'Ph.D. Nursing, M.Sc. (OBG)',
       email: 'meera.devi@theresanursing.edu.in',
     },
@@ -223,11 +223,11 @@ export function createInitialDatabaseState(): MockDatabaseState {
     const phone = `98410${String(10000 + num).slice(-5)}`;
     const parentPhone = `94430${String(20000 + num).slice(-5)}`;
 
-    // Make #1 ACTIVE (PIN 1234), #29 PENDING_PIN, #30 LOCKED so all lifecycle states are visible
+    // Make #1 ACTIVE (PIN 123456), #29 PENDING_PIN, #30 LOCKED so all lifecycle states are visible
     let status: UserRecord['status'] = 'ACTIVE';
     let failedAttempts = 0;
     let lockedAt: string | null = null;
-    let pinHash: string | null = mockHashPin('1234');
+    let pinHash: string | null = mockHashPin('123456');
 
     if (num === 29) {
       status = 'PENDING_PIN';

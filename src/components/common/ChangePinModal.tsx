@@ -1,3 +1,4 @@
+import { isExistingPin, isNewPin } from '../../../shared/pin';
 import React, { useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import { useToast } from '../../context/ToastContext';
@@ -28,12 +29,12 @@ export function ChangePinModal({ open, onClose }: { open: boolean; onClose: () =
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!/^\d{4}$/.test(currentPin)) {
-      setError('Enter your current 4-digit PIN.');
+    if (!isExistingPin(currentPin)) {
+      setError('Enter your current 4- or 6-digit PIN.');
       return;
     }
-    if (!/^\d{4}$/.test(newPin)) {
-      setError('New PIN must be 4 digits.');
+    if (!isNewPin(newPin)) {
+      setError('New PIN must be 6 digits.');
       return;
     }
     if (newPin !== confirmPin) {
@@ -53,7 +54,7 @@ export function ChangePinModal({ open, onClose }: { open: boolean; onClose: () =
   };
 
   return (
-    <Modal open={open} onClose={handleClose} title="Change 4-Digit PIN" maxWidthClass="max-w-md">
+    <Modal open={open} onClose={handleClose} title="Change PIN" maxWidthClass="max-w-md">
       <form onSubmit={handleSubmit} className="space-y-4">
         <PinInput
           label="Current PIN"
@@ -63,7 +64,7 @@ export function ChangePinModal({ open, onClose }: { open: boolean; onClose: () =
           autoFocus
         />
         <PinInput
-          label="New 4-Digit PIN"
+          label="New 6-Digit PIN"
           value={newPin}
           onChange={setNewPin}
           idPrefix="chg-new"

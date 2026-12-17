@@ -8,6 +8,7 @@ import { handleLeaveRoutes } from './routes/leaves';
 import { handleMarksRoutes } from './routes/marks';
 import { handleMeRoutes } from './routes/me';
 import { handleNoticeRoutes } from './routes/notices';
+import { handleProfilePhotos } from './routes/profilePhotos';
 import { handlePushRoutes } from './routes/push';
 import { handleStudentRoutes } from './routes/students';
 import { ensureSeeded } from './seed';
@@ -45,6 +46,7 @@ export default {
           (await handleAdminRoutes(path, request.method, request, env)) ??
           (await handleStudentRoutes(path, request.method, request, env)) ??
           (await handleMarksRoutes(path, request.method, request, env)) ??
+          (await handleProfilePhotos(path, request.method, request, env)) ??
           (await handleMeRoutes(path, request.method, request, env)) ??
           (await handleNoticeRoutes(path, request.method, request, env, ctx)) ??
           (await handlePushRoutes(path, request.method, request, env)) ??

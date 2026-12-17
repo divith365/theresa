@@ -1,3 +1,4 @@
+import { ProfilePhotoUpload } from '../../components/common/ProfilePhotoUpload';
 import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, KeyRound, LogOut, Mail, Phone, Save, Trash2 } from 'lucide-react';
@@ -197,7 +198,7 @@ export function ProfilePage() {
                         )}
                       </div>
                       <p className="text-[11px] text-slate-400">
-                        JPG, PNG, or WebP · Max 2 MB · Auto-compressed to WebP (512px)
+                        JPG, PNG, or WebP · Max 15 MB · Resized and compressed (512px)
                       </p>
                       {photoError && <p className="text-xs font-medium text-rose-600">{photoError}</p>}
                     </div>
@@ -267,6 +268,9 @@ export function ProfilePage() {
             ) : studentQuery.data ? (
               <>
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+                  <ProfilePhotoUpload kind="student" id={studentQuery.data.id} name={studentQuery.data.name}
+                    photoUrl={studentQuery.data.photoUrl}
+                    onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.myStudentProfile })} />
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h2 className="text-lg font-bold text-slate-900">{studentQuery.data.name}</h2>
@@ -382,7 +386,7 @@ export function ProfilePage() {
               leftIcon={<KeyRound className="h-4 w-4" />}
               onClick={() => setChangePinOpen(true)}
             >
-              Change 4-Digit PIN
+              Change PIN
             </Button>
             <Button
               variant="danger"

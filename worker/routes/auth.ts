@@ -93,7 +93,7 @@ export async function handleAuthRoutes(
         actorRole: 'STUDENT',
         category: 'AUTH',
         action: 'PIN_SET',
-        summary: 'Activated student account and set 4-digit PIN',
+        summary: 'Activated student account and set 6-digit PIN',
         details: { phone },
       }).catch(() => {});
     }
@@ -128,7 +128,7 @@ export async function handleAuthRoutes(
     if (!isValidIndianPhone(phone)) {
       throw new HttpError(400, 'Enter a valid 10-digit Indian mobile number.');
     }
-    validatePinFormat(pin);
+    validatePinFormat(pin, true);
 
     const user = await env.DB.prepare(
       'SELECT id, phone, user_type, pin_hash, status, failed_attempts, is_active, is_super_admin FROM users WHERE phone = ?'
@@ -179,9 +179,10 @@ export async function handleAuthRoutes(
     }
 
     if (user.status === 'PENDING_PIN') {
-      throw new HttpError(400, 'Please set your 4-digit PIN first.', 'PENDING_PIN');
+      throw new HttpError(400, 'Please set your 6-digit PIN first.', 'PENDING_PIN');
     }
 
+    validatePinFormat(pin, user.user_type === 'ADMIN' && user.is_super_admin === 1);
     const ok = await verifyPin(pin, user.pin_hash);
     if (!ok) {
       await recordLoginLog(env.DB, {
@@ -305,7 +306,7 @@ export async function handleAuthRoutes(
     const body = await readJson<{ currentPin?: string; newPin?: string }>(request);
     const currentPin = body.currentPin ?? '';
     const newPin = body.newPin ?? '';
-    validatePinFormat(currentPin);
+    validatePinFormat(currentPin, authed.isSuperAdmin);
     validatePinFormat(newPin);
 
     const row = await env.DB.prepare('SELECT pin_hash FROM users WHERE id = ?')
@@ -320,7 +321,12 @@ export async function handleAuthRoutes(
     }
 
     const nextHash = await hashPin(newPin);
-    await env.DB.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').bind(nextHash, authed.id).run();
+    const changed = await env.DB.prepare(
+      "UPDATE users SET pin_hash = ? WHERE id = ? AND pin_hash = ? AND is_active = 1 AND status = 'ACTIVE'"
+    ).bind(nextHash, authed.id, row.pin_hash).run();
+    if (changed.meta.changes !== 1) {
+      throw new HttpError(409, 'Your account changed while updating the PIN. Sign in again.');
+    }
     await recordLoginLog(env.DB, {
       phoneAttempted: authed.phone,
       userId: authed.id,
@@ -337,7 +343,7 @@ export async function handleAuthRoutes(
         actorRole: 'STUDENT',
         category: 'AUTH',
         action: 'PIN_CHANGED',
-        summary: 'Changed account 4-digit PIN',
+        summary: 'Changed account PIN',
         details: { phone: authed.phone },
       }).catch(() => {});
     }

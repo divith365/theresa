@@ -14,10 +14,10 @@ Mobile-first installable PWA and Cloudflare Workers + D1 full-stack application 
 
 | Role | Phone | PIN / State |
 | :--- | :--- | :--- |
-| Admin | `9000000001` | `1234` (Active) |
-| Teacher | `9840000004` | `1234` (Active) |
+| Admin | `9000000001` | `123456` (Active) |
+| Teacher | `9840000004` | `123456` (Active) |
 | Teacher (Sample) | `9840000001` | `PENDING_PIN` (Set PIN on first login) |
-| Student | `9841010001` | `1234` (Active) |
+| Student | `9841010001` | `123456` (Active) |
 | Student | `9841010029` | `PENDING_PIN` (Set PIN on first login) |
 | Student | `9841010030` | `LOCKED` (Test Admin Unlock) |
 

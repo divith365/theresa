@@ -1,3 +1,4 @@
+import { ProfilePhotoUpload } from '../../components/common/ProfilePhotoUpload';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -61,7 +62,7 @@ export function StudentDetailPage() {
     try {
       if (confirmAction === 'RESET_PIN') {
         await api.resetUserPin(student.userId);
-        showToast('PIN cleared. Student will set a new 4-digit PIN on next login.');
+        showToast('PIN cleared. Student will set a new 6-digit PIN on next login.');
       } else if (confirmAction === 'UNLOCK') {
         await api.unlockUser(student.userId);
         showToast('Student account unlocked.');
@@ -145,6 +146,13 @@ export function StudentDetailPage() {
                 {student.program} · Semester {student.semester ?? 1}
               </Badge>
             </div>
+
+            {session?.userType === 'ADMIN' && (
+              <div className="mt-4">
+                <ProfilePhotoUpload kind="student" id={student.id} name={student.name} photoUrl={student.photoUrl}
+                  onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.student(id) })} />
+              </div>
+            )}
 
             <dl className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 text-sm sm:grid-cols-3">
               <div>
@@ -452,7 +460,7 @@ export function StudentDetailPage() {
         }
         description={
           confirmAction === 'RESET_PIN'
-            ? `Clear ${student?.name}'s existing PIN? They will set a new 4-digit PIN on next login.`
+            ? `Clear ${student?.name}'s existing PIN? They will set a new 6-digit PIN on next login.`
             : confirmAction === 'UNLOCK'
               ? `Unlock ${student?.name}'s account and reset failed attempts? Their existing PIN remains unchanged.`
               : confirmAction === 'LOCK'

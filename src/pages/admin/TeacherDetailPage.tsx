@@ -1,3 +1,4 @@
+import { ProfilePhotoUpload } from '../../components/common/ProfilePhotoUpload';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -97,21 +98,11 @@ export function TeacherDetailPage() {
           {/* Header Card */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-              {teacher.photoUrl ? (
-                <img
-                  src={teacher.photoUrl}
-                  alt={teacher.name}
-                  className="h-20 w-20 rounded-2xl border border-slate-200 object-cover"
-                />
-              ) : (
-                <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-teal-100 text-xl font-bold text-teal-800">
-                  {teacher.name
-                    .split(/\s+/)
-                    .slice(0, 2)
-                    .map((w) => w[0]?.toUpperCase())
-                    .join('')}
-                </div>
-              )}
+              <ProfilePhotoUpload kind="teacher" id={teacher.id} name={teacher.name} photoUrl={teacher.photoUrl}
+                onSaved={() => {
+                  void queryClient.invalidateQueries({ queryKey: queryKeys.teacher(id) });
+                  void queryClient.invalidateQueries({ queryKey: ['teachers'] });
+                }} />
 
               <div className="min-w-0 flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -158,7 +149,7 @@ export function TeacherDetailPage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
             <h3 className="text-sm font-bold text-slate-900">Account Controls</h3>
             <p className="mt-0.5 text-xs text-slate-500">
-              Resetting a PIN requires the teacher to set a new 4-digit PIN on next login.
+              Resetting a PIN requires the teacher to set a new 6-digit PIN on next login.
             </p>
             <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
               {teacher.status === 'LOCKED' && (
@@ -211,7 +202,7 @@ export function TeacherDetailPage() {
         }
         description={
           confirmAction === 'RESET_PIN'
-            ? `This will clear ${teacher?.name}'s existing PIN and require them to set a new 4-digit PIN on next login.`
+            ? `This will clear ${teacher?.name}'s existing PIN and require them to set a new 6-digit PIN on next login.`
             : confirmAction === 'UNLOCK'
               ? `Unlock ${teacher?.name}'s account and reset failed login attempts? Their existing PIN will remain unchanged.`
               : confirmAction === 'LOCK'

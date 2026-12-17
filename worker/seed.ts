@@ -62,9 +62,9 @@ export async function ensureSeeded(env: Env): Promise<void> {
   const daysAgo = (d: number) => new Date(now - d * 24 * 3600 * 1000).toISOString();
 
   const adminPhone = env.ADMIN_PHONE || '9000000001';
-  const adminPin = env.ADMIN_PIN || '1234';
+  const adminPin = env.ADMIN_PIN || '123456';
   const adminPinHash = await hashPin(adminPin);
-  const defaultDemoPinHash = await hashPin('1234');
+  const defaultDemoPinHash = await hashPin('123456');
 
   const stmts: D1PreparedStatement[] = [];
 

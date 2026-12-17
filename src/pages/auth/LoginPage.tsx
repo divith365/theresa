@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import { isExistingPin, isNewPin } from '../../../shared/pin';
+import React, { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, ChevronDown, ChevronUp, Lock, Phone, RotateCcw, ShieldCheck } from 'lucide-react';
 import { api, ApiError, resetMockDatabase } from '../../api/client';
@@ -24,6 +25,7 @@ export function LoginPage() {
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [error, setError] = useState('');
+  const loginInFlight = useRef(false);
   const [loading, setLoading] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
   const [lockedUserType, setLockedUserType] = useState<'ADMIN' | 'TEACHER' | 'STUDENT' | null>(null);
@@ -75,8 +77,8 @@ export function LoginPage() {
   const handleSetPin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!/^\d{4}$/.test(pin)) {
-      setError('Enter a 4-digit numeric PIN.');
+    if (!isNewPin(pin)) {
+      setError('Enter a 6-digit numeric PIN.');
       return;
     }
     if (pin !== confirmPin) {
@@ -98,13 +100,14 @@ export function LoginPage() {
   };
 
   const submitLogin = async (pinValue: string) => {
-    if (loading) return;
+    if (loginInFlight.current) return;
     setError('');
-    if (!/^\d{4}$/.test(pinValue)) {
-      setError('Enter your 4-digit PIN.');
+    if (!isExistingPin(pinValue)) {
+      setError('Enter your 4- or 6-digit PIN.');
       return;
     }
 
+    loginInFlight.current = true;
     setLoading(true);
     try {
       const session = await api.login(normalizedPhone, pinValue);
@@ -119,6 +122,7 @@ export function LoginPage() {
       setError(err instanceof ApiError ? err.message : 'Login failed.');
       setPin('');
     } finally {
+      loginInFlight.current = false;
       setLoading(false);
     }
   };
@@ -131,9 +135,7 @@ export function LoginPage() {
   const handleEnterPinChange = (nextPin: string) => {
     setPin(nextPin);
     if (error) setError('');
-    if (/^\d{4}$/.test(nextPin)) {
-      void submitLogin(nextPin);
-    }
+    if (isNewPin(nextPin)) void submitLogin(nextPin);
   };
 
   const handleBackToPhone = () => {
@@ -209,7 +211,7 @@ export function LoginPage() {
                   <ArrowLeft className="h-4 w-4" />
                 </button>
                 <div>
-                  <h2 className="text-base font-bold text-slate-900">Set Your 4-Digit PIN</h2>
+                  <h2 className="text-base font-bold text-slate-900">Set Your 6-Digit PIN</h2>
                   <p className="text-xs text-slate-500 tabular-nums">
                     First-time setup for {formatPhoneDisplay(normalizedPhone)}
                   </p>
@@ -217,11 +219,11 @@ export function LoginPage() {
               </div>
 
               <div className="rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs text-teal-900">
-                Choose a 4-digit numeric PIN you can remember. You will use this PIN to sign in next time.
+                Choose a 6-digit numeric PIN you can remember. You will use this PIN to sign in next time.
               </div>
 
               <PinInput
-                label="New 4-Digit PIN"
+                label="New 6-Digit PIN"
                 value={pin}
                 onChange={setPin}
                 idPrefix="set-pin"
@@ -229,7 +231,7 @@ export function LoginPage() {
               />
 
               <PinInput
-                label="Confirm 4-Digit PIN"
+                label="Confirm 6-Digit PIN"
                 value={confirmPin}
                 onChange={setConfirmPin}
                 idPrefix="confirm-pin"
@@ -265,7 +267,7 @@ export function LoginPage() {
               </div>
 
               <PinInput
-                label="4-Digit PIN (auto signs in)"
+                label="PIN (6 digits)"
                 value={pin}
                 onChange={handleEnterPinChange}
                 idPrefix="login-pin"
@@ -318,7 +320,7 @@ export function LoginPage() {
           {demoOpen && (
             <div className="space-y-2.5 border-t border-slate-100 px-4 py-3 text-xs">
               <p className="text-slate-500">
-                Tap an account below to pre-fill. Active demo PINs are <code className="font-bold text-slate-800">1234</code>.
+                Tap an account below to pre-fill. Active demo PINs are <code className="font-bold text-slate-800">123456</code>.
               </p>
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                 <button
@@ -327,7 +329,7 @@ export function LoginPage() {
                   className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left hover:bg-teal-50"
                 >
                   <div className="font-semibold text-slate-900">Admin (Active)</div>
-                  <div className="text-[11px] text-slate-500 tabular-nums">9000000001 · PIN 1234</div>
+                  <div className="text-[11px] text-slate-500 tabular-nums">9000000001 · PIN 123456</div>
                 </button>
                 <button
                   type="button"
@@ -335,7 +337,7 @@ export function LoginPage() {
                   className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left hover:bg-teal-50"
                 >
                   <div className="font-semibold text-slate-900">Teacher (Active)</div>
-                  <div className="text-[11px] text-slate-500 tabular-nums">9840000004 · PIN 1234</div>
+                  <div className="text-[11px] text-slate-500 tabular-nums">9840000004 · PIN 123456</div>
                 </button>
                 <button
                   type="button"
@@ -351,7 +353,7 @@ export function LoginPage() {
                   className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left hover:bg-teal-50"
                 >
                   <div className="font-semibold text-slate-900">Student (Active)</div>
-                  <div className="text-[11px] text-slate-500 tabular-nums">9841010001 · PIN 1234</div>
+                  <div className="text-[11px] text-slate-500 tabular-nums">9841010001 · PIN 123456</div>
                 </button>
                 <button
                   type="button"

@@ -24,6 +24,7 @@ interface StudentRow {
   name: string;
   phone: string;
   parent_phone: string | null;
+  photo_url?: string | null;
   address: string | null;
   emergency_contact: string | null;
   email: string | null;
@@ -46,6 +47,7 @@ function mapStudent(r: StudentRow) {
     name: r.name,
     phone: r.phone,
     parentPhone: r.parent_phone,
+    photoUrl: r.photo_url ?? null,
     address: r.address ?? null,
     emergencyContact: r.emergency_contact ?? null,
     email: r.email ?? null,
@@ -602,7 +604,7 @@ export async function handleStudentRoutes(
       getAppModuleSettings(env.DB),
       env.DB.prepare(
         `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
-                s.parent_phone, sc.address, sc.emergency_contact, sc.email,
+                s.parent_phone, s.photo_url, sc.address, sc.emergency_contact, sc.email,
                 s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
                 s.created_at, s.created_by
          FROM students s
