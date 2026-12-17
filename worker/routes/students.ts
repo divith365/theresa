@@ -324,12 +324,17 @@ export async function handleStudentRoutes(
       throw new HttpError(400, `This template is for Semester ${parsed.templateSemester}. Select that semester before uploading.`);
     }
 
-    const existingRollsRes = await env.DB.prepare(
-      'SELECT LOWER(s.roll_number) AS roll FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.semester = ?'
-    )
-      .bind(year)
-      .all<{ roll: string }>();
-    const existingRolls = new Set(existingRollsRes.results.map((r) => r.roll));
+    const phones = [...new Set(parsed.rows.map((row) =>
+      normalizeIndianPhone(row.values['student phone'] ?? '')).filter(isValidIndianPhone))];
+    const [existingRollsRes, existingPhonesRes] = await env.DB.batch<Record<string, string>>([
+      env.DB.prepare(
+        'SELECT LOWER(s.roll_number) AS roll FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.semester = ?'
+      ).bind(year),
+      env.DB.prepare('SELECT phone FROM users WHERE phone IN (SELECT value FROM json_each(?))')
+        .bind(JSON.stringify(phones)),
+    ]);
+    const existingRolls = new Set(existingRollsRes.results.map((row) => row.roll));
+    const existingPhones = new Set(existingPhonesRes.results.map((row) => row.phone));
 
     const validRows: Array<{
       rowNumber: number;
@@ -387,7 +392,7 @@ export async function handleStudentRoutes(
         });
         continue;
       }
-      if (await isPhoneTaken(env.DB, phone)) {
+      if (existingPhones.has(phone)) {
         errors.push({
           rowNumber: row.rowNumber,
           field: 'Student Phone',
@@ -432,12 +437,12 @@ export async function handleStudentRoutes(
     };
 
     const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
-    await env.DB.prepare('DELETE FROM bulk_previews WHERE expires_at < ?').bind(new Date().toISOString()).run();
-    await env.DB.prepare(
-      "INSERT INTO bulk_previews (id, kind, created_by, payload, expires_at) VALUES (?, 'STUDENTS', ?, ?, ?)"
-    )
-      .bind(preview.previewId, actor.id, JSON.stringify(preview), expiresAt)
-      .run();
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM bulk_previews WHERE expires_at < ?').bind(new Date().toISOString()),
+      env.DB.prepare(
+        "INSERT INTO bulk_previews (id, kind, created_by, payload, expires_at) VALUES (?, 'STUDENTS', ?, ?, ?)"
+      ).bind(preview.previewId, actor.id, JSON.stringify(preview), expiresAt),
+    ]);
 
     return json(preview);
   }
@@ -448,9 +453,9 @@ export async function handleStudentRoutes(
     if (!body.previewId) throw new HttpError(400, 'previewId is required.');
 
     const stored = await env.DB.prepare(
-      "SELECT payload, expires_at FROM bulk_previews WHERE id = ? AND kind = 'STUDENTS'"
+      "SELECT payload, expires_at FROM bulk_previews WHERE id = ? AND kind = 'STUDENTS' AND created_by = ?"
     )
-      .bind(body.previewId)
+      .bind(body.previewId, actor.id)
       .first<{ payload: string; expires_at: string }>();
 
     if (!stored || stored.expires_at < new Date().toISOString()) {
@@ -474,75 +479,72 @@ export async function handleStudentRoutes(
       throw new HttpError(409, `Semester ${preview.year} was disabled after this preview. Enable it and retry.`);
     }
 
+    if (preview.validRows.length === 0) throw new HttpError(400, 'There are no valid student rows to apply.');
     const now = new Date().toISOString();
-    const stmts: D1PreparedStatement[] = [];
-    let added = 0;
-
-    for (const row of preview.validRows) {
-      if (await isPhoneTaken(env.DB, row.phone)) continue;
-      const userId = uid('usr-stu');
-      const stuId = uid('stu');
-      stmts.push(
-        env.DB.prepare(
-          "INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by) VALUES (?, ?, 'STUDENT', NULL, 'PENDING_PIN', 0, 1, ?, ?)"
-        ).bind(userId, row.phone, now, actor.id),
-        env.DB.prepare(
-          "INSERT INTO students (id, user_id, roll_number, registration_number, name, parent_phone, program, year, semester, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, 'BSc Nursing', ?, ?, ?, ?)"
-        ).bind(
-          stuId,
-          userId,
-          row.rollNumber,
-          row.registrationNumber,
-          row.name,
-          row.parentPhone,
-          Math.ceil(preview.year / 2),
-          preview.year,
-          now,
-          actor.id
-        ),
-        env.DB.prepare(
-          `INSERT INTO student_activity_logs (
-            id, student_id, student_user_id, roll_number, student_name, student_year,
-            actor_user_id, actor_name, actor_role, category, action, summary, details, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACCOUNT', 'STUDENT_CREATED', ?, ?, ?)`
-        ).bind(
-          uid('sal'),
-          stuId,
-          userId,
-          row.rollNumber,
-          row.name,
-          Math.ceil(preview.year / 2),
-          actor.id,
-          actor.name,
-          actor.userType,
-          `Created student account via bulk upload (${row.rollNumber}, Semester ${preview.year})`,
-          JSON.stringify({ fileName: preview.fileName, phone: row.phone }),
-          now
-        )
-      );
-      added += 1;
-    }
-
+    const year = Math.ceil(preview.year / 2);
+    const rows = preview.validRows.map((row) => ({
+      ...row, userId: uid('usr-stu'), studentId: uid('stu'), activityId: uid('sal'),
+    }));
+    const payload = JSON.stringify(rows);
     const uploadLogId = uid('upl');
-    stmts.push(
+    const candidates = `WITH candidates AS (
+      SELECT json_extract(value, '$.userId') AS user_id,
+             json_extract(value, '$.studentId') AS student_id,
+             json_extract(value, '$.activityId') AS activity_id,
+             json_extract(value, '$.phone') AS phone,
+             json_extract(value, '$.rollNumber') AS roll_number,
+             json_extract(value, '$.registrationNumber') AS registration_number,
+             json_extract(value, '$.name') AS name,
+             json_extract(value, '$.parentPhone') AS parent_phone
+      FROM json_each(?)
+    )`;
+    // Check for conflicts and claim the preview within the same transaction as the inserts.
+    // The generated IDs identify rows from this request without matching any existing accounts.
+    const inserted = 'EXISTS (SELECT 1 FROM users WHERE id = ?)';
+    const [addedUsers] = await env.DB.batch([
       env.DB.prepare(
-        "INSERT INTO upload_logs (id, upload_type, uploaded_by, uploaded_at, file_name, year, exam_id, rows_total, rows_added, rows_updated, rows_failed, result_summary) VALUES (?, 'STUDENTS', ?, ?, ?, ?, NULL, ?, ?, 0, ?, ?)"
-      ).bind(
-        uploadLogId,
-        actor.id,
-        now,
-        preview.fileName,
-        preview.year,
-        preview.totalRows,
-        added,
-        preview.errors.length,
-        JSON.stringify(preview.errors)
-      ),
-      env.DB.prepare('DELETE FROM bulk_previews WHERE id = ?').bind(body.previewId)
-    );
-
-    for (let i = 0; i < stmts.length; i += 80) {
-      await env.DB.batch(stmts.slice(i, i + 80));
+        `${candidates}
+         INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by)
+         SELECT user_id, phone, 'STUDENT', NULL, 'PENDING_PIN', 0, 1, ?, ? FROM candidates
+         WHERE EXISTS (
+           SELECT 1 FROM bulk_previews WHERE id = ? AND kind = 'STUDENTS' AND created_by = ? AND expires_at >= ?
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM candidates c JOIN users u ON u.phone = c.phone
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM candidates c JOIN students s ON LOWER(s.roll_number) = LOWER(c.roll_number)
+           JOIN users u ON u.id = s.user_id WHERE u.is_active = 1 AND s.semester = ?
+         )`
+      ).bind(payload, now, actor.id, body.previewId, actor.id, now, preview.year),
+      env.DB.prepare(
+        `${candidates}
+         INSERT INTO students (id, user_id, roll_number, registration_number, name, parent_phone, program, year, semester, created_at, created_by)
+         SELECT c.student_id, c.user_id, c.roll_number, c.registration_number, c.name, c.parent_phone,
+                'BSc Nursing', ?, ?, ?, ?
+         FROM candidates c JOIN users u ON u.id = c.user_id`
+      ).bind(payload, year, preview.year, now, actor.id),
+      env.DB.prepare(
+        `${candidates}
+         INSERT INTO student_activity_logs (id, student_id, student_user_id, roll_number, student_name, student_year,
+           actor_user_id, actor_name, actor_role, category, action, summary, details, created_at)
+         SELECT c.activity_id, c.student_id, c.user_id, c.roll_number, c.name, ?,
+           ?, ?, ?, 'ACCOUNT', 'STUDENT_CREATED',
+           'Created student account via bulk upload (' || c.roll_number || ', Semester ' || ? || ')',
+           json_object('fileName', ?, 'phone', c.phone), ?
+         FROM candidates c JOIN students s ON s.id = c.student_id`
+      ).bind(payload, year, actor.id, actor.name, actor.userType, preview.year, preview.fileName, now),
+      env.DB.prepare(
+        `INSERT INTO upload_logs (id, upload_type, uploaded_by, uploaded_at, file_name, year, exam_id,
+                                  rows_total, rows_added, rows_updated, rows_failed, result_summary)
+         SELECT ?, 'STUDENTS', ?, ?, ?, ?, NULL, ?, ?, 0, ?, ? WHERE ${inserted}`
+      ).bind(uploadLogId, actor.id, now, preview.fileName, preview.year, preview.totalRows, rows.length,
+        preview.errors.length, JSON.stringify(preview.errors), rows[0].userId),
+      env.DB.prepare(`DELETE FROM bulk_previews WHERE id = ? AND ${inserted}`).bind(body.previewId, rows[0].userId),
+    ]);
+    const added = addedUsers.meta.changes;
+    if (added !== rows.length) {
+      throw new HttpError(409, 'This preview was already applied, expired, or a phone or roll number is now in use. Please upload the file again.');
     }
 
     return json({
