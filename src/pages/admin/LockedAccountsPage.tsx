@@ -138,9 +138,10 @@ export function LockedAccountsPage() {
                   size="sm"
                   variant="outline"
                   leftIcon={<KeyRound className="h-4 w-4" />}
+                  aria-label={`Reset PIN for ${item.name}`} title="Reset PIN" className="max-sm:gap-0 max-sm:px-3"
                   onClick={() => setSelected({ item, action: 'RESET_PIN' })}
                 >
-                  Reset PIN
+                  <span className="hidden sm:inline">Reset PIN</span>
                 </Button>
               </div>
             </div>

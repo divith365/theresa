@@ -2,7 +2,7 @@ import { ProfilePhotoUpload } from '../../components/common/ProfilePhotoUpload';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Edit3, IndianRupee, KeyRound, LockKeyhole, LockOpen, Phone, Trash2, UserCheck } from 'lucide-react';
+import { Download, Edit3, IndianRupee, KeyRound, LockKeyhole, LockOpen, UserMinus } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
@@ -131,69 +131,61 @@ export function StudentDetailPage() {
       ) : data && student ? (
         <div className="space-y-5">
           {/* Student Profile Card */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg font-bold text-slate-900">{student.name}</h2>
+          <div className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-5">
+            <div className="flex items-start gap-2.5 sm:gap-4">
+              {isAdmin && (
+                <ProfilePhotoUpload kind="student" id={student.id} name={student.name} photoUrl={student.photoUrl}
+                  compact onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.student(id) })} />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  <h2 className="break-words text-base font-bold text-slate-900 sm:text-lg">{student.name}</h2>
                   <StatusBadge status={student.status} />
+                  <Badge tone="teal">{student.program} · Semester {student.semester ?? 1}</Badge>
                 </div>
-                <p className="mt-0.5 text-sm font-semibold text-teal-700 tabular-nums">
+                <p className="mt-0.5 text-xs font-semibold text-teal-700 tabular-nums sm:text-sm">
                   Roll No: {student.rollNumber}
                 </p>
+                <dl className="mt-2 grid grid-cols-2 gap-x-2 gap-y-2 border-t border-slate-100 pt-2 text-xs sm:grid-cols-3 sm:gap-x-4 sm:text-sm">
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium leading-tight text-slate-500 sm:text-xs">Student Phone</dt>
+                    <dd className="mt-0.5 break-words font-semibold text-slate-900 tabular-nums">
+                      {formatPhoneDisplay(student.phone)}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium leading-tight text-slate-500 sm:text-xs">Parent Phone</dt>
+                    <dd className="mt-0.5 break-words font-medium text-slate-800 tabular-nums">
+                      {student.parentPhone ? formatPhoneDisplay(student.parentPhone) : 'Not provided'}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium leading-tight text-slate-500 sm:text-xs">Reg No.</dt>
+                    <dd className="mt-0.5 break-words font-medium text-slate-800 tabular-nums">
+                      {student.registrationNumber || 'Not provided'}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium leading-tight text-slate-500 sm:text-xs">Email ID</dt>
+                    <dd className="mt-0.5 break-words font-medium text-slate-800">
+                      {student.email || 'Not provided'}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium leading-tight text-slate-500 sm:text-xs">Emergency Contact</dt>
+                    <dd className="mt-0.5 break-words font-medium text-slate-800 tabular-nums">
+                      {student.emergencyContact ? formatPhoneDisplay(student.emergencyContact) : 'Not provided'}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium leading-tight text-slate-500 sm:text-xs">Address</dt>
+                    <dd className="mt-0.5 break-words font-medium text-slate-800">
+                      {student.address || 'Not provided'}
+                    </dd>
+                  </div>
+                </dl>
               </div>
-              <Badge tone="teal">
-                {student.program} · Semester {student.semester ?? 1}
-              </Badge>
             </div>
-
-            {session?.userType === 'ADMIN' && (
-              <div className="mt-4">
-                <ProfilePhotoUpload kind="student" id={student.id} name={student.name} photoUrl={student.photoUrl}
-                  onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.student(id) })} />
-              </div>
-            )}
-
-            <dl className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 text-sm sm:grid-cols-3">
-              <div>
-                <dt className="text-xs font-medium text-slate-500">Student Phone</dt>
-                <dd className="mt-0.5 flex items-center gap-1.5 font-semibold text-slate-900 tabular-nums">
-                  <Phone className="h-3.5 w-3.5 text-slate-400" />
-                  {formatPhoneDisplay(student.phone)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium text-slate-500">Parent Phone</dt>
-                <dd className="mt-0.5 flex items-center gap-1.5 font-medium text-slate-800 tabular-nums">
-                  <UserCheck className="h-3.5 w-3.5 text-slate-400" />
-                  {student.parentPhone ? formatPhoneDisplay(student.parentPhone) : 'Not provided'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium text-slate-500">Reg No.</dt>
-                <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
-                  {student.registrationNumber || 'Not provided'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium text-slate-500">Email ID</dt>
-                <dd className="mt-0.5 font-medium text-slate-800">
-                  {student.email || 'Not provided'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium text-slate-500">Emergency Contact</dt>
-                <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
-                  {student.emergencyContact ? formatPhoneDisplay(student.emergencyContact) : 'Not provided'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium text-slate-500">Address</dt>
-                <dd className="mt-0.5 font-medium text-slate-800">
-                  {student.address || 'Not provided'}
-                </dd>
-              </div>
-            </dl>
           </div>
 
           {isAdmin && (
@@ -388,7 +380,7 @@ export function StudentDetailPage() {
               <p className="mt-0.5 text-xs text-slate-500">
                 Reset PIN, unlock after 3 failed attempts, or deactivate student record.
               </p>
-              <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+              <div className="mt-4 flex flex-wrap gap-2">
                 {student.status === 'LOCKED' && (
                   <Button
                     variant="primary"
@@ -414,9 +406,10 @@ export function StudentDetailPage() {
                 <Button
                   variant="outline"
                   leftIcon={<KeyRound className="h-4 w-4" />}
+                  aria-label="Reset PIN" title="Reset PIN" className="max-sm:gap-0 max-sm:px-3"
                   onClick={() => setConfirmAction('RESET_PIN')}
                 >
-                  Reset PIN
+                  <span className="hidden sm:inline">Reset PIN</span>
                 </Button>
                 <Button
                   variant="outline"
@@ -426,10 +419,11 @@ export function StudentDetailPage() {
                 </Button>
                 <Button
                   variant="danger"
-                  leftIcon={<Trash2 className="h-4 w-4" />}
+                  leftIcon={<UserMinus className="h-4 w-4" />}
+                  aria-label="Deactivate Student" title="Deactivate Student" className="max-sm:gap-0 max-sm:px-3"
                   onClick={() => setConfirmAction('DEACTIVATE')}
                 >
-                  Deactivate Student
+                  <span className="hidden sm:inline">Deactivate Student</span>
                 </Button>
               </div>
             </section>

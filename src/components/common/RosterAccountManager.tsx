@@ -1,7 +1,8 @@
+import { Trash2, UserMinus } from 'lucide-react';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import type { RosterAccount, RosterAccountAction, RosterUserType } from '../../types';
 import { Button } from '../ui/Button';
@@ -14,7 +15,8 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
-  const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction; accounts: RosterAccount[] } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction | 'MOVE_SEMESTER'; accounts: RosterAccount[] } | null>(null);
+  const [destinationSemester, setDestinationSemester] = useState<number | null>(null);
   const [roleSelection, setRoleSelection] = useState('');
   const [assigningRole, setAssigningRole] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -26,13 +28,14 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     queryKey: ['roster-accounts', userType, inactive, q, page],
     queryFn: () => api.getRosterAccounts(userType, inactive, q, page),
   });
+  const semesters = useModuleSettings(userType === 'STUDENT' && !inactive);
   const roles = useQuery({ queryKey: queryKeys.roles, queryFn: api.getRoles,
     enabled: userType === 'TEACHER' && !inactive, staleTime: 5 * 60 * 1000 });
   const accounts = query.data?.items ?? [];
   const chosen = accounts.filter((account) => selected.includes(account.id));
   const plural = userType === 'STUDENT' ? 'students' : 'teachers';
 
-  function confirm(action: RosterAccountAction, accountsToChange: RosterAccount[]) {
+  function confirm(action: RosterAccountAction | 'MOVE_SEMESTER', accountsToChange: RosterAccount[]) {
     setError('');
     setConfirmation({ action, accounts: accountsToChange });
   }
@@ -43,6 +46,26 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     setError('');
     setProcessed(0);
     const { action, accounts: targets } = confirmation;
+    if (action === 'MOVE_SEMESTER') {
+      try {
+        if (destinationSemester === null) throw new Error('Choose a destination semester.');
+        const result = await api.moveRosterStudents(targets.map((account) => account.id), destinationSemester);
+        for (const key of ['roster-accounts', 'students', 'student', 'search', 'marks', 'fees', 'logs']) {
+          void client.invalidateQueries({ queryKey: [key] });
+        }
+        showToast(result.changed
+          ? `Moved ${result.changed} students to Semester ${destinationSemester}.`
+          : 'The selected students are already in that semester.');
+        setConfirmation(null);
+        setSelected([]);
+        setDestinationSemester(null);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not move the selected students.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const batches = action === 'DEACTIVATE' ? [targets] : targets.map((account) => [account]);
     const failed: RosterAccount[] = [];
     let firstError = '';
@@ -119,7 +142,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   }
 
   const action = confirmation?.action;
-  const label = action === 'PURGE' ? 'Permanently Delete' : action === 'REACTIVATE' ? 'Reactivate' : 'Deactivate';
+  const label = action === 'MOVE_SEMESTER' ? 'Move' : action === 'PURGE' ? 'Permanently Delete' : action === 'REACTIVATE' ? 'Reactivate' : 'Deactivate';
   const relatedRecords = userType === 'STUDENT' ? 'marks, fee records, and uploaded receipts' : 'attendance, leave, and teacher profile data';
 
   return (
@@ -128,7 +151,9 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
         {confirmation ? (
           <>
             <p className="text-sm text-slate-700">
-              {action === 'PURGE'
+              {action === 'MOVE_SEMESTER'
+                ? `Move the selected students to Semester ${destinationSemester}? Their marks stay in the original semesters.`
+                : action === 'PURGE'
                 ? `This permanently removes the selected accounts and their records, including ${relatedRecords}. This cannot be undone.`
                 : action === 'REACTIVATE'
                   ? 'Move the selected accounts back to the active list. Their PINs and lock status are kept.'
@@ -137,12 +162,12 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
             <ul className="max-h-44 list-disc overflow-auto pl-5 text-sm">
               {confirmation.accounts.map((account) => <li key={account.id}>{account.name} · {account.rollNumber ?? account.phone}</li>)}
             </ul>
-            {busy && action !== 'DEACTIVATE' && confirmation.accounts.length > 1 && (
+            {busy && (action === 'REACTIVATE' || action === 'PURGE') && confirmation.accounts.length > 1 && (
               <p role="status" className="text-sm text-slate-600">Processed {processed} of {confirmation.accounts.length} accounts.</p>
             )}
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="outline" disabled={busy} onClick={() => { setConfirmation(null); setError(''); }}>Back</Button>
-              <Button variant={action === 'REACTIVATE' ? 'primary' : 'danger'} loading={busy} onClick={() => void applyAction()}>
+              <Button variant={action === 'REACTIVATE' || action === 'MOVE_SEMESTER' ? 'primary' : 'danger'} loading={busy} onClick={() => void applyAction()}>
                 {label} {confirmation.accounts.length === 1 ? 'Account' : `${confirmation.accounts.length} Accounts`}
               </Button>
             </div>
@@ -177,12 +202,35 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                     <Button size="sm" variant="outline" disabled={!chosen.length || busy}
                       onClick={() => confirm('REACTIVATE', chosen)}>Reactivate Selected ({chosen.length})</Button>
                     <Button size="sm" variant="danger" disabled={!chosen.length || busy}
-                      onClick={() => confirm('PURGE', chosen)}>Delete Selected ({chosen.length})</Button>
+                      aria-label={`Delete selected accounts (${chosen.length})`} title="Delete selected accounts"
+                      className="max-sm:gap-0 max-sm:px-3" leftIcon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
+                      onClick={() => confirm('PURGE', chosen)}><span className="hidden sm:inline">Delete Selected ({chosen.length})</span></Button>
                   </div>
                 ) : (
                   <Button size="sm" variant="danger" disabled={!chosen.length || busy}
-                    onClick={() => confirm('DEACTIVATE', chosen)}>Deactivate Selected ({chosen.length})</Button>
+                    aria-label={`Deactivate selected accounts (${chosen.length})`} title="Deactivate selected accounts"
+                    className="max-sm:gap-0 max-sm:px-3" leftIcon={<UserMinus className="h-4 w-4" aria-hidden="true" />}
+                    onClick={() => confirm('DEACTIVATE', chosen)}><span className="hidden sm:inline">Deactivate Selected ({chosen.length})</span></Button>
                 )}
+              </div>
+            )}
+            {userType === 'STUDENT' && !inactive && accounts.length > 0 && (
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-40 flex-1">
+                  <Select label="Destination semester" value={destinationSemester ?? ''}
+                    disabled={busy || !semesters.data}
+                    onChange={(event) => setDestinationSemester(event.target.value ? Number(event.target.value) : null)}>
+                    <option value="">Choose a semester</option>
+                    {semesters.data?.activeSemesters.map((semester) => (
+                      <option key={semester} value={semester}>Semester {semester}</option>
+                    ))}
+                  </Select>
+                </div>
+                <Button size="sm" variant="outline"
+                  disabled={!chosen.length || destinationSemester === null || busy}
+                  onClick={() => confirm('MOVE_SEMESTER', chosen)}>
+                  Move Selected{chosen.length ? ` (${chosen.length})` : ''}
+                </Button>
               </div>
             )}
             {userType === 'TEACHER' && !inactive && accounts.length > 0 && (
@@ -222,7 +270,9 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                   </label>
                   {inactive && <div className="flex flex-wrap gap-2">
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => confirm('REACTIVATE', [account])}>Reactivate</Button>
-                    <Button size="sm" variant="danger" disabled={busy} onClick={() => confirm('PURGE', [account])}>Permanently Delete</Button>
+                    <Button size="sm" variant="danger" disabled={busy} aria-label={`Permanently delete ${account.name}`} title="Permanently delete"
+                      className="max-sm:gap-0 max-sm:px-3" leftIcon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
+                      onClick={() => confirm('PURGE', [account])}><span className="hidden sm:inline">Permanently Delete</span></Button>
                   </div>}
                 </li>
               ))}

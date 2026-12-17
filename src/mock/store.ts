@@ -250,6 +250,34 @@ Promise<PaginatedResult<RosterAccount> & { pendingFiles: number }> {
     total: rows.length, totalPages, page: currentPage, pageSize, pendingFiles: 0 };
 }
 
+export async function apiMoveRosterStudents(ids: string[], semester: number) {
+  const { db, user: admin } = requireSession(['ADMIN']);
+  if (!ids.length || ids.length > 50 || !loadMockModuleSettings().activeSemesters.includes(semester)) {
+    throw new ApiError(400, 'Select accounts and choose an enabled destination semester.');
+  }
+  const selected = new Set(ids);
+  const activeUsers = new Map(db.users.filter((user) => user.isActive && user.userType === 'STUDENT').map((user) => [user.id, user]));
+  const active = db.students.filter((student) => activeUsers.has(student.userId));
+  const accounts = active.filter((student) => selected.has(student.userId));
+  if (accounts.length !== selected.size) throw new ApiError(409, 'A selected account is no longer active. Refresh the list and try again.');
+  const moving = accounts.filter((student) => (student.semester ?? 1) !== semester);
+  const destinations = active.filter((student) => (student.semester ?? 1) === semester || selected.has(student.userId));
+  for (const student of moving) {
+    if (destinations.some((other) => other.id !== student.id && other.rollNumber.toLowerCase() === student.rollNumber.toLowerCase())) {
+      throw new ApiError(409, `Roll number ${student.rollNumber} would be duplicated in Semester ${semester}. No students were moved.`);
+    }
+  }
+  for (const student of moving) {
+    const fromSemester = student.semester ?? 1;
+    student.semester = semester;
+    student.year = Math.ceil(semester / 2);
+    recordAdminAction(db, admin, 'STUDENT_SEMESTER_CHANGED', activeUsers.get(student.userId)!, student.name,
+      { studentId: student.id, fromSemester, toSemester: semester });
+  }
+  if (moving.length) saveDb(db);
+  return { changed: moving.length };
+}
+
 export async function apiAssignRosterTeacherRole(ids: string[], roleLabelId: string | null) {
   const { db, user: admin } = requireSession(['ADMIN']);
   if (ids.length === 0 || ids.length > 50) throw new ApiError(400, 'Select up to 50 teacher accounts.');

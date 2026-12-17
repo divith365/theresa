@@ -2,7 +2,7 @@ import { ProfilePhotoUpload } from '../../components/common/ProfilePhotoUpload';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Edit3, KeyRound, LockOpen, Mail, Phone, Trash2 } from 'lucide-react';
+import { Edit3, KeyRound, LockOpen, Mail, Phone, UserMinus } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
@@ -96,53 +96,52 @@ export function TeacherDetailPage() {
       ) : teacher ? (
         <div className="space-y-4">
           {/* Header Card */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+          <div className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-5">
+            <div className="flex items-start gap-2.5 sm:gap-4">
               <ProfilePhotoUpload kind="teacher" id={teacher.id} name={teacher.name} photoUrl={teacher.photoUrl}
-                onSaved={() => {
+                compact onSaved={() => {
                   void queryClient.invalidateQueries({ queryKey: queryKeys.teacher(id) });
                   void queryClient.invalidateQueries({ queryKey: ['teachers'] });
                 }} />
 
               <div className="min-w-0 flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg font-bold text-slate-900">{teacher.name}</h2>
+                  <h2 className="break-words text-base font-bold text-slate-900 sm:text-lg">{teacher.name}</h2>
                   <StatusBadge status={teacher.status} />
                   {teacher.roleLabelName && <Badge tone="teal">{teacher.roleLabelName}</Badge>}
                 </div>
-                <p className="flex items-center gap-1.5 text-sm text-slate-600 tabular-nums">
-                  <Phone className="h-4 w-4 text-slate-400" />
+                <p className="flex items-center gap-1.5 break-all text-xs text-slate-600 sm:text-sm tabular-nums">
+                  <Phone className="h-4 w-4 shrink-0 text-slate-400" />
                   {formatPhoneDisplay(teacher.phone)}
                 </p>
                 {teacher.email && (
-                  <p className="flex items-center gap-1.5 text-sm text-slate-600">
+                  <p className="flex items-center gap-1.5 break-all text-xs text-slate-600 sm:text-sm">
                     <Mail className="h-4 w-4 text-slate-400" />
                     {teacher.email}
                   </p>
                 )}
                 {teacher.emergencyContact && (
-                  <p className="flex items-center gap-1.5 text-sm text-slate-600">
+                  <p className="flex items-center gap-1.5 break-all text-xs text-slate-600 sm:text-sm">
                     <Phone className="h-4 w-4 text-slate-400" />
                     Emergency: <a className="underline" href={`tel:${teacher.emergencyContact}`}>{formatPhoneDisplay(teacher.emergencyContact)}</a>
                   </p>
                 )}
+                <dl className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-2 text-xs sm:gap-4 sm:text-sm">
+                  <div>
+                    <dt className="text-xs font-medium text-slate-500">Qualification</dt>
+                    <dd className="mt-0.5 break-words font-medium text-slate-900">
+                      {teacher.qualification || 'Not provided'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-medium text-slate-500">Last Updated</dt>
+                    <dd className="mt-0.5 font-medium text-slate-900 tabular-nums">
+                      {formatIST(teacher.updatedAt)}
+                    </dd>
+                  </div>
+                </dl>
               </div>
             </div>
-
-            <dl className="mt-5 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 text-sm sm:grid-cols-2">
-              <div>
-                <dt className="text-xs font-medium text-slate-500">Qualification</dt>
-                <dd className="mt-0.5 font-medium text-slate-900">
-                  {teacher.qualification || 'Not provided'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium text-slate-500">Last Updated</dt>
-                <dd className="mt-0.5 font-medium text-slate-900 tabular-nums">
-                  {formatIST(teacher.updatedAt)}
-                </dd>
-              </div>
-            </dl>
           </div>
 
           {/* Admin Account Actions */}
@@ -151,7 +150,7 @@ export function TeacherDetailPage() {
             <p className="mt-0.5 text-xs text-slate-500">
               Resetting a PIN requires the teacher to set a new 6-digit PIN on next login.
             </p>
-            <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+            <div className="mt-4 flex flex-wrap gap-2">
               {teacher.status === 'LOCKED' && (
                 <Button
                   variant="primary"
@@ -167,16 +166,18 @@ export function TeacherDetailPage() {
               <Button
                 variant="outline"
                 leftIcon={<KeyRound className="h-4 w-4" />}
+                aria-label="Reset PIN" title="Reset PIN" className="max-sm:gap-0 max-sm:px-3"
                 onClick={() => setConfirmAction('RESET_PIN')}
               >
-                Reset PIN
+                <span className="hidden sm:inline">Reset PIN</span>
               </Button>
               <Button
                 variant="danger"
-                leftIcon={<Trash2 className="h-4 w-4" />}
+                leftIcon={<UserMinus className="h-4 w-4" />}
+                aria-label="Deactivate Teacher" title="Deactivate Teacher" className="max-sm:gap-0 max-sm:px-3"
                 onClick={() => setConfirmAction('DELETE')}
               >
-                Deactivate Teacher
+                <span className="hidden sm:inline">Deactivate Teacher</span>
               </Button>
             </div>
           </div>

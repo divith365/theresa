@@ -1,3 +1,4 @@
+import { getAppModuleSettings } from '../settings';
 import { json, readJson, requireAuth } from '../helpers';
 import { type Env, HttpError, uid } from '../types';
 
@@ -63,8 +64,8 @@ export async function handleAccountRoutes(path: string, method: string, request:
   }
 
   if (path !== base || method !== 'POST') return null;
-  const { userType, action, ids, roleLabelId } = await readJson<{
-    userType?: string; action?: string; ids?: string[]; roleLabelId?: string | null;
+  const { userType, action, ids, roleLabelId, semester } = await readJson<{
+    userType?: string; action?: string; ids?: string[]; roleLabelId?: string | null; semester?: number;
   }>(request);
   if ((userType !== 'STUDENT' && userType !== 'TEACHER') ||
       !Array.isArray(ids) || !ids.length || ids.length > 50 ||
@@ -74,6 +75,53 @@ export async function handleAccountRoutes(path: string, method: string, request:
   const uniqueIds = [...new Set(ids)];
   const table = userType === 'STUDENT' ? 'students' : 'teachers';
   const now = new Date().toISOString();
+  if (action === 'MOVE_SEMESTER') {
+    if (userType !== 'STUDENT' || typeof semester !== 'number' || !Number.isInteger(semester) ||
+        !(await getAppModuleSettings(env.DB)).activeSemesters.includes(semester)) {
+      throw new HttpError(400, 'Choose an enabled destination semester.');
+    }
+
+    // Every statement uses the same eligibility and conflict checks inside one D1 batch.
+    const selected = JSON.stringify(uniqueIds);
+    const scope = `WITH selected AS (
+      SELECT s.id, s.user_id, s.name, s.roll_number, s.semester
+      FROM students s JOIN users u ON u.id = s.user_id
+      WHERE u.is_active = 1 AND u.user_type = 'STUDENT' AND u.id IN (SELECT value FROM json_each(?1))
+    ), moving AS (
+      SELECT * FROM selected WHERE semester <> ?2
+    ), conflicts AS (
+      SELECT candidate.roll_number FROM moving candidate
+      JOIN students other ON other.id <> candidate.id AND LOWER(other.roll_number) = LOWER(candidate.roll_number)
+      JOIN users u ON u.id = other.user_id AND u.is_active = 1
+      WHERE other.semester = ?2 OR other.id IN (SELECT id FROM selected)
+    ), eligible AS (
+      SELECT * FROM moving WHERE (SELECT COUNT(*) FROM selected) = ?3 AND NOT EXISTS (SELECT 1 FROM conflicts)
+    )`;
+    const [, check, updated] = await env.DB.batch<Record<string, unknown>>([
+      env.DB.prepare(
+        `${scope} INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details)
+         SELECT 'aal-' || lower(hex(randomblob(16))), ?4, 'STUDENT_SEMESTER_CHANGED', user_id, name, ?5,
+                json_object('studentId', id, 'fromSemester', semester, 'toSemester', ?2)
+         FROM eligible`
+      ).bind(selected, semester, uniqueIds.length, admin.id, now),
+      env.DB.prepare(
+        `${scope} SELECT (SELECT COUNT(*) FROM selected) AS activeCount,
+          (SELECT roll_number FROM conflicts LIMIT 1) AS conflictingRoll, (SELECT COUNT(*) FROM eligible) AS eligibleCount`
+      ).bind(selected, semester, uniqueIds.length),
+      env.DB.prepare(
+        `${scope} UPDATE students SET semester = ?2, year = ?4 WHERE id IN (SELECT id FROM eligible)`
+      ).bind(selected, semester, uniqueIds.length, Math.ceil(semester / 2)),
+    ]);
+    const selection = check.results[0];
+    if (selection?.activeCount !== uniqueIds.length) {
+      throw new HttpError(409, 'A selected account is no longer active. Refresh the list and try again.');
+    }
+    if (selection.conflictingRoll != null) {
+      throw new HttpError(409, `Roll number ${selection.conflictingRoll} would be duplicated in Semester ${semester}. No students were moved.`);
+    }
+    return json({ changed: updated.meta.changes });
+  }
+
   if (action === 'ASSIGN_ROLE') {
     if (userType !== 'TEACHER' ||
         (roleLabelId !== null && (typeof roleLabelId !== 'string' || !roleLabelId || roleLabelId.length > 128))) {
