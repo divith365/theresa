@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import type { StudentSort, StudentSortField } from '../../../shared/rosterSort';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Download, GraduationCap, Pencil, Plus, Search, Upload, UserCog } from 'lucide-react';
+import { ChevronRight, GraduationCap, Plus, Search, UserCog } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
+import { ExcelHeaderActions } from '../../components/common/ExcelHeaderActions';
 import { RosterAccountManager } from '../../components/common/RosterAccountManager';
 import { RosterSortButton, rosterSortDirection } from '../../components/common/RosterSortButton';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
@@ -99,14 +100,21 @@ export function StudentsPage() {
     <AppShell
       title="Students"
       subtitle="BSc Nursing"
+      compactHeaderActions
       headerRight={
         <div className="flex items-center gap-1.5">
+          <ExcelHeaderActions
+            download={{ onClick: () => void handleExport(), help: 'Export the current filtered list to Excel', disabled: !canExport, loading: exporting }}
+            add={{ onClick: () => setUploadOpen(true), help: 'Upload the template to create new student accounts in bulk' }}
+            update={session?.userType === 'ADMIN'
+              ? { onClick: () => setUpdateOpen(true), help: 'Edit a student export to update existing records' } : undefined}
+          />
           {session?.userType === 'ADMIN' && (
             <Button type="button" size="sm" variant="outline"
-              className="max-md:!w-10 max-md:!gap-0 max-md:!px-0"
+              className="max-xl:w-10 max-xl:gap-0 max-xl:px-0"
               leftIcon={<UserCog aria-hidden="true" className="h-4 w-4" />}
               aria-label="Manage student accounts" title="Manage Accounts" onClick={() => setManageOpen(true)}>
-              <span className="hidden md:inline">Manage Accounts</span>
+              <span className="hidden whitespace-nowrap xl:inline">Manage Accounts</span>
             </Button>
           )}
           <Button type="button" size="sm" className="!w-10 !px-0"
@@ -117,21 +125,6 @@ export function StudentsPage() {
       }
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-1.5" aria-label="Student Excel actions">
-          <Button size="sm" variant="outline" loading={exporting} disabled={!canExport}
-            title="Export the current filtered list to Excel"
-            leftIcon={<Download aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => void handleExport()}>
-            Export
-          </Button>
-          <Button size="sm" variant="outline" title="Upload the template to create new student accounts in bulk"
-            leftIcon={<Upload aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setUploadOpen(true)}>
-            Add in Bulk
-          </Button>
-          {session?.userType === 'ADMIN' && <Button size="sm" variant="outline" title="Edit a student export to update existing records"
-            leftIcon={<Pencil aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setUpdateOpen(true)}>
-            Bulk Update
-          </Button>}
-        </div>
         {/* Global search across semesters */}
         <GlobalSearchBar placeholder="Global search across semesters (name, roll/reg ID, student or parent phone)..." />
 

@@ -38,6 +38,7 @@ interface AppShellProps {
   showBack?: boolean;
   backTo?: string;
   headerRight?: React.ReactNode;
+  compactHeaderActions?: boolean;
   children: React.ReactNode;
 }
 
@@ -47,6 +48,7 @@ export function AppShell({
   showBack = false,
   backTo,
   headerRight,
+  compactHeaderActions = false,
   children,
 }: AppShellProps) {
   const { session, logout } = useAuth();
@@ -333,7 +335,9 @@ export function AppShell({
 
           {showNotificationSetup && <IosInstallBanner />}
 
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className={`mx-auto max-w-6xl items-center justify-between px-4 py-3 sm:px-6 ${compactHeaderActions
+            ? 'grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 sm:flex md:max-lg:grid'
+            : 'flex gap-3'}`}>
             <div className="flex min-w-0 items-center gap-2.5">
               {showBack && (
                 <button
@@ -351,7 +355,12 @@ export function AppShell({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">{headerRight}<TrustworkSupport /></div>
+            {compactHeaderActions ? (
+              <>
+                <div className="col-span-2 row-start-2 flex shrink-0 justify-self-end sm:ml-auto">{headerRight}</div>
+                <div className="col-start-2 row-start-1 shrink-0 justify-self-end"><TrustworkSupport /></div>
+              </>
+            ) : <div className="flex shrink-0 items-center gap-2">{headerRight}<TrustworkSupport /></div>}
           </div>
         </header>
 

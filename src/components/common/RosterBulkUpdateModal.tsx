@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Download, Upload } from 'lucide-react';
 import type { RosterUpdatePreview, StudentUpdateValues } from '../../../shared/studentBulkUpdate';
 import type { TeacherUpdateValues } from '../../../shared/teacherBulkUpdate';
 import { api } from '../../api/client';
@@ -8,6 +7,7 @@ import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { ExcelTransferSteps } from './ExcelTransferSteps';
 
 type Values = Partial<StudentUpdateValues & TeacherUpdateValues>;
 const studentFields = [
@@ -30,7 +30,6 @@ export function RosterBulkUpdateModal({ kind, onClose, onExport, exporting, canE
 }) {
   const client = useQueryClient();
   const { showToast } = useToast();
-  const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<RosterUpdatePreview<Values> | null>(null);
   const [busy, setBusy] = useState<'preview' | 'apply' | null>(null);
   const [error, setError] = useState('');
@@ -38,8 +37,8 @@ export function RosterBulkUpdateModal({ kind, onClose, onExport, exporting, canE
   const rosterLabel = isTeacher ? 'Teachers' : 'Students';
   const fields: ReadonlyArray<readonly [keyof Values, string]> = isTeacher ? teacherFields : studentFields;
 
-  async function previewFile() {
-    if (!file || busy) return;
+  async function previewFile(file: File) {
+    if (busy) return;
     setBusy('preview');
     setPreview(null);
     setError('');
@@ -75,26 +74,19 @@ export function RosterBulkUpdateModal({ kind, onClose, onExport, exporting, canE
   }
 
   return <Modal open onClose={() => { if (!busy) onClose(); }} title={`Bulk Update ${rosterLabel}`}>
-    <div className="space-y-3">
-      <p className="text-sm text-slate-700">
-        Export the current list, fill only the New columns, then upload the edited Excel file.
-        Leave a New cell blank to keep its current value. Enter CLEAR to remove {isTeacher ? 'a qualification' : 'a parent phone'}.
-      </p>
-      <Button variant="outline" loading={exporting} disabled={!canExport || Boolean(busy)}
-        leftIcon={<Download aria-hidden="true" className="h-4 w-4" />} onClick={() => void onExport()}>
-        Export {rosterLabel}
-      </Button>
-      <label className="block text-sm font-medium text-slate-800">
-        Edited {kind} export
-        <input type="file" accept=".xlsx,.xls,.csv" disabled={Boolean(busy)}
-          className="mt-1 block w-full min-w-0 text-xs file:mr-2 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-3 file:font-semibold"
-          onChange={(event) => { setFile(event.target.files?.[0] ?? null); setPreview(null); setError(''); }} />
-      </label>
-      <Button variant="outline" fullWidth loading={busy === 'preview'} disabled={!file || Boolean(busy)}
-        leftIcon={<Upload aria-hidden="true" className="h-4 w-4" />} onClick={() => void previewFile()}>
-        Upload and Preview
-      </Button>
-      {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+    <div className="space-y-4">
+      {!preview && <ExcelTransferSteps
+        downloadLabel={`Export ${rosterLabel}`}
+        downloadHint={<>Fill only the New columns. Blank cells keep the current value.
+          Enter CLEAR to remove {isTeacher ? 'a qualification' : 'a parent phone'}.</>}
+        onDownload={() => void onExport()}
+        downloadDisabled={!canExport}
+        downloading={exporting}
+        uploadLabel="Upload Edited Spreadsheet"
+        onFile={(file) => void previewFile(file)}
+        uploading={busy === 'preview'}
+        error={error}
+      />}
       {preview && <>
         {preview.errors.length > 0 && <ul className="max-h-36 space-y-1 overflow-y-auto rounded-lg bg-rose-50 p-3 text-sm text-rose-800">
           {preview.errors.map(({ rowNumber, message }) => <li key={rowNumber}>Row {rowNumber} · {message}</li>)}
@@ -110,8 +102,13 @@ export function RosterBulkUpdateModal({ kind, onClose, onExport, exporting, canE
         </ul>}
         {preview.changes.some(({ before, after }) => before.phone !== after.phone) &&
           <p className="text-xs text-amber-800">{rosterLabel} with a new mobile number will use it to sign in.</p>}
-        <Button fullWidth disabled={!preview.previewId || Boolean(busy)} loading={busy === 'apply'}
-          onClick={() => void apply()}>Apply Updates</Button>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="outline" disabled={Boolean(busy)} onClick={() => { setPreview(null); setError(''); }}>
+            Back
+          </Button>
+          <Button disabled={!preview.previewId || Boolean(busy)} loading={busy === 'apply'}
+            onClick={() => void apply()}>Apply Updates</Button>
+        </div>
       </>}
     </div>
   </Modal>;

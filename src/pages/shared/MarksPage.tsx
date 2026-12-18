@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useBlocker } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ArrowUpDown, Download, Pencil, RotateCcw, Save, Search, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, RotateCcw, Save, Search } from 'lucide-react';
 import type { MarksImportMode } from '../../../shared/semesterTemplates';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useExamsAndSubjects, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import type { StudentMarkCellEdit } from '../../types';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
+import { ExcelHeaderActions } from '../../components/common/ExcelHeaderActions';
 import { AppShell } from '../../components/layout/AppShell';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/Modal';
@@ -232,52 +233,40 @@ export function MarksPage() {
     );
   };
 
+  const handleExport = async () => {
+    if (!grid || exporting) return;
+    setExporting(true);
+    try {
+      await exportMarksGridToExcel({
+        year,
+        examName: grid.exam.name,
+        maxMarks: grid.exam.maxMarks,
+        subjects: grid.subjects,
+        rows: sortedAndFilteredRows,
+      });
+      showToast(`Exported ${grid.exam.name} marks.`);
+    } catch {
+      showToast('Could not export the marks.', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <AppShell
       title="Marks Entry"
       subtitle="Enter marks up to each subject’s maximum, or enter AB for absent."
+      compactHeaderActions
+      headerRight={<ExcelHeaderActions
+        download={{ onClick: () => void handleExport(), help: 'Export saved scores for the selected semester and exam',
+          disabled: !hasExportableMarks || hasUnsavedChanges, loading: exporting }}
+        add={{ onClick: () => setUploadMode('add'), help: 'Download and upload the blank template to enter missing marks',
+          disabled: hasUnsavedChanges }}
+        update={{ onClick: () => setUploadMode('update'), help: 'Upload an edited marks export to correct saved scores',
+          disabled: hasUnsavedChanges }}
+      />}
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-1.5" aria-label="Marks Excel actions">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!hasExportableMarks || hasUnsavedChanges}
-            loading={exporting}
-            title="Export saved scores for the selected semester and exam"
-            leftIcon={<Download aria-hidden="true" className="h-3.5 w-3.5" />}
-            onClick={async () => {
-              if (!grid || exporting) return;
-              setExporting(true);
-              try {
-                await exportMarksGridToExcel({
-                  year,
-                  examName: grid.exam.name,
-                  maxMarks: grid.exam.maxMarks,
-                  subjects: grid.subjects,
-                  rows: sortedAndFilteredRows,
-                });
-                showToast(`Exported ${grid.exam.name} marks.`);
-              } catch {
-                showToast('Could not export the marks.', 'error');
-              } finally {
-                setExporting(false);
-              }
-            }}
-          >
-            Export
-          </Button>
-          <Button size="sm" variant="outline" disabled={hasUnsavedChanges}
-            title="Download and upload the blank template to enter missing marks"
-            leftIcon={<Upload aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setUploadMode('add')}>
-            Add in Bulk
-          </Button>
-          <Button size="sm" variant="outline" disabled={hasUnsavedChanges}
-            title="Upload an edited marks export to correct saved scores"
-            leftIcon={<Pencil aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setUploadMode('update')}>
-            Bulk Update
-          </Button>
-        </div>
         {/* Selectors + Search */}
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           <select

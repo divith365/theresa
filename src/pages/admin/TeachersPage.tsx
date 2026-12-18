@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import type { TeacherSort, TeacherSortField } from '../../../shared/rosterSort';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Download, Pencil, Plus, Search, Upload, UserCog, Users } from 'lucide-react';
+import { ChevronRight, Pencil, Plus, Search, UserCog, Users } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
+import { ExcelHeaderActions } from '../../components/common/ExcelHeaderActions';
 import { RosterAccountManager } from '../../components/common/RosterAccountManager';
 import { RosterBulkUpdateModal } from '../../components/common/RosterBulkUpdateModal';
 import { RosterSortButton, rosterSortDirection } from '../../components/common/RosterSortButton';
@@ -81,13 +82,19 @@ export function TeachersPage() {
     <AppShell
       title="Teachers"
       subtitle="Faculty & staff accounts"
+      compactHeaderActions
       headerRight={
         <div className="flex items-center gap-1.5">
+          <ExcelHeaderActions
+            download={{ onClick: () => void handleExport(), help: 'Export the current filtered list to Excel', disabled: !canExport, loading: exporting }}
+            add={{ onClick: () => setUploadOpen(true), help: 'Upload the template to create new teacher accounts in bulk' }}
+            update={{ onClick: () => setUpdateOpen(true), help: 'Edit a teacher export to update existing records' }}
+          />
           <Button type="button" size="sm" variant="outline"
-            className="max-md:!w-10 max-md:!gap-0 max-md:!px-0"
+            className="max-xl:w-10 max-xl:gap-0 max-xl:px-0"
             leftIcon={<UserCog aria-hidden="true" className="h-4 w-4" />}
             aria-label="Manage teacher accounts" title="Manage Accounts" onClick={() => setManageOpen(true)}>
-            <span className="hidden md:inline">Manage Accounts</span>
+            <span className="hidden whitespace-nowrap xl:inline">Manage Accounts</span>
           </Button>
           <Button type="button" size="sm" className="!w-10 !px-0"
             aria-label="Add teacher" title="Add Teacher" onClick={() => setAddOpen(true)}>
@@ -97,21 +104,6 @@ export function TeachersPage() {
       }
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-1.5" aria-label="Teacher Excel actions">
-          <Button size="sm" variant="outline" loading={exporting} disabled={!canExport}
-            title="Export the current filtered list to Excel"
-            leftIcon={<Download aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => void handleExport()}>
-            Export
-          </Button>
-          <Button size="sm" variant="outline" title="Upload the template to create new teacher accounts in bulk"
-            leftIcon={<Upload aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setUploadOpen(true)}>
-            Add in Bulk
-          </Button>
-          <Button size="sm" variant="outline" title="Edit a teacher export to update existing records"
-            leftIcon={<Pencil aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setUpdateOpen(true)}>
-            Bulk Update
-          </Button>
-        </div>
         {/* Search & Sort Bar */}
         <div className="flex flex-col gap-2.5 sm:flex-row">
           <div className="relative flex-1">

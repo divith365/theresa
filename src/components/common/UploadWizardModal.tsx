@@ -1,12 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CheckCircle2,
   Download,
-  FileSpreadsheet,
-  Upload,
-  XCircle,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useExamsAndSubjects, useModuleSettings } from '../../api/hooks';
@@ -31,6 +28,7 @@ import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Input';
 import { Modal } from '../ui/Modal';
+import { ExcelTransferSteps } from './ExcelTransferSteps';
 
 interface UploadWizardModalProps {
   open: boolean;
@@ -54,7 +52,6 @@ export function UploadWizardModal({
   const { showToast } = useToast();
   const modules = useModuleSettings();
   const activeSemesters = modules.data?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
-  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const { data: meta } = useExamsAndSubjects(1);
   const [year, setYear] = useState(defaultSemester);
@@ -76,7 +73,6 @@ export function UploadWizardModal({
       setStudentPreview(null);
       setMarksPreview(null);
       setResult(null);
-      if (fileRef.current) fileRef.current.value = '';
     }
   }, [open, defaultExamId, defaultSemester, meta?.exams, modules.data?.activeSemesters]);
 
@@ -117,9 +113,7 @@ export function UploadWizardModal({
     }
   };
 
-  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleFileSelected = async (file: File) => {
     setFileError('');
     setLoading(true);
     try {
@@ -176,7 +170,6 @@ export function UploadWizardModal({
     setStudentPreview(null);
     setMarksPreview(null);
     setFileError('');
-    if (fileRef.current) fileRef.current.value = '';
   };
 
   const hasPreview = Boolean(teacherPreview || studentPreview || marksPreview);
@@ -284,74 +277,19 @@ export function UploadWizardModal({
             </div>
           )}
 
-          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-            <div className="flex items-start justify-between gap-3 sm:items-center">
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-100 text-teal-800">
-                  <FileSpreadsheet className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">{updatingMarks ? '1. Export Saved Marks' : '1. Download Excel Template'}</p>
-                  <p className="text-xs text-slate-500">
-                    {type === 'MARKS'
-                      ? updatingMarks
-                        ? 'Edit saved scores in the export, then upload it here to preview corrections.'
-                        : 'Use this blank template to enter missing marks for the selected semester and exam. Use Bulk Update for corrections.'
-                      : <>
-                        Includes required headers and a sample row.
-                        <span className="block">(delete sample row before uploading)</span>
-                      </>}
-                  </p>
-                </div>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-label={updatingMarks ? 'Export saved marks' : 'Download Excel template'}
-                title={updatingMarks ? 'Export saved marks' : 'Download Excel template'}
-                className="h-10 w-10 shrink-0"
-                onClick={() => void handleDownloadTemplate()}
-              >
-                <Download aria-hidden="true" className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border-2 border-dashed border-slate-300 bg-white p-6 text-center">
-            <Upload className="mx-auto h-8 w-8 text-teal-700" />
-            <p className="mt-2 text-sm font-semibold text-slate-900">
-              2. Upload Filled Spreadsheet
-            </p>
-            <p className="mt-1 text-xs text-slate-500">
-              Nothing is saved until you inspect the validation preview and confirm.
-            </p>
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".xlsx,.xls,.csv"
-              onChange={(e) => void handleFileSelected(e)}
-              className="hidden"
-              id={`bulk-file-${type}`}
-            />
-            <div className="mt-4">
-              <Button
-                type="button"
-                loading={loading}
-                onClick={() => fileRef.current?.click()}
-                leftIcon={<Upload className="h-4 w-4" />}
-              >
-                Choose .xlsx or .csv File
-              </Button>
-            </div>
-          </div>
-
-          {fileError && (
-            <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
-              <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{fileError}</span>
-            </div>
-          )}
+          <ExcelTransferSteps
+            downloadLabel={updatingMarks ? 'Export Saved Marks' : 'Download Excel Template'}
+            downloadHint={type === 'MARKS'
+              ? updatingMarks
+                ? 'Edit saved scores in the export, then upload it here to preview corrections.'
+                : 'Use this blank template to enter missing marks for the selected semester and exam. Use Bulk Update for corrections.'
+              : <>Includes required headers and a sample row.<span className="block">(delete sample row before uploading)</span></>}
+            onDownload={() => void handleDownloadTemplate()}
+            uploadLabel={updatingMarks ? 'Upload Edited Spreadsheet' : 'Upload Filled Spreadsheet'}
+            onFile={(file) => void handleFileSelected(file)}
+            uploading={loading}
+            error={fileError}
+          />
         </div>
       )}
 
