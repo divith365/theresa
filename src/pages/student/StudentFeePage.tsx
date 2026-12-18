@@ -7,6 +7,7 @@ import { FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, type FeeAccount } from '../../../shar
 import { parseFeeAmount } from '../../../shared/feeAmounts';
 import { amountInIndianWords } from '../../../shared/indianCurrencyWords';
 import { FeePassbook } from '../../components/fees/FeePassbook';
+import { FeeRefreshButton } from '../../components/fees/FeeRefreshButton';
 import { AppShell } from '../../components/layout/AppShell';
 import { Button } from '../../components/ui/Button';
 import { Input, Select } from '../../components/ui/Input';
@@ -24,7 +25,7 @@ export function StudentFeePage() {
   const fees = useQuery({
     queryKey: queryKeys.myFees,
     queryFn: api.getMyFees,
-    refetchInterval: 10 * 1000,
+    refetchInterval: 30 * 1000,
     refetchOnWindowFocus: 'always',
   });
   const [uploadId, setUploadId] = useState('');
@@ -100,9 +101,13 @@ export function StudentFeePage() {
   ) ?? [];
   return (
     <AppShell title="Fee Passbook" showBack backTo="/"
-      headerRight={<Button size="sm" leftIcon={<Upload className="h-4 w-4" />} onClick={startUpload}>
-        <span className="sm:hidden">Upload Proof</span><span className="hidden sm:inline">Upload Payment Proof</span>
-      </Button>}>
+      headerRight={<div className="flex items-center gap-2">
+        <FeeRefreshButton label="Refresh passbook" fetching={fees.isFetching} onRefresh={() => void fees.refetch()}
+          className="hidden md:grid" />
+        <Button size="sm" leftIcon={<Upload className="h-4 w-4" />} onClick={startUpload}>
+          <span className="sm:hidden">Upload Proof</span><span className="hidden sm:inline">Upload Payment Proof</span>
+        </Button>
+      </div>}>
       <div className="space-y-5">
         {fees.isPending && <LoadingSkeleton />}
         {fees.isError && <ErrorBanner message="Could not load your fee passbook." onRetry={() => void fees.refetch()} />}

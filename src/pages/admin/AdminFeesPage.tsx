@@ -8,6 +8,7 @@ import { BILLING_MONTHS, FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, formatPassbookPeriod,
 import { parseFeeAmount } from '../../../shared/feeAmounts';
 import { amountInIndianWords } from '../../../shared/indianCurrencyWords';
 import { FeePassbook } from '../../components/fees/FeePassbook';
+import { FeeRefreshButton } from '../../components/fees/FeeRefreshButton';
 import { PassbookReports } from '../../components/fees/PassbookReports';
 import { AppShell } from '../../components/layout/AppShell';
 import { Button } from '../../components/ui/Button';
@@ -242,7 +243,10 @@ export function AdminFeesPage() {
   }
 
   return (
-    <AppShell title="Fee Passbooks" showBack backTo="/admin">
+    <AppShell title="Fee Passbooks" showBack backTo="/admin"
+      headerRight={tab === 'payments' && <FeeRefreshButton label="Refresh payment submissions"
+        fetching={payments.isFetching} disabled={studentSemesterFilter === 'CHOOSE'}
+        onRefresh={() => void payments.refetch()} />}>
       <div className="space-y-4">
         <div className="flex flex-wrap gap-2">
           {([['post', 'Post Charges or Credits'], ['payments', 'Review Payments'], ['history', 'Approved History'], ['passbook', 'Student Passbooks'], ['reports', 'Reports']] as const).map(([value, label]) =>
