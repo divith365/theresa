@@ -21,6 +21,58 @@ Mobile-first installable PWA and Cloudflare Pages + Pages Functions + D1 full-st
 
 Sample spreadsheets for bulk upload testing are in `samples/`.
 
+## Nightly production backups
+
+The **Theresa nightly backup** GitHub Actions workflow runs at **2:00 AM IST**.
+To start one immediately, open **Actions → Theresa nightly backup → Run workflow** on `main`.
+A separate check at **3:45 AM IST** fails if no completed backup has landed in the last 23 hours.
+Enable GitHub Actions failure notifications for the operator who will monitor these runs.
+
+### One-time setup
+
+1. In the Cloudflare account that hosts Theresa, create a private **Standard** R2 bucket named
+   `theresa-nursing-backups`. Set a **30-day expiration rule on the `snapshots/` prefix only**.
+   Keep the `objects/` prefix outside that rule because recent snapshots can refer to older shared files.
+2. In GitHub **Settings → Secrets and variables → Actions**, add these repository secrets.
+
+   | Secret | Value |
+   | --- | --- |
+   | `CLOUDFLARE_ACCOUNT_ID` | The Cloudflare account ID |
+   | `CLOUDFLARE_BACKUP_D1_TOKEN` | An account-scoped API token with D1 Edit permission for Wrangler export |
+   | `THERESA_BACKUP_R2_ACCESS_KEY_ID` | R2 S3 access key ID for object read/write, scoped to `theresa-nursing-attachments` and `theresa-nursing-backups` |
+   | `THERESA_BACKUP_R2_SECRET_ACCESS_KEY` | The matching R2 S3 secret access key |
+
+3. Run the workflow manually once and confirm that it reports a backup ID. Run the recovery drill below
+   before relying on it for production recovery.
+
+Each completed backup has `snapshots/<backup-id>/database.sql.gz` and `manifest.json` in the private
+backup bucket. The script validates the database export and archives the fee proofs and active notice
+attachments referenced by that snapshot. It reuses attachment versions already under `objects/`.
+Inline proofs and profile photos are included in the D1 dump. The manifest is published last. A
+snapshot without a manifest is incomplete. The job writes no backup data to GitHub artifacts.
+
+### Restore into disposable recovery resources
+
+1. Create a **new empty D1 database** and a **new empty R2 bucket** in the same account. Both names
+   must start with `theresa-restore-`. Leave their production counterparts connected to the live portal.
+2. In a terminal with Node, Wrangler (via `npm ci`), Python 3.11+ and AWS CLI v2, set
+   `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+   Use an R2 access key scoped to the backup and recovery buckets, and D1 access to create data in the recovery database.
+3. Run the command below with the completed backup ID and your recovery resource names.
+
+   ```bash
+   python3 scripts/backup-theresa.py restore \
+     --backup-id <completed-backup-id> \
+     --database theresa-restore-drill \
+     --bucket theresa-restore-drill \
+     --confirm-database theresa-restore-drill
+   ```
+
+The restore validates the dump checksum and attachment manifest before importing. Verify student
+records, marks, fee balances and the original payment proofs in an isolated preview with separate
+bindings and a separate JWT secret. Failed restores may leave partial data in the recovery resources.
+Retry with fresh empty resources. Switching production to recovered data is a separate operator decision.
+
 ## Local Development & Testing
 
 ```bash
