@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "db:migrate:local": "wrangler d1 migrations apply theresa-nursing-db --local -y",
     "db:migrate:remote": "wrangler d1 migrations apply theresa-nursing-db --remote -y",
+    "superadmin:reset-pin": "node scripts/reset-superadmin-pin.mjs",
     "deploy": "npm run build && wrangler pages deploy"
   },
   "dependencies": {
