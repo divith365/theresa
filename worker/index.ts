@@ -3,6 +3,7 @@ import { handleAdminRoutes } from './routes/admin';
 import { handleAccountRoutes } from './routes/accounts';
 import { handleAttendanceRoutes } from './routes/attendance';
 import { handleAuthRoutes } from './routes/auth';
+import { handleBackupRoutes } from './routes/backups';
 import { handleFeeRoutes } from './routes/fees';
 import { handleLeaveRoutes } from './routes/leaves';
 import { handleMarksRoutes } from './routes/marks';
@@ -59,6 +60,7 @@ export async function handleApiRequest(
 
     const res =
       (await handleAuthRoutes(path, request.method, request, env)) ??
+      (await handleBackupRoutes(path, request.method, request, env)) ??
       (await handleAccountRoutes(path, request.method, request, env)) ??
       (await handleAdminRoutes(path, request.method, request, env)) ??
       (await handleStudentRoutes(path, request.method, request, env)) ??

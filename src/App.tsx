@@ -72,6 +72,7 @@ function InstallPrompt() {
 
 import { LoginPage } from './pages/auth/LoginPage';
 import { AdminAttendancePage } from './pages/admin/AdminAttendancePage';
+import { AdminBackupsPage } from './pages/admin/AdminBackupsPage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 import { AdminFeesPage } from './pages/admin/AdminFeesPage';
 import { AdminLeavesPage } from './pages/admin/AdminLeavesPage';
@@ -192,6 +193,7 @@ const router = createBrowserRouter([
       { path: '/admin/attendance', element: <AdminAttendancePage /> },
       { path: '/admin/fees', element: <RequireFeeAccess role="ADMIN"><AdminFeesPage /></RequireFeeAccess> },
       { path: '/admin/settings', element: <AdminSettingsPage /> },
+      { path: '/admin/backups', element: <AdminBackupsPage /> },
     ],
   },
   // Teacher-only routes

@@ -9,6 +9,8 @@ export interface Env {
   DB: D1Database;
   ASSETS?: Fetcher;
   ATTACHMENTS?: R2Bucket;
+  BACKUPS?: R2Bucket;
+  BACKUP_GITHUB_TOKEN?: string;
   JWT_SECRET?: string;
   ADMIN_PHONE?: string;
   ADMIN_PIN?: string;

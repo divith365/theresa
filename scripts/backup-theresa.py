@@ -113,9 +113,10 @@ def sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def upload(path, key, content_type):
+def upload(path, key, content_type, metadata=None):
+    options = ("--metadata", json.dumps(metadata)) if metadata else ()
     r2("put-object", "--bucket", BACKUP_BUCKET, "--key", key, "--body", path,
-       "--content-type", content_type, "--if-none-match", "*")
+       "--content-type", content_type, "--if-none-match", "*", *options)
 
 
 def backup(directory):
@@ -169,7 +170,7 @@ def backup(directory):
     manifest_path = directory / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     # This is the completion marker. Nothing in an unfinished folder is restorable.
-    upload(manifest_path, prefix + "manifest.json", "application/json")
+    upload(manifest_path, prefix + "manifest.json", "application/json", {"attachment-count": str(len(attachments))})
     print(f"Backup {backup_id} complete. Verified {len(attachments)} referenced attachment(s).")
 
 

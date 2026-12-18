@@ -1,4 +1,5 @@
 import * as mock from '../mock/store';
+import type { BackupOverview } from '../../shared/backups';
 import type { MarksImportMode } from '../../shared/semesterTemplates';
 import type { StudentSort, TeacherSort } from '../../shared/rosterSort';
 import type { FeeAccount, PassbookEntry, PassbookPosting, PassbookReportScope, PassbookStudent, StudentPassbook } from '../../shared/feePassbook';
@@ -164,6 +165,11 @@ async function runMock<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 export const api = {
+  getBackupOverview: () => http<BackupOverview>('/api/v1/superadmin/backups'),
+  startBackup: () => http<{ queued: true }>('/api/v1/superadmin/backups', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  }),
   getRosterAccounts: (userType: RosterUserType, inactive: boolean, q: string, page: number, semester?: number, allMatching = false) => {
     if (USE_MOCK) return runMock(() => mock.apiGetRosterAccounts(userType, inactive, q, page, semester, allMatching));
     const params = new URLSearchParams({ userType, inactive: String(inactive), q, page: String(page) });

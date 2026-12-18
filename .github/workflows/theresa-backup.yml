@@ -1,4 +1,5 @@
 name: Theresa nightly backup
+run-name: ${{ github.event.schedule == '15 22 * * *' && 'Backup health check' || 'Theresa backup' }}
 
 on:
   schedule:

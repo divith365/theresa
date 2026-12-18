@@ -28,6 +28,15 @@ To start one immediately, open **Actions → Theresa nightly backup → Run work
 A separate check at **3:45 AM IST** fails if no completed backup has landed in the last 23 hours.
 Enable GitHub Actions failure notifications for the operator who will monitor these runs.
 
+### View and start backups in the portal
+
+Open **More → Backups** as Super Admin. The page lists completed snapshots from the private R2
+bucket and links to the latest GitHub run. To enable portal workflow status and **Backup Now**,
+add a production Cloudflare Pages secret named `BACKUP_GITHUB_TOKEN`. Use a fine-grained GitHub
+token scoped to `divith365/theresa` with repository **Actions: Read and write** permission.
+This is separate from the Cloudflare credentials held in GitHub Actions. If the Pages secret
+is absent, Super Admin can still view R2 backup history and start the workflow from GitHub.
+
 ### One-time setup
 
 1. In the Cloudflare account that hosts Theresa, create a private **Standard** R2 bucket named
