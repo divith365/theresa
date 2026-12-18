@@ -37,6 +37,16 @@ token scoped to `divith365/theresa` with repository **Actions: Read and write** 
 This is separate from the Cloudflare credentials held in GitHub Actions. If the Pages secret
 is absent, Super Admin can still view R2 backup history and start the workflow from GitHub.
 
+To use **Restore Preview**, create an empty recovery database and bucket with `theresa-restore-`
+names. Add `THERESA_RESTORE_R2_ACCESS_KEY_ID` and `THERESA_RESTORE_R2_SECRET_ACCESS_KEY` in GitHub
+Actions secrets, from an object read/write token scoped to the backup bucket and recovery bucket.
+Select a backup in the portal, enter the two resource names, and type `RESTORE BACKUP OK`. The
+restore workflow checks that both resources are empty and leaves the production bindings alone.
+
+**Delete** requires typing `DELETE BACKUP OK`. It removes the selected manifest and SQL dump
+without deleting the shared attachment copies. Restore and deletion requests are recorded in
+the admin audit log.
+
 ### One-time setup
 
 1. In the Cloudflare account that hosts Theresa, create a private **Standard** R2 bucket named

@@ -22,7 +22,7 @@ BACKUP_BUCKET = "theresa-nursing-backups"
 SNAPSHOTS = "snapshots/"
 OBJECTS = "objects/"
 RUN_ID = re.compile(r"\d{8}T\d{6}Z-[a-f0-9]{8}")
-RESTORE_NAME = re.compile(r"theresa-restore-[a-z0-9][a-z0-9-]{0,40}")
+RESTORE_NAME = re.compile(r"theresa-restore-[a-z0-9](?:[a-z0-9-]{0,39}[a-z0-9])?")
 
 
 class BackupError(Exception):

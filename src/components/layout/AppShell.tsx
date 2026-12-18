@@ -158,10 +158,10 @@ export function AppShell({
       ? [{ to: '/admin/leaves', label: 'Teacher Leaves', icon: CalendarOff }]
       : []),
     { to: '/admin/settings', label: 'Portal Settings', icon: Settings },
-    ...(session?.isSuperAdmin ? [{ to: '/admin/backups', label: 'Backups', icon: DatabaseBackup }] : []),
     { to: '/admin/locked', label: 'Locked Accounts', icon: Lock },
     { to: '/admin/logs', label: 'Audit Logs', icon: History },
     { to: '/profile', label: 'My Profile & PIN', icon: User },
+    ...(session?.isSuperAdmin ? [{ to: '/admin/backups', label: 'Backups', icon: DatabaseBackup }] : []),
   ];
 
   const teacherNav: NavItem[] = [
