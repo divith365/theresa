@@ -27,10 +27,10 @@ export function ExcelTransferSteps({
           <p className="text-sm font-semibold text-slate-900">1. {downloadLabel}</p>
           <p className="text-xs text-slate-600">{downloadHint}</p>
         </div>
-        <Button type="button" variant="outline" size="sm" aria-label={downloadLabel} title={downloadLabel}
-          className="h-10 w-10 shrink-0 gap-0 px-0" onClick={onDownload}
+        <Button type="button" variant="primary" size="sm" aria-label={downloadLabel} title={downloadLabel}
+          className="h-11 w-11 shrink-0 gap-0 px-0" onClick={onDownload}
           loading={downloading} disabled={downloadDisabled || uploading}
-          leftIcon={<Download aria-hidden="true" className="h-4 w-4" />} />
+          leftIcon={<Download aria-hidden="true" className="h-6 w-6" />} />
       </div>
     </div>
 
