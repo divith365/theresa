@@ -1,5 +1,5 @@
 import * as mock from '../mock/store';
-import type { BackupOverview, RestorePreviewRequest } from '../../shared/backups';
+import type { BackupOverview } from '../../shared/backups';
 import type { MarksImportMode } from '../../shared/semesterTemplates';
 import type { StudentSort, TeacherSort } from '../../shared/rosterSort';
 import type { FeeAccount, PassbookEntry, PassbookPosting, PassbookReportScope, PassbookStudent, StudentPassbook } from '../../shared/feePassbook';
@@ -174,9 +174,9 @@ export const api = {
     http<{ deleted: true }>(`/api/v1/superadmin/backups/${encodeURIComponent(id)}/delete`, {
       method: 'POST', body: JSON.stringify({ confirmation }),
     }),
-  restoreBackupPreview: (id: string, input: RestorePreviewRequest) =>
-    http<{ queued: true }>(`/api/v1/superadmin/backups/${encodeURIComponent(id)}/restore-preview`, {
-      method: 'POST', body: JSON.stringify(input),
+  restoreProductionBackup: (id: string, confirmation: string) =>
+    http<{ queued: true }>(`/api/v1/superadmin/backups/${encodeURIComponent(id)}/restore`, {
+      method: 'POST', body: JSON.stringify({ confirmation }),
     }),
   getRosterAccounts: (userType: RosterUserType, inactive: boolean, q: string, page: number, semester?: number, allMatching = false) => {
     if (USE_MOCK) return runMock(() => mock.apiGetRosterAccounts(userType, inactive, q, page, semester, allMatching));

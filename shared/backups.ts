@@ -23,14 +23,8 @@ export interface BackupOverview {
 }
 
 export const BACKUP_WORKFLOW_URL = 'https://github.com/divith365/theresa/actions/workflows/theresa-backup.yml';
-export const RESTORE_WORKFLOW_URL = 'https://github.com/divith365/theresa/actions/workflows/theresa-restore-preview.yml';
+export const RESTORE_WORKFLOW_URL = 'https://github.com/divith365/theresa/actions/workflows/theresa-restore-live.yml';
 export const DELETE_BACKUP_CONFIRMATION = 'DELETE BACKUP OK';
-export const RESTORE_BACKUP_CONFIRMATION = 'RESTORE BACKUP OK';
+export const RESTORE_BACKUP_CONFIRMATION = 'RESTORE LIVE BACKUP OK';
 export const BACKUP_ID_PATTERN = /^\d{8}T\d{6}Z-[a-f0-9]{8}$/;
-export const RECOVERY_RESOURCE_PATTERN = /^theresa-restore-[a-z0-9](?:[a-z0-9-]{0,39}[a-z0-9])?$/;
-
-export interface RestorePreviewRequest {
-  confirmation: string;
-  database: string;
-  bucket: string;
-}
+export const PRODUCTION_RESTORE_LOCK_KEY = 'operations/production-restore.lock';

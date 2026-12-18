@@ -1,4 +1,4 @@
-"""Back up Theresa D1 and R2. Restore only to empty, separate recovery resources."""
+"""Back up Theresa D1 and R2 and restore a confirmed production snapshot."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import time
 from uuid import uuid4
 
 
@@ -21,6 +22,8 @@ LIVE_BUCKET = "theresa-nursing-attachments"
 BACKUP_BUCKET = "theresa-nursing-backups"
 SNAPSHOTS = "snapshots/"
 OBJECTS = "objects/"
+RESTORE_LOCK = "operations/production-restore.lock"
+LIVE_RESTORE_CONFIRMATION = "RESTORE LIVE BACKUP OK"
 RUN_ID = re.compile(r"\d{8}T\d{6}Z-[a-f0-9]{8}")
 RESTORE_NAME = re.compile(r"theresa-restore-[a-z0-9](?:[a-z0-9-]{0,39}[a-z0-9])?")
 
@@ -172,6 +175,7 @@ def backup(directory):
     # This is the completion marker. Nothing in an unfinished folder is restorable.
     upload(manifest_path, prefix + "manifest.json", "application/json", {"attachment-count": str(len(attachments))})
     print(f"Backup {backup_id} complete. Verified {len(attachments)} referenced attachment(s).")
+    return backup_id
 
 
 def check():
@@ -185,19 +189,9 @@ def check():
     print("A completed Theresa backup was found in the last 23 hours.")
 
 
-def restore(directory, args):
-    backup_id, target_db, target_bucket = args.backup_id, args.database, args.bucket
-    if not RUN_ID.fullmatch(backup_id) or not all(RESTORE_NAME.fullmatch(name) for name in (target_db, target_bucket)):
-        raise BackupError("Use a valid backup ID and separate theresa-restore-* target names.")
-    if args.confirm_database != target_db:
-        raise BackupError("Repeat the recovery database name with --confirm-database.")
-    if list_objects(target_bucket):
-        raise BackupError("The recovery bucket must be empty.")
-    schema = json.loads(wrangler("Recovery database check", "execute", target_db, "--remote", "--json",
-        "--command", "SELECT name FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'"))
-    if len(schema) != 1 or not schema[0].get("success") or schema[0].get("results") != []:
-        raise BackupError("The recovery database must be empty.")
-
+def verified_snapshot(directory, backup_id):
+    if not RUN_ID.fullmatch(backup_id):
+        raise BackupError("Choose a valid backup ID.")
     prefix = f"{SNAPSHOTS}{backup_id}/"
     manifest_file = directory / "manifest.json"
     r2("get-object", "--bucket", BACKUP_BUCKET, "--key", prefix + "manifest.json", manifest_file)
@@ -223,17 +217,98 @@ def restore(directory, args):
         saved = archived.get(expected_key, {})
         if (item["archive_key"], saved.get("ETag"), saved.get("Size")) != (expected_key, item["archive_etag"], item["bytes"]):
             raise BackupError("The backup is missing a verified attachment.")
+    return sql_path, attachments
 
-    def recover(item):
-        copy_object(BACKUP_BUCKET, item["archive_key"], target_bucket, item["source_key"], item["archive_etag"], directory)
-        head = r2("head-object", "--bucket", target_bucket, "--key", item["source_key"])
-        if head["ContentLength"] != item["bytes"]:
-            raise BackupError("A recovered attachment failed its size check.")
 
+def recover_attachment(item, target_bucket, directory):
+    copy_object(BACKUP_BUCKET, item["archive_key"], target_bucket, item["source_key"], item["archive_etag"], directory)
+    head = r2("head-object", "--bucket", target_bucket, "--key", item["source_key"])
+    if head["ContentLength"] != item["bytes"]:
+        raise BackupError("A recovered attachment failed its size check.")
+
+
+def restore(directory, args):
+    backup_id, target_db, target_bucket = args.backup_id, args.database, args.bucket
+    if not all(RESTORE_NAME.fullmatch(name) for name in (target_db, target_bucket)):
+        raise BackupError("Use separate theresa-restore-* target names.")
+    if args.confirm_database != target_db:
+        raise BackupError("Repeat the recovery database name with --confirm-database.")
+    if list_objects(target_bucket):
+        raise BackupError("The recovery bucket must be empty.")
+    schema = json.loads(wrangler("Recovery database check", "execute", target_db, "--remote", "--json",
+        "--command", "SELECT name FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'"))
+    if len(schema) != 1 or not schema[0].get("success") or schema[0].get("results") != []:
+        raise BackupError("The recovery database must be empty.")
+
+    sql_path, attachments = verified_snapshot(directory, backup_id)
     with ThreadPoolExecutor(max_workers=6) as workers:
-        list(workers.map(recover, attachments))
+        list(workers.map(lambda item: recover_attachment(item, target_bucket, directory), attachments))
     wrangler("Recovery database import", "execute", target_db, "--remote", "--file", sql_path, "--yes")
     print(f"Restored {backup_id} to {target_db} and {target_bucket}. Production bindings have not been changed.")
+
+
+def restore_production(directory, args):
+    from theresa_restore_sql import MARKER, build_replacement
+
+    if args.confirmation != LIVE_RESTORE_CONFIRMATION:
+        raise BackupError(f"Type {LIVE_RESTORE_CONFIRMATION} to restore production.")
+    backup_id = args.backup_id
+    _, attachments = verified_snapshot(directory, backup_id)
+    lock_file = directory / "restore-lock.json"
+    lock_file.write_text(json.dumps({"backup_id": backup_id, "run_id": os.environ.get("GITHUB_RUN_ID")}), encoding="utf-8")
+    # A conditional write prevents two restore operators from running at once.
+    upload(lock_file, RESTORE_LOCK, "application/json")
+    safe_to_unlock = True
+    try:
+        print("Portal maintenance started. Waiting for in-flight requests to finish.", flush=True)
+        time.sleep(45)
+        live = list_objects(LIVE_BUCKET)
+        missing = []
+        for item in attachments:
+            existing = live.get(item["source_key"])
+            if existing is None:
+                missing.append(item)
+            elif existing["Size"] != item["bytes"] or existing["ETag"] not in (item["source_etag"], item["archive_etag"]):
+                raise BackupError("An existing live attachment conflicts with the snapshot. Production data was not replaced.")
+
+        safety = directory / "safety"
+        safety.mkdir()
+        safety_id = backup(safety)
+        replacement = directory / "replace-data.sql"
+        try:
+            build_replacement(directory / "inspect.sqlite", safety / "inspect.sqlite", replacement, backup_id, safety_id)
+        except ValueError as error:
+            raise BackupError(str(error)) from None
+
+        # Restore missing objects before the database references them. Never
+        # overwrite existing objects or delete uploads created after the snapshot.
+        with ThreadPoolExecutor(max_workers=6) as workers:
+            list(workers.map(lambda item: recover_attachment(item, LIVE_BUCKET, directory), missing))
+        bookmark = json.loads(wrangler("Pre-restore bookmark", "time-travel", "info", DATABASE, "--json")).get("bookmark")
+        if not isinstance(bookmark, str) or not re.fullmatch(r"[a-f0-9-]{20,200}", bookmark):
+            raise BackupError("Could not confirm a pre-restore D1 bookmark. Production data was not replaced.")
+        print(f"Safety backup: {safety_id}. Pre-restore bookmark: {bookmark}", flush=True)
+        safe_to_unlock = False
+        try:
+            # Submit one D1 import. The file replaces rows and restores triggers;
+            # it does not drop the live tables or split the change into separate imports.
+            wrangler("Production D1 restore", "execute", DATABASE, "--remote", "--file", replacement, "--yes")
+            result = json.loads(wrangler("Restore verification", "execute", DATABASE, "--remote", "--json",
+                "--command", f"SELECT value FROM app_settings WHERE key = '{MARKER}'"))
+            if not result[0].get("success") or result[0].get("results") != [{"value": backup_id}]:
+                raise BackupError("Production did not confirm the selected restore.")
+            safe_to_unlock = True
+        except (BackupError, ValueError, KeyError, TypeError, IndexError):
+            try:
+                wrangler("D1 rollback", "time-travel", "restore", DATABASE, "--bookmark", bookmark, "--force")
+            except BackupError:
+                raise BackupError(f"Restore could not be verified and rollback is unconfirmed. Maintenance remains enabled. Safety backup: {safety_id}.") from None
+            safe_to_unlock = True
+            raise BackupError(f"Restore failed. D1 was reverted to its pre-restore state. Safety backup: {safety_id}.") from None
+        print(f"Restored {backup_id} to {DATABASE} and {LIVE_BUCKET}. Recovered {len(missing)} missing attachment(s).")
+    finally:
+        if safe_to_unlock:
+            r2("delete-object", "--bucket", BACKUP_BUCKET, "--key", RESTORE_LOCK)
 
 
 def main():
@@ -244,6 +319,9 @@ def main():
     recovery = sub.add_parser("restore")
     for name in ("backup-id", "database", "bucket", "confirm-database"):
         recovery.add_argument("--" + name, required=True)
+    production = sub.add_parser("restore-production")
+    production.add_argument("--backup-id", required=True)
+    production.add_argument("--confirmation", required=True)
     args = parser.parse_args()
     required = ["CLOUDFLARE_ACCOUNT_ID", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
     if args.action != "check":
@@ -260,6 +338,8 @@ def main():
         directory = Path(temporary)
         if args.action == "backup":
             backup(directory)
+        elif args.action == "restore-production":
+            restore_production(directory, args)
         else:
             restore(directory, args)
 

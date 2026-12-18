@@ -3,7 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { CloudUpload, ExternalLink, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { Navigate } from 'react-router-dom';
 import {
-  BACKUP_WORKFLOW_URL, DELETE_BACKUP_CONFIRMATION, RECOVERY_RESOURCE_PATTERN,
+  BACKUP_WORKFLOW_URL, DELETE_BACKUP_CONFIRMATION,
   RESTORE_BACKUP_CONFIRMATION, RESTORE_WORKFLOW_URL, type BackupRun, type BackupSnapshot,
 } from '../../../shared/backups';
 import { api } from '../../api/client';
@@ -37,8 +37,6 @@ export function AdminBackupsPage() {
   const [error, setError] = useState('');
   const [selection, setSelection] = useState<{ snapshot: BackupSnapshot; action: 'delete' | 'restore' } | null>(null);
   const [confirmation, setConfirmation] = useState('');
-  const [recoveryDatabase, setRecoveryDatabase] = useState('');
-  const [recoveryBucket, setRecoveryBucket] = useState('');
   const [actionError, setActionError] = useState('');
   const query = useQuery({
     queryKey: ['superadmin', 'backups'],
@@ -73,16 +71,14 @@ export function AdminBackupsPage() {
   const operate = useMutation({
     mutationFn: async (selected: NonNullable<typeof selection>) => {
       if (selected.action === 'delete') await api.deleteBackup(selected.snapshot.id, confirmation);
-      else await api.restoreBackupPreview(selected.snapshot.id, {
-        confirmation, database: recoveryDatabase.trim(), bucket: recoveryBucket.trim(),
-      });
+      else await api.restoreProductionBackup(selected.snapshot.id, confirmation);
       return selected.action;
     },
     onMutate: () => setActionError(''),
     onSuccess: (action) => {
       if (action === 'restore') setRestoreRequestedAt(Date.now());
       setSelection(null);
-      showToast(action === 'delete' ? 'Backup snapshot deleted.' : 'Restore preview queued.');
+      showToast(action === 'delete' ? 'Backup snapshot deleted.' : 'Production restore queued.');
       void query.refetch();
     },
     onError: (cause) => {
@@ -92,8 +88,6 @@ export function AdminBackupsPage() {
   });
   function selectAction(snapshot: BackupSnapshot, action: 'delete' | 'restore') {
     setConfirmation('');
-    setRecoveryDatabase('');
-    setRecoveryBucket('');
     setActionError('');
     setSelection({ snapshot, action });
   }
@@ -104,7 +98,6 @@ export function AdminBackupsPage() {
     : data?.workflowAccess === 'unavailable' ? 'Workflow status is unavailable right now.' : null;
   const deleting = selection?.action === 'delete';
   const requiredPhrase = deleting ? DELETE_BACKUP_CONFIRMATION : RESTORE_BACKUP_CONFIRMATION;
-  const targetsValid = RECOVERY_RESOURCE_PATTERN.test(recoveryDatabase.trim()) && RECOVERY_RESOURCE_PATTERN.test(recoveryBucket.trim());
 
   return (
     <AppShell title="Backups" showBack backTo="/admin" headerRight={
@@ -114,7 +107,8 @@ export function AdminBackupsPage() {
     }>
       <div className="space-y-4">
         {query.isPending && <LoadingSkeleton />}
-        {query.isError && <ErrorBanner message="Could not load backup information." onRetry={() => void query.refetch()} />}
+        {query.isError && <ErrorBanner message={query.error instanceof Error ? query.error.message : 'Could not load backup information.'}
+          onRetry={() => void query.refetch()} />}
         {data && <>
           <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -152,7 +146,7 @@ export function AdminBackupsPage() {
           </section>
           {(restoreRun || pendingRestore) && <section className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4">
             <div className="flex items-center gap-2">
-              <h2 className="font-semibold text-slate-900">Restore preview</h2>
+              <h2 className="font-semibold text-slate-900">Production restore</h2>
               {pendingRestore ? <Badge tone="amber">Queued</Badge> : restoreRun && <RunStatus run={restoreRun} />}
             </div>
             <a href={restoreRun && !pendingRestore ? `https://github.com/divith365/theresa/actions/runs/${restoreRun.id}` : RESTORE_WORKFLOW_URL}
@@ -176,9 +170,9 @@ export function AdminBackupsPage() {
                       {snapshot.attachmentCount !== null && ` · ${snapshot.attachmentCount} attachments`}
                     </p>
                     <Button type="button" size="sm" variant="outline"
-                      disabled={data.workflowAccess !== 'ready' || data.restoreRunning || pendingRestore || snapshot.databaseBytes === null}
+                      disabled={data.workflowAccess !== 'ready' || data.backupRunning || data.restoreRunning || pendingRestore || snapshot.databaseBytes === null}
                       leftIcon={<RotateCcw aria-hidden="true" className="size-3.5" />}
-                      onClick={() => selectAction(snapshot, 'restore')}>Restore Preview</Button>
+                      onClick={() => selectAction(snapshot, 'restore')}>Restore</Button>
                     <Button type="button" size="sm" variant="outline" aria-label={`Delete backup ${snapshot.id}`}
                       title="Delete backup" disabled={data.restoreRunning || pendingRestore}
                       leftIcon={<Trash2 aria-hidden="true" className="size-3.5 text-rose-700" />}
@@ -190,28 +184,21 @@ export function AdminBackupsPage() {
         </>}
       </div>
       <Modal open={Boolean(selection)} onClose={() => { if (!operate.isPending) setSelection(null); }}
-        title={deleting ? 'Delete backup' : 'Restore preview'} subtitle={selection?.snapshot.id}>
+        title={deleting ? 'Delete backup' : 'Restore live portal'} subtitle={selection?.snapshot.id}>
         {selection && <form className="space-y-3" onSubmit={(event) => {
           event.preventDefault();
-          if (confirmation === requiredPhrase && (deleting || targetsValid) && !operate.isPending) operate.mutate(selection);
+          if (confirmation === requiredPhrase && !operate.isPending) operate.mutate(selection);
         }}>
           <p className="text-sm text-slate-700">{deleting
             ? 'This permanently removes the selected snapshot. Attachment copies shared by other backups stay in storage.'
-            : 'Restore this backup into a new, empty D1 database and R2 bucket. Both recovery names must start with theresa-restore-.'}</p>
-          {!deleting && <>
-            <Input label="Recovery D1 database" value={recoveryDatabase} onChange={(event) => setRecoveryDatabase(event.target.value)}
-              placeholder="theresa-restore-drill" autoCapitalize="none" spellCheck={false} required />
-            <Input label="Recovery R2 bucket" value={recoveryBucket} onChange={(event) => setRecoveryBucket(event.target.value)}
-              placeholder="theresa-restore-drill" autoCapitalize="none" spellCheck={false} required />
-          </>}
+            : 'Restore this backup to the live Theresa portal. Payments, marks, and other changes made after this snapshot will be rolled back. The portal will pause during the restore, and everyone will need to sign in again.'}</p>
           <Input label={`Type ${requiredPhrase}`} value={confirmation} onChange={(event) => setConfirmation(event.target.value)}
             autoComplete="off" spellCheck={false} required />
           {actionError && <p role="alert" className="text-sm text-rose-700">{actionError}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" disabled={operate.isPending} onClick={() => setSelection(null)}>Cancel</Button>
-            <Button type="submit" variant={deleting ? 'danger' : 'primary'} loading={operate.isPending}
-              disabled={confirmation !== requiredPhrase || (!deleting && !targetsValid)}>
-              {deleting ? 'Delete Backup' : 'Restore Preview'}
+            <Button type="submit" variant="danger" loading={operate.isPending} disabled={confirmation !== requiredPhrase}>
+              {deleting ? 'Delete Backup' : 'Restore Live Backup'}
             </Button>
           </div>
         </form>}

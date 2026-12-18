@@ -1,11 +1,11 @@
 import type { BackupOverview, BackupRun, BackupSnapshot } from '../../shared/backups';
-import { BACKUP_ID_PATTERN, DELETE_BACKUP_CONFIRMATION, RECOVERY_RESOURCE_PATTERN, RESTORE_BACKUP_CONFIRMATION } from '../../shared/backups';
+import { BACKUP_ID_PATTERN, DELETE_BACKUP_CONFIRMATION, RESTORE_BACKUP_CONFIRMATION } from '../../shared/backups';
 import { json, readJson, recordAdminAction, requireAuth } from '../helpers';
 import { type Env, HttpError } from '../types';
 
 const apiRoot = 'https://api.github.com/repos/divith365/theresa/actions/workflows';
 const backupWorkflow = '/theresa-backup.yml';
-const restoreWorkflow = '/theresa-restore-preview.yml';
+const restoreWorkflow = '/theresa-restore-live.yml';
 const responseHeaders = { 'Cache-Control': 'no-store' };
 const manifestKey = /^snapshots\/(\d{8}T\d{6}Z-[0-9a-f]{8})\/manifest\.json$/;
 const requestSetting = 'superadmin_backup_last_dispatch';
@@ -79,7 +79,7 @@ async function reserveWorkflowRequest(env: Env, actorId: string, setting: string
 }
 
 export async function handleBackupRoutes(path: string, method: string, request: Request, env: Env) {
-  const backupAction = path.match(/^\/api\/v1\/superadmin\/backups\/([^/]+)\/(delete|restore-preview)$/);
+  const backupAction = path.match(/^\/api\/v1\/superadmin\/backups\/([^/]+)\/(delete|restore)$/);
   if (path !== '/api/v1/superadmin/backups' && !backupAction) return null;
   if (method !== 'POST' && (backupAction || method !== 'GET')) return null;
   const actor = await requireAuth(request, env, ['ADMIN']);
@@ -112,7 +112,7 @@ export async function handleBackupRoutes(path: string, method: string, request: 
   if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) {
     throw new HttpError(415, 'A JSON request is required.');
   }
-  const body = await readJson<{ confirmation?: unknown; database?: unknown; bucket?: unknown } | null>(request);
+  const body = await readJson<{ confirmation?: unknown } | null>(request);
   if (backupAction) {
     const [, id, action] = backupAction;
     if (!BACKUP_ID_PATTERN.test(id)) throw new HttpError(400, 'Choose a valid backup.');
@@ -132,8 +132,8 @@ export async function handleBackupRoutes(path: string, method: string, request: 
         } catch {
           throw new HttpError(502, 'Could not check for an active restore. Try deleting again shortly.');
         }
-        if (restores.some((run) => run.status !== 'completed' && run.display_title === `Restore preview ${id}`)) {
-          throw new HttpError(409, 'Wait for this backup’s restore preview to finish before deleting it.');
+        if (restores.some((run) => run.status !== 'completed' && run.display_title === `Restore production ${id}`)) {
+          throw new HttpError(409, 'Wait for this backup’s restore to finish before deleting it.');
         }
       }
       await recordAdminAction(env.DB, actor.id, 'BACKUP_DELETE_REQUESTED', null, id);
@@ -145,13 +145,7 @@ export async function handleBackupRoutes(path: string, method: string, request: 
       return json({ deleted: true }, 200, responseHeaders);
     }
 
-    const database = body?.database;
-    const bucket = body?.bucket;
-    if (typeof database !== 'string' || typeof bucket !== 'string' ||
-        !RECOVERY_RESOURCE_PATTERN.test(database) || !RECOVERY_RESOURCE_PATTERN.test(bucket)) {
-      throw new HttpError(400, 'Enter recovery database and bucket names that start with theresa-restore-.');
-    }
-    if (!token) throw new HttpError(503, 'Restore Preview is not configured in this environment.');
+    if (!token) throw new HttpError(503, 'Restore Backup is not configured in this environment.');
     if (!await storage.head(prefix + 'database.sql.gz')) throw new HttpError(409, 'This backup is missing its database snapshot.');
     let restores: GitHubRun[];
     try {
@@ -159,18 +153,18 @@ export async function handleBackupRoutes(path: string, method: string, request: 
     } catch {
       throw new HttpError(502, 'Could not check the restore workflow. Try again shortly.');
     }
-    if (restores.some((run) => run.status !== 'completed')) throw new HttpError(409, 'A restore preview is already queued or running.');
+    if (restores.some((run) => run.status !== 'completed')) throw new HttpError(409, 'A production restore is already queued or running.');
     await reserveWorkflowRequest(env, actor.id, 'superadmin_restore_last_dispatch');
     try {
       const dispatched = await workflowRequest(token, restoreWorkflow + '/dispatches', {
         method: 'POST',
-        body: JSON.stringify({ ref: 'main', inputs: { backup_id: id, database, bucket, confirmation } }),
+        body: JSON.stringify({ ref: 'main', inputs: { backup_id: id, confirmation } }),
       });
       if (!dispatched.ok) throw new Error('Restore dispatch rejected.');
     } catch {
       throw new HttpError(502, 'GitHub did not confirm the restore request. Check the workflow before trying again.');
     }
-    await recordAdminAction(env.DB, actor.id, 'BACKUP_RESTORE_PREVIEW_REQUESTED', null, id, { database, bucket }).catch(() => {});
+    await recordAdminAction(env.DB, actor.id, 'BACKUP_PRODUCTION_RESTORE_REQUESTED', null, id).catch(() => {});
     return json({ queued: true }, 202, responseHeaders);
   }
 

@@ -14,6 +14,17 @@ import { handlePushRoutes } from './routes/push';
 import { handleStudentRoutes } from './routes/students';
 import { ensureSeeded } from './seed';
 import { type Env, HttpError, type WaitUntilContext } from './types';
+import { PRODUCTION_RESTORE_LOCK_KEY } from '../shared/backups';
+
+// The lock lives outside D1 so replacing D1 cannot reopen the portal early.
+// Each restore waits longer than this cache and drains in-flight requests.
+let restoreCheck: { bucket: R2Bucket; until: number; pending: Promise<boolean> } | undefined;
+function isProductionRestoreLocked(bucket: R2Bucket) {
+  if (restoreCheck?.bucket !== bucket || restoreCheck.until <= Date.now()) {
+    restoreCheck = { bucket, until: Date.now() + 2000, pending: bucket.head(PRODUCTION_RESTORE_LOCK_KEY).then(Boolean) };
+  }
+  return restoreCheck.pending;
+}
 
 export async function handleApiRequest(
   request: Request,
@@ -52,6 +63,10 @@ export async function handleApiRequest(
   };
 
   try {
+    if (env.BACKUPS && await isProductionRestoreLocked(env.BACKUPS).catch(() => true)) {
+      return timed(json({ error: 'The portal is temporarily unavailable for backup maintenance. Please try again shortly.' },
+        503, { 'Cache-Control': 'no-store', 'Retry-After': '30' }));
+    }
     try {
       await ensureSeeded(env);
     } finally {

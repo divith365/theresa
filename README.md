@@ -37,11 +37,25 @@ token scoped to `divith365/theresa` with repository **Actions: Read and write** 
 This is separate from the Cloudflare credentials held in GitHub Actions. If the Pages secret
 is absent, Super Admin can still view R2 backup history and start the workflow from GitHub.
 
-To use **Restore Preview**, create an empty recovery database and bucket with `theresa-restore-`
-names. Add `THERESA_RESTORE_R2_ACCESS_KEY_ID` and `THERESA_RESTORE_R2_SECRET_ACCESS_KEY` in GitHub
-Actions secrets, from an object read/write token scoped to the backup bucket and recovery bucket.
-Select a backup in the portal, enter the two resource names, and type `RESTORE BACKUP OK`. The
-restore workflow checks that both resources are empty and leaves the production bindings alone.
+To restore production, open **Backups → Restore** on the selected snapshot and type
+`RESTORE LIVE BACKUP OK`. The **Theresa production restore** workflow uses the same GitHub
+secrets as the nightly backup. It restores to `theresa-nursing-db` and
+`theresa-nursing-attachments` directly. Review the snapshot date first: newer changes to
+payments, accounts, marks, and other database records will be rolled back.
+
+The workflow verifies the selected snapshot, pauses the portal, creates a pre-restore safety
+backup, and validates the complete row replacement against a local copy of the current
+database. Production receives one D1 import. Missing referenced attachments are restored before
+the import; existing attachments are checked and newer files are left in R2. If a live key
+holds a conflicting version, the workflow stops. It also stops if the backup schema or D1
+migration history differs from production.
+
+After a successful restore, everyone must sign in again. The workflow prints the safety backup
+ID and pre-restore D1 Time Travel bookmark. If the import cannot be verified, the workflow
+attempts a Time Travel rollback. If rollback cannot be confirmed, the portal stays paused.
+An operator should inspect D1 and confirm recovery before removing
+`operations/production-restore.lock` from the private backup bucket. Do not clear that lock
+while a restore is running.
 
 **Delete** requires typing `DELETE BACKUP OK`. It removes the selected manifest and SQL dump
 without deleting the shared attachment copies. Restore and deletion requests are recorded in
@@ -70,7 +84,7 @@ attachments referenced by that snapshot. It reuses attachment versions already u
 Inline proofs and profile photos are included in the D1 dump. The manifest is published last. A
 snapshot without a manifest is incomplete. The job writes no backup data to GitHub artifacts.
 
-### Restore into disposable recovery resources
+### Optional recovery drill into disposable resources
 
 1. Create a **new empty D1 database** and a **new empty R2 bucket** in the same account. Both names
    must start with `theresa-restore-`. Leave their production counterparts connected to the live portal.
