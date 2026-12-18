@@ -7,9 +7,11 @@ import {
 } from '../../../shared/feePassbook';
 import { useToast } from '../../context/ToastContext';
 import { formatDateDMY, formatINR, getISTDateKey } from '../../utils/date';
-import { downloadFeePassbookPdf } from '../../utils/feePassbookPdf';
+import { downloadFeePassbookPdf, type PassbookPdfOptions } from '../../utils/feePassbookPdf';
 import { downloadOfficialFeeReceipt, downloadOfficialReceiptWithProof } from '../../utils/officialFeeReceipt';
 import { Button } from '../ui/Button';
+import { Input, Select } from '../ui/Input';
+import { Modal } from '../ui/Modal';
 
 export function passbookBalanceLabel(paise: number) {
   if (!paise) return 'Settled';
@@ -23,15 +25,29 @@ export function FeePassbook({ entries, student, admin = false }: {
 }) {
   const [account, setAccount] = useState<FeeAccount | 'ALL'>('ALL');
   const [downloading, setDownloading] = useState<'pdf' | 'excel' | null>(null);
+  const [downloadOpen, setDownloadOpen] = useState(false);
+  const [downloadKind, setDownloadKind] = useState<PassbookPdfOptions['kind']>('summary');
+  const [datePreset, setDatePreset] = useState('month');
+  const today = getISTDateKey(new Date().toISOString());
+  const [customFrom, setCustomFrom] = useState(`${today.slice(0, 7)}-01`);
+  const [customTo, setCustomTo] = useState(today);
   const { showToast } = useToast();
   const accounts = account === 'ALL' ? FEE_ACCOUNTS : [account];
   const selectedRows = accounts.flatMap((value) => passbookRows(entries, value))
     .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-  async function exportPassbook(format: 'pdf' | 'excel') {
+  const [year, month] = today.split('-').map(Number);
+  const rangeFrom = datePreset === 'custom' ? customFrom : datePreset === 'quarter'
+    ? new Date(Date.UTC(year, month - 3, 1)).toISOString().slice(0, 10)
+    : `${today.slice(0, 7)}-01`;
+  const rangeTo = datePreset === 'custom' ? customTo : today;
+  const invalidRange = !rangeFrom || !rangeTo || rangeFrom > rangeTo || rangeTo > today;
+
+  async function exportPassbook(format: 'pdf' | 'excel', options?: PassbookPdfOptions) {
     setDownloading(format);
     try {
       if (format === 'pdf') {
-        await downloadFeePassbookPdf({ entries, student });
+        await downloadFeePassbookPdf({ entries, student }, options);
+        setDownloadOpen(false);
         await api.logPdfDownload({ document: 'STUDENT_PASSBOOK', studentId: student.id, semester: student.semester }).catch(() => undefined);
       }
       else if (admin) {
@@ -56,13 +72,47 @@ export function FeePassbook({ entries, student, admin = false }: {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" loading={downloading === 'pdf'} disabled={downloading !== null}
-            leftIcon={<Download className="h-4 w-4" />} onClick={() => void exportPassbook('pdf')}>
+            leftIcon={<Download className="h-4 w-4" />} onClick={() => { setDownloadKind('summary'); setDownloadOpen(true); }}>
             <span className="sm:hidden">Passbook</span><span className="hidden sm:inline">Download Passbook PDF</span>
           </Button>
           {admin && <Button size="sm" variant="outline" loading={downloading === 'excel'} disabled={downloading !== null}
             onClick={() => void exportPassbook('excel')}>Download Passbook Excel</Button>}
         </div>
       </div>
+      <Modal open={downloadOpen} onClose={() => { if (!downloading) setDownloadOpen(false); }} title="Download Passbook" maxWidthClass="max-w-sm">
+        <form className="space-y-3" onSubmit={(event) => {
+          event.preventDefault();
+          if (downloading || (downloadKind === 'range' && invalidRange)) return;
+          const options: PassbookPdfOptions = downloadKind === 'range'
+            ? { kind: 'range', from: rangeFrom, to: rangeTo }
+            : { kind: downloadKind };
+          void exportPassbook('pdf', options);
+        }}>
+          <Select label="PDF type" value={downloadKind} disabled={Boolean(downloading)}
+            onChange={(event) => setDownloadKind(event.target.value as PassbookPdfOptions['kind'])}>
+            <option value="summary">Balance Summary</option>
+            <option value="range">Transactions by Date</option>
+            <option value="full">Full History</option>
+          </Select>
+          {downloadKind === 'range' && <>
+            <Select label="Date range" value={datePreset} disabled={Boolean(downloading)} onChange={(event) => setDatePreset(event.target.value)}>
+              <option value="month">This Month</option>
+              <option value="quarter">Last 3 Months</option>
+              <option value="custom">Custom Range</option>
+            </Select>
+            {datePreset === 'custom' ? (
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Input label="From" type="date" value={customFrom} max={customTo || today}
+                  onChange={(event) => setCustomFrom(event.target.value)} required />
+                <Input label="To" type="date" value={customTo} min={customFrom || undefined} max={today}
+                  onChange={(event) => setCustomTo(event.target.value)} required />
+              </div>
+            ) : <p className="text-xs text-slate-600">{formatDateDMY(rangeFrom)} to {formatDateDMY(rangeTo)}</p>}
+          </>}
+          <Button type="submit" fullWidth loading={downloading === 'pdf'}
+            disabled={downloadKind === 'range' && invalidRange}>Download PDF</Button>
+        </form>
+      </Modal>
       <div className="grid gap-2 sm:grid-cols-3">
         {FEE_ACCOUNTS.map((value) => {
           const balance = passbookBalance(entries, value);

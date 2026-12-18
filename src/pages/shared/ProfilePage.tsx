@@ -267,7 +267,7 @@ export function ProfilePage() {
               />
             ) : studentQuery.data ? (
               <>
-                <div className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-5">
+                <div className="rounded-2xl border border-teal-100 bg-gradient-to-br from-teal-50 via-white to-sky-50 p-3 shadow-sm sm:p-5">
                   <div className="flex items-start gap-3 sm:gap-4">
                   <ProfilePhotoUpload kind="student" id={studentQuery.data.id} name={studentQuery.data.name}
                     photoUrl={studentQuery.data.photoUrl}
@@ -281,30 +281,32 @@ export function ProfilePage() {
                     <p className="text-xs font-semibold text-teal-700 tabular-nums sm:text-sm">Roll Number: {studentQuery.data.rollNumber}</p>
                     <p className="mt-0.5 text-xs text-slate-500">{studentQuery.data.program} · Year {studentQuery.data.year}</p>
 
-                  <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-slate-100 pt-2 text-xs sm:gap-3 sm:text-sm">
+                    <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-teal-100 pt-2 text-xs sm:gap-3 sm:text-sm">
                     <div>
-                      <dt className="text-[11px] leading-tight text-slate-500 sm:text-xs">Student Phone</dt>
-                      <dd className="mt-0.5 flex items-center gap-1 font-semibold text-slate-900 tabular-nums">
-                        <Phone className="h-3.5 w-3.5 text-slate-400" />
+                      <dt className="text-[11px] font-medium leading-tight text-teal-800 sm:text-xs">Student Phone</dt>
+                      <dd className="mt-0.5">
+                        <a href={`tel:${studentQuery.data.phone.replace(/[^\d+]/g, '')}`} className="inline-flex items-center gap-1 font-semibold text-teal-800 tabular-nums hover:text-teal-950">
+                        <Phone className="h-3.5 w-3.5 text-teal-600" />
                         {formatPhoneDisplay(studentQuery.data.phone)}
+                        </a>
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[11px] leading-tight text-slate-500 sm:text-xs">Parent Phone</dt>
+                      <dt className="text-[11px] font-medium leading-tight text-sky-800 sm:text-xs">Parent Phone</dt>
                       <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
                         {studentQuery.data.parentPhone
-                          ? formatPhoneDisplay(studentQuery.data.parentPhone)
+                          ? <a href={`tel:${studentQuery.data.parentPhone.replace(/[^\d+]/g, '')}`} className="inline-flex items-center gap-1 font-semibold text-sky-800 hover:text-sky-950"><Phone className="h-3.5 w-3.5 text-sky-600" />{formatPhoneDisplay(studentQuery.data.parentPhone)}</a>
                           : 'Not provided'}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[11px] leading-tight text-slate-500 sm:text-xs">Reg No.</dt>
+                      <dt className="text-[11px] font-medium leading-tight text-indigo-700 sm:text-xs">Reg No.</dt>
                       <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
                         {studentQuery.data.registrationNumber || 'Not provided'}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[11px] leading-tight text-slate-500 sm:text-xs">Semester</dt>
+                      <dt className="text-[11px] font-medium leading-tight text-indigo-700 sm:text-xs">Semester</dt>
                       <dd className="mt-0.5 font-medium text-slate-800">
                         {studentQuery.data.semester ? `Semester ${studentQuery.data.semester}` : 'Not provided'}
                       </dd>
