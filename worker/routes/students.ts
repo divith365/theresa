@@ -13,6 +13,7 @@ import {
 import { getAppModuleSettings } from '../settings';
 import { type AccountStatus, type Env, HttpError, uid } from '../types';
 import { getStudentFeeSummariesMap } from './fees';
+import { handleStudentBulkUpdate } from './studentBulkUpdate';
 
 const rollOrder = new Intl.Collator(undefined, { numeric: true });
 
@@ -82,6 +83,9 @@ export async function handleStudentRoutes(
   request: Request,
   env: Env
 ): Promise<Response | null> {
+  if (path.startsWith('/api/v1/students/bulk-update/')) {
+    return handleStudentBulkUpdate(path, method, request, env);
+  }
   // Global Search
   if (path === '/api/v1/search' && method === 'GET') {
     const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
@@ -308,6 +312,9 @@ export async function handleStudentRoutes(
     if (!(file instanceof File)) throw new HttpError(400, 'Excel or CSV file is required.');
 
     const parsed = await parseUploadedSpreadsheet(file);
+    if (parsed.headers.some((header) => ['student id', 'status', 'new roll number', 'new student phone', 'new parent phone'].includes(header))) {
+      throw new HttpError(400, 'This is a student export. Use Bulk Update to edit existing students, or download the Add Students template.');
+    }
     if (parsed.templateSemester !== undefined && parsed.templateSemester !== year) {
       throw new HttpError(400, `This template is for Semester ${parsed.templateSemester}. Select that semester before uploading.`);
     }
@@ -441,7 +448,7 @@ export async function handleStudentRoutes(
     if (!body.previewId) throw new HttpError(400, 'previewId is required.');
 
     const stored = await env.DB.prepare(
-      "SELECT payload, expires_at FROM bulk_previews WHERE id = ? AND kind = 'STUDENTS' AND created_by = ?"
+      "SELECT payload, expires_at FROM bulk_previews WHERE id = ? AND kind = 'STUDENTS' AND created_by = ? AND json_extract(payload, '$.workflow') IS NULL"
     )
       .bind(body.previewId, actor.id)
       .first<{ payload: string; expires_at: string }>();

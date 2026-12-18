@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useBlocker } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ArrowUpDown, Download, RotateCcw, Save, Search, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Download, Pencil, RotateCcw, Save, Search, Upload } from 'lucide-react';
+import type { MarksImportMode } from '../../../shared/semesterTemplates';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useExamsAndSubjects, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
@@ -61,7 +62,8 @@ export function MarksPage() {
   // Pending edits map: `${studentId}:${subjectId}` -> raw string in cell
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadMode, setUploadMode] = useState<MarksImportMode | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [pendingExamSwitch, setPendingExamSwitch] = useState<string | null>(null);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
@@ -160,6 +162,8 @@ export function MarksPage() {
 
     return list;
   }, [grid, filterText, sortKey, sortDir]);
+  const hasExportableMarks = sortedAndFilteredRows.some((row) =>
+    Object.values(row.cells).some((cell) => cell.isAbsent || cell.marksObtained !== null));
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -232,40 +236,48 @@ export function MarksPage() {
     <AppShell
       title="Marks Entry"
       subtitle="Enter marks up to each subject’s maximum, or enter AB for absent."
-      headerRight={
-        <div className="flex items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!grid || sortedAndFilteredRows.length === 0}
-            leftIcon={<Download className="h-4 w-4" />}
-            onClick={() => {
-              if (!grid) return;
-              void exportMarksGridToExcel({
-                year,
-                examName: grid.exam.name,
-                maxMarks: grid.exam.maxMarks,
-                subjects: grid.subjects,
-                rows: sortedAndFilteredRows,
-              });
-              showToast(`Exported ${grid.exam.name} marks.`);
-            }}
-          >
-            <span className="hidden sm:inline">Export</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            leftIcon={<Upload className="h-4 w-4" />}
-            onClick={() => setUploadOpen(true)}
-          >
-            <span className="hidden sm:inline">Upload Excel</span>
-            <span className="sm:hidden">Excel</span>
-          </Button>
-        </div>
-      }
     >
       <div className="space-y-4">
+        <div className="flex flex-wrap gap-1.5" aria-label="Marks Excel actions">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!hasExportableMarks || hasUnsavedChanges}
+            loading={exporting}
+            title="Export saved scores for the selected semester and exam"
+            leftIcon={<Download aria-hidden="true" className="h-3.5 w-3.5" />}
+            onClick={async () => {
+              if (!grid || exporting) return;
+              setExporting(true);
+              try {
+                await exportMarksGridToExcel({
+                  year,
+                  examName: grid.exam.name,
+                  maxMarks: grid.exam.maxMarks,
+                  subjects: grid.subjects,
+                  rows: sortedAndFilteredRows,
+                });
+                showToast(`Exported ${grid.exam.name} marks.`);
+              } catch {
+                showToast('Could not export the marks.', 'error');
+              } finally {
+                setExporting(false);
+              }
+            }}
+          >
+            Export
+          </Button>
+          <Button size="sm" variant="outline" disabled={hasUnsavedChanges}
+            title="Download and upload the blank template to enter missing marks"
+            leftIcon={<Upload aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setUploadMode('add')}>
+            Add in Bulk
+          </Button>
+          <Button size="sm" variant="outline" disabled={hasUnsavedChanges}
+            title="Upload an edited marks export to correct saved scores"
+            leftIcon={<Pencil aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setUploadMode('update')}>
+            Bulk Update
+          </Button>
+        </div>
         {/* Selectors + Search */}
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           <select
@@ -482,10 +494,12 @@ export function MarksPage() {
       </div>
 
       <UploadWizardModal
-        open={uploadOpen}
-        onClose={() => setUploadOpen(false)}
+        open={uploadMode !== null}
+        onClose={() => setUploadMode(null)}
         type="MARKS"
         defaultExamId={examId}
+        defaultSemester={year}
+        marksMode={uploadMode ?? 'add'}
       />
 
       {/* Discard Local Edits Confirmation */}

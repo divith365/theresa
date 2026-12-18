@@ -1,6 +1,28 @@
 import { SPREADSHEET_BANNER_ROWS, SPREADSHEET_BRAND, SPREADSHEET_COLLEGE_NAME } from './spreadsheetBranding';
 
-export type SemesterTemplateKind = 'Curriculum' | 'Student Upload' | 'Marks Upload';
+export type SemesterTemplateKind = 'Curriculum' | 'Student Upload' | 'Marks Upload' | 'Marks Update';
+export type MarksImportMode = 'add' | 'update';
+export const MARKS_STUDENT_ID = '__marks_student_id';
+export const marksOriginalColumn = (subjectId: string) => '__marks_original_' + subjectId.toLowerCase();
+
+export function marksUpdateHeadersMatch(headers: string[], subjects: { id: string; name: string }[]) {
+  const expected = ['roll number', 'name', MARKS_STUDENT_ID,
+    ...subjects.flatMap(({ id, name }) => [name.toLowerCase(), marksOriginalColumn(id)])];
+  return headers.length === expected.length && new Set(headers).size === expected.length &&
+    expected.every((header) => headers.includes(header));
+}
+
+export function marksWorkbookValue(value: number | null, absent: boolean) {
+  return absent ? 'AB' : value ?? '';
+}
+
+export function marksImportDecision(mode: MarksImportMode, original: string, current: string, proposed: string) {
+  if (proposed === current || (mode === 'update' && proposed === original)) return 'unchanged';
+  if (mode === 'add' && current !== '') return 'Use Bulk Update to change this saved score.';
+  if (mode === 'update' && original !== current) return 'This score changed since export. Export a fresh workbook.';
+  if (mode === 'update' && current === '') return 'Use Add in Bulk to enter this missing score.';
+  return 'change';
+}
 
 export const SUBJECT_MAXIMUM_ROW = 'Subject Maximum Marks';
 
@@ -13,7 +35,7 @@ export function allSemestersCurriculumTitle() {
 }
 
 export function semesterTemplateLayout(matrix: unknown[][]) {
-  const titlePattern = /^BSc Nursing \| (Semester ([1-8])|All Semesters) \| (Curriculum|Student Upload|Marks Upload)(?: \| (.+))?$/i;
+  const titlePattern = /^BSc Nursing \| (Semester ([1-8])|All Semesters) \| (Curriculum|Student Upload|Marks Upload|Marks Update)(?: \| (.+))?$/i;
   const offset = String(matrix[0]?.[0] ?? '').trim() === SPREADSHEET_COLLEGE_NAME &&
     String(matrix[1]?.[0] ?? '').trim() === SPREADSHEET_BRAND ? SPREADSHEET_BANNER_ROWS : 0;
   const plainLayout = {
@@ -43,7 +65,7 @@ export function semesterTemplateLayout(matrix: unknown[][]) {
 
   const curriculumCover = titleRow === 1;
   const headerIndex = curriculumCover ? 3 : titleRow + 1;
-  const hasMaximumRow = kind.toLowerCase() === 'marks upload' &&
+  const hasMaximumRow = /^marks (upload|update)$/i.test(kind) &&
     String(matrix[headerIndex + 1]?.[0] ?? '').trim().toLowerCase() === SUBJECT_MAXIMUM_ROW.toLowerCase();
   return {
     headerIndex,
@@ -55,7 +77,7 @@ export function semesterTemplateLayout(matrix: unknown[][]) {
   };
 }
 
-export type MarksUploadSelection = { semester: number; assessment: string };
+export type MarksUploadSelection = { semester: number; assessment: string; mode?: MarksImportMode };
 
 export function marksUploadTemplateError(
   matrix: unknown[][],
@@ -65,9 +87,12 @@ export function marksUploadTemplateError(
   const [rollNumber, name] = (matrix[layout.headerIndex] ?? []).map((cell) =>
     String(cell ?? '').trim().toLowerCase().replace(/\*$/, '').trim()
   );
-  if (layout.templateKind !== 'marks upload' || layout.firstDataIndex !== layout.headerIndex + 2 ||
+  const update = selection.mode === 'update';
+  if (layout.templateKind !== (update ? 'marks update' : 'marks upload') || layout.firstDataIndex !== layout.headerIndex + 2 ||
       !layout.templateAssessment || rollNumber !== 'roll number' || name !== 'name') {
-    return 'Upload the Marks Upload template from the portal. Marks exports and other spreadsheets cannot be uploaded.';
+    return update
+      ? 'Use Export on the Marks page to download an editable workbook for Bulk Update.'
+      : 'Use the blank Marks Upload template for Add in Bulk. To edit a marks export, use Bulk Update.';
   }
   if (layout.templateSemester !== selection.semester) {
     return `This template is for Semester ${layout.templateSemester}. Select that semester before uploading.`;

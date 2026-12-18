@@ -1,4 +1,5 @@
 import * as mock from '../mock/store';
+import type { MarksImportMode } from '../../shared/semesterTemplates';
 import type { StudentSort, TeacherSort } from '../../shared/rosterSort';
 import type { FeeAccount, PassbookEntry, PassbookPosting, PassbookReportScope, PassbookStudent, StudentPassbook } from '../../shared/feePassbook';
 import type {
@@ -480,6 +481,32 @@ export const api = {
           body: JSON.stringify({ previewId }),
         }),
 
+  previewStudentBulkUpdate: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return http<import('../../shared/studentBulkUpdate').StudentUpdatePreview>('/api/v1/students/bulk-update/preview', {
+      method: 'POST', body: form,
+    });
+  },
+
+  confirmStudentBulkUpdate: (previewId: string) =>
+    http<{ updated: number }>('/api/v1/students/bulk-update/confirm', {
+      method: 'POST', body: JSON.stringify({ previewId }),
+    }),
+
+  previewTeacherBulkUpdate: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return http<import('../../shared/studentBulkUpdate').RosterUpdatePreview<import('../../shared/teacherBulkUpdate').TeacherUpdateValues>>(
+      '/api/v1/teachers/bulk-update/preview', { method: 'POST', body: form },
+    );
+  },
+
+  confirmTeacherBulkUpdate: (previewId: string) =>
+    http<{ updated: number }>('/api/v1/teachers/bulk-update/confirm', {
+      method: 'POST', body: JSON.stringify({ previewId }),
+    }),
+
   // Marks
   getExamsAndSubjects: (year = 1): Promise<{ exams: Exam[]; subjects: Subject[] }> =>
     USE_MOCK
@@ -499,12 +526,13 @@ export const api = {
           body: JSON.stringify({ examId, edits }),
         }),
 
-  previewMarksBulk: (file: File, year: number, examId: string): Promise<MarksBulkPreview> => {
-    if (USE_MOCK) return runMock(() => mock.apiPreviewMarksBulk(file, year, examId));
+  previewMarksBulk: (file: File, year: number, examId: string, mode: MarksImportMode = 'add'): Promise<MarksBulkPreview> => {
+    if (USE_MOCK) return runMock(() => mock.apiPreviewMarksBulk(file, year, examId, mode));
     const form = new FormData();
     form.append('file', file);
     form.append('year', String(year));
     form.append('examId', examId);
+    form.append('mode', mode);
     return http<MarksBulkPreview>('/api/v1/marks/bulk/preview', { method: 'POST', body: form });
   },
 

@@ -1,4 +1,5 @@
 import { hashPin } from '../crypto';
+import { handleTeacherBulkUpdate } from './teacherBulkUpdate';
 import { parseUploadedSpreadsheet } from '../excel';
 import {
   isPhoneTaken,
@@ -20,6 +21,9 @@ export async function handleAdminRoutes(
   request: Request,
   env: Env
 ): Promise<Response | null> {
+  if (path.startsWith('/api/v1/teachers/bulk-update/')) {
+    return handleTeacherBulkUpdate(path, method, request, env);
+  }
   // Stats
   if (path === '/api/v1/admin/stats' && method === 'GET') {
     await requireAuth(request, env, ['ADMIN']);
@@ -502,6 +506,9 @@ export async function handleAdminRoutes(
     if (!(file instanceof File)) throw new HttpError(400, 'Excel or CSV file is required.');
 
     const parsed = await parseUploadedSpreadsheet(file);
+    if (parsed.headers.some((header) => ['teacher id', 'status', 'new name', 'new phone', 'new qualification'].includes(header))) {
+      throw new HttpError(400, 'This is a teacher export. Use Bulk Update to edit teachers, or download the Add Teachers template.');
+    }
     const validRows: Array<{ rowNumber: number; name: string; phone: string }> = [];
     const errors: Array<{ rowNumber: number; field: string; identifier?: string; reason: string }> = [];
     const seenPhones = new Set<string>();
@@ -572,9 +579,9 @@ export async function handleAdminRoutes(
     if (!body.previewId) throw new HttpError(400, 'previewId is required.');
 
     const stored = await env.DB.prepare(
-      "SELECT payload, expires_at FROM bulk_previews WHERE id = ? AND kind = 'TEACHERS'"
+      "SELECT payload, expires_at FROM bulk_previews WHERE id = ? AND kind = 'TEACHERS' AND created_by = ? AND json_extract(payload, '$.workflow') IS NULL"
     )
-      .bind(body.previewId)
+      .bind(body.previewId, admin.id)
       .first<{ payload: string; expires_at: string }>();
 
     if (!stored || stored.expires_at < new Date().toISOString()) {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { StudentSort, StudentSortField } from '../../../shared/rosterSort';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Download, GraduationCap, Plus, Search, Upload, UserCog } from 'lucide-react';
+import { ChevronRight, Download, GraduationCap, Pencil, Plus, Search, Upload, UserCog } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
@@ -13,6 +13,7 @@ import { RosterSortButton, rosterSortDirection } from '../../components/common/R
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { AppShell } from '../../components/layout/AppShell';
 import { StudentFormModal } from '../../components/students/StudentFormModal';
+import { RosterBulkUpdateModal } from '../../components/common/RosterBulkUpdateModal';
 import { StatusBadge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { EmptyState, ErrorBanner, LoadingSkeleton, Pagination } from '../../components/ui/States';
@@ -38,6 +39,7 @@ export function StudentsPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [updateOpen, setUpdateOpen] = useState(false);
 
   useEffect(() => {
     if (year !== 'ALL' && activeSemesters.length && !activeSemesters.includes(year)) {
@@ -84,7 +86,7 @@ export function StudentsPage() {
         const next = await api.getStudents({ year, q: debouncedQ, sort, page: p, pageSize: 100 });
         all.push(...next.items);
       }
-      await exportStudentsToExcel(all, year);
+      await exportStudentsToExcel(all, year, session?.userType === 'ADMIN');
       showToast(`Exported ${all.length} student record${all.length === 1 ? '' : 's'}.`);
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : 'Export failed.', 'error');
@@ -107,25 +109,6 @@ export function StudentsPage() {
               <span className="hidden md:inline">Manage Accounts</span>
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="outline"
-            loading={exporting}
-            disabled={!canExport}
-            aria-label="Export student records"
-            leftIcon={<Download aria-hidden="true" className="h-4 w-4" />}
-            onClick={() => void handleExport()}
-          >
-            <span className="hidden sm:inline">Export</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            leftIcon={<Upload className="h-4 w-4" />}
-            onClick={() => setUploadOpen(true)}
-          >
-            <span className="hidden sm:inline">Upload</span>
-          </Button>
           <Button type="button" size="sm" className="!w-10 !px-0"
             aria-label="Add student" title="Add Student" onClick={() => setAddOpen(true)}>
             <Plus aria-hidden="true" className="h-5 w-5" />
@@ -134,6 +117,21 @@ export function StudentsPage() {
       }
     >
       <div className="space-y-4">
+        <div className="flex flex-wrap gap-1.5" aria-label="Student Excel actions">
+          <Button size="sm" variant="outline" loading={exporting} disabled={!canExport}
+            title="Export the current filtered list to Excel"
+            leftIcon={<Download aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => void handleExport()}>
+            Export
+          </Button>
+          <Button size="sm" variant="outline" title="Upload the template to create new student accounts in bulk"
+            leftIcon={<Upload aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setUploadOpen(true)}>
+            Add in Bulk
+          </Button>
+          {session?.userType === 'ADMIN' && <Button size="sm" variant="outline" title="Edit a student export to update existing records"
+            leftIcon={<Pencil aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setUpdateOpen(true)}>
+            Bulk Update
+          </Button>}
+        </div>
         {/* Global search across semesters */}
         <GlobalSearchBar placeholder="Global search across semesters (name, roll/reg ID, student or parent phone)..." />
 
@@ -195,7 +193,7 @@ export function StudentsPage() {
               !debouncedQ ? (
                 <div className="flex gap-2">
                   <Button variant="outline" onClick={() => setUploadOpen(true)}>
-                    Bulk Upload
+                    Add in Bulk
                   </Button>
                   <Button onClick={() => setAddOpen(true)}>Add Student</Button>
                 </div>
@@ -344,6 +342,8 @@ export function StudentsPage() {
       <StudentFormModal open={addOpen} onClose={() => setAddOpen(false)} defaultYear={defaultStudentSemester} />
       {manageOpen && session?.userType === 'ADMIN' && <RosterAccountManager userType="STUDENT" onClose={() => setManageOpen(false)} />}
       <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="STUDENTS" defaultSemester={defaultStudentSemester} />
+      {updateOpen && session?.userType === 'ADMIN' && <RosterBulkUpdateModal kind="student"
+        onClose={() => setUpdateOpen(false)} onExport={handleExport} exporting={exporting} canExport={canExport} />}
     </AppShell>
   );
 }

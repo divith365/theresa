@@ -2,6 +2,7 @@ import { parseUploadedSpreadsheet } from '../excel';
 import { json, readJson, requireAuth } from '../helpers';
 import { type Env, HttpError, uid } from '../types';
 import { getAppModuleSettings } from '../settings';
+import { MARKS_STUDENT_ID, marksImportDecision, marksOriginalColumn, marksUpdateHeadersMatch, marksWorkbookValue } from '../../shared/semesterTemplates';
 
 type CurriculumSubject = {
   id: string;
@@ -421,6 +422,7 @@ export async function handleMarksRoutes(
     const year = Number(form.get('year') ?? 1) || 1;
     if (!(await getAppModuleSettings(env.DB)).activeSemesters.includes(year)) throw new HttpError(400, `Semester ${year} is disabled for marks uploads.`);
     const examId = String(form.get('examId') ?? '');
+    const mode = form.get('mode') === 'update' ? 'update' : 'add';
 
     if (!(file instanceof File)) throw new HttpError(400, 'Excel or CSV file is required.');
     const exam = await env.DB.prepare('SELECT id, name, max_marks FROM exams WHERE id = ?')
@@ -428,7 +430,7 @@ export async function handleMarksRoutes(
       .first<{ id: string; name: string; max_marks: number }>();
     if (!exam) throw new HttpError(404, 'Selected exam not found.');
 
-    const parsed = await parseUploadedSpreadsheet(file, { semester: year, assessment: exam.name });
+    const parsed = await parseUploadedSpreadsheet(file, { semester: year, assessment: exam.name, mode });
 
     const [subjectsRes, studentsRes, existingMarksRes] = await Promise.all([
       env.DB.prepare('SELECT id, name, semester, max_marks FROM subjects WHERE semester = ? ORDER BY display_order, name')
@@ -458,6 +460,10 @@ export async function handleMarksRoutes(
     const studentsByRoll = new Map(
       studentsRes.results.map((s) => [s.roll_number.toLowerCase(), s])
     );
+    const studentsById = new Map(studentsRes.results.map((student) => [student.id, student]));
+    if (mode === 'update' && !marksUpdateHeadersMatch(parsed.headers, subjectsRes.results)) {
+      throw new HttpError(400, 'The export columns no longer match the selected semester. Export a fresh workbook.');
+    }
     const existingByKey = new Map(
       existingMarksRes.results.map((m) => [`${m.student_id}:${m.subject_id}`, m])
     );
@@ -474,13 +480,14 @@ export async function handleMarksRoutes(
         errors.push({ rowNumber: row.rowNumber, field: 'Roll Number', reason: 'Roll Number is required.' });
         continue;
       }
-      const student = studentsByRoll.get(rollRaw.toLowerCase());
+      const student = mode === 'update' ? studentsById.get(row.values[MARKS_STUDENT_ID]) : studentsByRoll.get(rollRaw.toLowerCase());
       if (!student) {
         errors.push({
           rowNumber: row.rowNumber,
           field: 'Roll Number',
           identifier: rollRaw,
-          reason: `Unknown Roll Number "${rollRaw}" for Semester ${year}.`,
+          reason: mode === 'update' ? 'This student is no longer in the selected semester, or the workbook is missing their ID.'
+            : `Unknown Roll Number "${rollRaw}" for Semester ${year}.`,
         });
         continue;
       }
@@ -494,7 +501,8 @@ export async function handleMarksRoutes(
 
       for (const sub of subjectsRes.results) {
         const cellRaw = row.values[sub.name.toLowerCase()] ?? '';
-        if (cellRaw.trim() === '') {
+        const original = row.values[marksOriginalColumn(sub.id)] ?? '';
+        if (cellRaw.trim() === '' || (mode === 'update' && cellRaw === original)) {
           unchangedCount += 1;
           continue;
         }
@@ -514,8 +522,14 @@ export async function handleMarksRoutes(
         const oldValue = existing?.marks_obtained ?? null;
         const oldAbsent = existing ? existing.is_absent === 1 : false;
 
-        if (hasExisting && oldValue === parsedCell.value && oldAbsent === parsedCell.isAbsent) {
+        const decision = marksImportDecision(mode, original,
+          String(marksWorkbookValue(oldValue, oldAbsent)), String(marksWorkbookValue(parsedCell.value, parsedCell.isAbsent)));
+        if (decision === 'unchanged') {
           unchangedCount += 1;
+          continue;
+        }
+        if (decision !== 'change') {
+          errors.push({ rowNumber: row.rowNumber, field: sub.name, identifier: student.roll_number, reason: decision });
           continue;
         }
 
@@ -548,6 +562,7 @@ export async function handleMarksRoutes(
       updates,
       unchangedCount,
       errors,
+      mode,
     };
 
     const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
@@ -582,6 +597,7 @@ export async function handleMarksRoutes(
       examId: string;
       examName?: string;
       totalRows: number;
+      mode?: 'add' | 'update';
       newEntries: Array<{
         studentId: string;
         subjectId: string;
@@ -607,6 +623,12 @@ export async function handleMarksRoutes(
     }
 
     const changes = [...preview.newEntries, ...preview.updates];
+    if (preview.mode === 'update' && preview.errors.length > 0) {
+      throw new HttpError(400, 'Resolve the workbook errors before applying marks updates.');
+    }
+    if (preview.mode === 'update' ? preview.newEntries.length > 0 : preview.updates.length > 0) {
+      throw new HttpError(409, 'This preview uses the wrong marks workflow. Open Add in Bulk or Bulk Update and preview the file again.');
+    }
     if (!changes.length) throw new HttpError(400, 'There are no valid mark changes to apply.');
 
     const uploadLogId = uid('upl');

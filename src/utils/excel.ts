@@ -8,9 +8,12 @@ import type {
 } from '../types';
 import type { WorkSheet } from 'xlsx-js-style';
 import { createOfficialWorksheet } from './workbookStyle';
+import { STUDENT_UPDATE_COLUMNS } from '../../shared/studentBulkUpdate';
+import { TEACHER_UPDATE_COLUMNS } from '../../shared/teacherBulkUpdate';
 import { formatIST } from './date';
 import {
-  allSemestersCurriculumTitle, marksUploadTemplateError, semesterTemplateLayout, semesterTemplateTitle, SUBJECT_MAXIMUM_ROW, type MarksUploadSelection,
+  allSemestersCurriculumTitle, MARKS_STUDENT_ID, marksOriginalColumn, marksUploadTemplateError, marksWorkbookValue,
+  semesterTemplateLayout, semesterTemplateTitle, SUBJECT_MAXIMUM_ROW, type MarksUploadSelection,
 } from '../../shared/semesterTemplates';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -306,6 +309,7 @@ export async function downloadErrorReport(errors: UploadRowError[], prefix = 'up
 
 export async function exportStudentsToExcel(
   students: Array<{
+    id: string;
     rollNumber: string;
     registrationNumber: string | null;
     name: string;
@@ -318,7 +322,8 @@ export async function exportStudentsToExcel(
     year: number;
     status: string;
   }>,
-  year: number | 'ALL'
+  year: number | 'ALL',
+  includeUpdateColumns = false,
 ) {
   const XLSX = await getXlsx();
   const headers = [
@@ -333,6 +338,7 @@ export async function exportStudentsToExcel(
     'Program',
     'Year',
     'Status',
+    ...(includeUpdateColumns ? STUDENT_UPDATE_COLUMNS : []),
   ];
   const rows = students.map((s) => [
     s.rollNumber,
@@ -346,6 +352,7 @@ export async function exportStudentsToExcel(
     s.program,
     s.year,
     s.status,
+    ...(includeUpdateColumns ? ['', '', '', s.id] : []),
   ]);
   const ws = createOfficialWorksheet(XLSX.utils, [headers, ...rows], 0);
   ws['!cols'] = [
@@ -361,11 +368,14 @@ export async function exportStudentsToExcel(
     { wch: 8 },
     { wch: 14 },
   ];
+  if (includeUpdateColumns) {
+    ws['!cols'].push({ wch: 18 }, { wch: 19 }, { wch: 19 }, { hidden: true });
+  }
   const wb = XLSX.utils.book_new();
   const scope = year === 'ALL' ? 'All Semesters' : `Semester ${year}`;
   const filenameScope = year === 'ALL' ? 'all_semesters' : `semester${year}`;
   XLSX.utils.book_append_sheet(wb, ws, `Students ${scope}`);
-  XLSX.writeFile(wb, `st_theresa_students_${filenameScope}.xlsx`, { bookType: 'xlsx' });
+  XLSX.writeFile(wb, `st_theresa_students_${filenameScope}.xlsx`, { bookType: 'xlsx', cellStyles: true });
 }
 
 export async function exportMarksGridToExcel(params: {
@@ -374,6 +384,7 @@ export async function exportMarksGridToExcel(params: {
   maxMarks: number;
   subjects: Array<{ id: string; name: string; maxMarks?: number | null }>;
   rows: Array<{
+    studentId: string;
     rollNumber: string;
     name: string;
     cells: Record<string, { marksObtained: number | null; isAbsent: boolean }>;
@@ -382,26 +393,40 @@ export async function exportMarksGridToExcel(params: {
   const XLSX = await getXlsx();
   const headers = [
     'Roll Number',
-    'Student Name',
-    ...params.subjects.map((s) => `${s.name} (/${s.maxMarks ?? params.maxMarks})`),
+    'Name',
+    ...params.subjects.map((subject) => subject.name),
+    MARKS_STUDENT_ID,
+    ...params.subjects.map((subject) => marksOriginalColumn(subject.id)),
   ];
-  const body = params.rows.map((r) => [
-    r.rollNumber,
-    r.name,
-    ...params.subjects.map((sub) => {
-      const c = r.cells[sub.id];
-      if (!c) return '';
-      if (c.isAbsent) return 'AB';
-      if (c.marksObtained === null) return '';
-      return c.marksObtained;
-    }),
-  ]);
-  const ws = createOfficialWorksheet(XLSX.utils, [headers, ...body], 0);
-  ws['!cols'] = [{ wch: 14 }, { wch: 26 }, ...params.subjects.map(() => ({ wch: 16 }))];
+  const body = params.rows.map((row) => {
+    const scores = params.subjects.map(({ id }) => {
+      const cell = row.cells[id];
+      return marksWorkbookValue(cell?.marksObtained ?? null, cell?.isAbsent ?? false);
+    });
+    return [row.rollNumber, row.name, ...scores, row.studentId, ...scores];
+  });
+  const ws = createOfficialWorksheet(XLSX.utils, [
+    [semesterTemplateTitle(params.year, 'Marks Update', params.examName)],
+    headers,
+    [SUBJECT_MAXIMUM_ROW, '', ...params.subjects.map((subject) => subject.maxMarks ?? params.maxMarks)],
+    ...body,
+  ], 1);
+  ws['!cols'] = [
+    { wch: 17 }, { wch: 26 }, ...params.subjects.map(() => ({ wch: 19 })),
+    { hidden: true }, ...params.subjects.map(() => ({ hidden: true })),
+  ];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Marks');
+  const notes = createOfficialWorksheet(XLSX.utils, [
+    ['Bulk Update Instructions', ''],
+    ['1', 'Edit only existing scores. Use AB for absent. Blank cells leave a score unchanged.'],
+    ['2', 'Keep the student and subject columns in the workbook.'],
+    ['3', 'Open Bulk Update in Marks, select this semester and exam, then upload the edited workbook.'],
+  ], 0);
+  notes['!cols'] = [{ wch: 28 }, { wch: 100 }];
+  XLSX.utils.book_append_sheet(wb, notes, 'Instructions');
   const safeExam = params.examName.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-  XLSX.writeFile(wb, `st_theresa_marks_semester${params.year}_${safeExam}.xlsx`, { bookType: 'xlsx' });
+  XLSX.writeFile(wb, `st_theresa_marks_update_semester${params.year}_${safeExam}.xlsx`, { bookType: 'xlsx', cellStyles: true });
 }
 
 export async function exportStudentAllExamsToExcel(params: {
@@ -437,6 +462,7 @@ export async function exportStudentAllExamsToExcel(params: {
 
 export async function exportTeachersToExcel(
   teachers: Array<{
+    id: string;
     name: string;
     phone: string;
     roleLabelName: string | null;
@@ -447,7 +473,7 @@ export async function exportTeachersToExcel(
   }>
 ) {
   const XLSX = await getXlsx();
-  const headers = ['Name', 'Phone', 'Emergency Contact', 'Role Label', 'Qualification', 'Email', 'Status'];
+  const headers = ['Name', 'Phone', 'Emergency Contact', 'Role Label', 'Qualification', 'Email', 'Status', ...TEACHER_UPDATE_COLUMNS];
   const rows = teachers.map((t) => [
     t.name,
     t.phone,
@@ -456,12 +482,14 @@ export async function exportTeachersToExcel(
     t.qualification ?? '',
     t.email ?? '',
     t.status,
+    '', '', '', t.id,
   ]);
   const ws = createOfficialWorksheet(XLSX.utils, [headers, ...rows], 0);
   ws['!cols'] = [{ wch: 26 }, { wch: 14 }, { wch: 18 }, { wch: 20 }, { wch: 30 }, { wch: 28 }, { wch: 14 }];
+  ws['!cols'].push({ wch: 26 }, { wch: 16 }, { wch: 30 }, { hidden: true });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Teachers');
-  XLSX.writeFile(wb, 'st_theresa_teachers.xlsx', { bookType: 'xlsx' });
+  XLSX.writeFile(wb, 'st_theresa_teachers.xlsx', { bookType: 'xlsx', cellStyles: true });
 }
 
 function formatDurationCell(inIso: string | null | undefined, outIso: string | null | undefined): string {

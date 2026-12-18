@@ -222,7 +222,7 @@ export function TeacherDashboardPage() {
               leftIcon={<Upload className="h-4 w-4" />}
               onClick={() => setUploadMarksOpen(true)}
             >
-              Upload Marks (.xlsx)
+              Add Marks in Bulk
             </Button>
             <Button
               variant="outline"

@@ -8,6 +8,7 @@ import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { RosterAccountManager } from '../../components/common/RosterAccountManager';
+import { RosterBulkUpdateModal } from '../../components/common/RosterBulkUpdateModal';
 import { RosterSortButton, rosterSortDirection } from '../../components/common/RosterSortButton';
 import { AppShell } from '../../components/layout/AppShell';
 import { TeacherFormModal } from '../../components/teachers/TeacherFormModal';
@@ -30,6 +31,7 @@ export function TeachersPage() {
   const [editingTeacher, setEditingTeacher] = useState<TeacherProfile | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [updateOpen, setUpdateOpen] = useState(false);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -87,25 +89,6 @@ export function TeachersPage() {
             aria-label="Manage teacher accounts" title="Manage Accounts" onClick={() => setManageOpen(true)}>
             <span className="hidden md:inline">Manage Accounts</span>
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            loading={exporting}
-            disabled={!canExport}
-            aria-label="Export teacher records"
-            leftIcon={<Download aria-hidden="true" className="h-4 w-4" />}
-            onClick={() => void handleExport()}
-          >
-            <span className="hidden sm:inline">Export</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            leftIcon={<Upload className="h-4 w-4" />}
-            onClick={() => setUploadOpen(true)}
-          >
-            <span className="hidden sm:inline">Upload</span>
-          </Button>
           <Button type="button" size="sm" className="!w-10 !px-0"
             aria-label="Add teacher" title="Add Teacher" onClick={() => setAddOpen(true)}>
             <Plus aria-hidden="true" className="h-5 w-5" />
@@ -114,6 +97,21 @@ export function TeachersPage() {
       }
     >
       <div className="space-y-4">
+        <div className="flex flex-wrap gap-1.5" aria-label="Teacher Excel actions">
+          <Button size="sm" variant="outline" loading={exporting} disabled={!canExport}
+            title="Export the current filtered list to Excel"
+            leftIcon={<Download aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => void handleExport()}>
+            Export
+          </Button>
+          <Button size="sm" variant="outline" title="Upload the template to create new teacher accounts in bulk"
+            leftIcon={<Upload aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setUploadOpen(true)}>
+            Add in Bulk
+          </Button>
+          <Button size="sm" variant="outline" title="Edit a teacher export to update existing records"
+            leftIcon={<Pencil aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setUpdateOpen(true)}>
+            Bulk Update
+          </Button>
+        </div>
         {/* Search & Sort Bar */}
         <div className="flex flex-col gap-2.5 sm:flex-row">
           <div className="relative flex-1">
@@ -274,6 +272,8 @@ export function TeachersPage() {
       }} />
       {manageOpen && <RosterAccountManager userType="TEACHER" onClose={() => setManageOpen(false)} />}
       <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="TEACHERS" />
+      {updateOpen && <RosterBulkUpdateModal kind="teacher"
+        onClose={() => setUpdateOpen(false)} onExport={handleExport} exporting={exporting} canExport={canExport} />}
     </AppShell>
   );
 }

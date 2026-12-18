@@ -1,6 +1,7 @@
 import { MAX_ROSTER_SELECTION } from '../../shared/roster';
 import { sortStudents, type StudentSort, type TeacherSort } from '../../shared/rosterSort';
 import { isNewPin } from '../../shared/pin';
+import { MARKS_STUDENT_ID, marksImportDecision, marksOriginalColumn, marksUpdateHeadersMatch, marksWorkbookValue, type MarksImportMode } from '../../shared/semesterTemplates';
 import { FEE_ACCOUNTS, passbookBalance, type FeeAccount, type PassbookEntry, type PassbookPosting, type PassbookReportScope } from '../../shared/feePassbook';
 import {
   type AccountStatus,
@@ -1889,7 +1890,8 @@ function parseMarksCell(raw: string, maxMarks: number): { valid: true; value: nu
 export async function apiPreviewMarksBulk(
   file: File,
   year: number,
-  examId: string
+  examId: string,
+  mode: MarksImportMode = 'add',
 ): Promise<MarksBulkPreview> {
   const { db, user: actor } = requireSession(['ADMIN', 'TEACHER']);
   cleanupExpiredPreviews();
@@ -1899,13 +1901,17 @@ export async function apiPreviewMarksBulk(
 
   const subjects = db.subjects.filter((s) => (s.semester ?? 1) === year);
   if (!loadMockModuleSettings().activeSemesters.includes(year)) throw new ApiError(400, `Semester ${year} is disabled for marks uploads.`);
-  const parsed = await parseSpreadsheetFile(file, { semester: year, assessment: exam.name });
+  const parsed = await parseSpreadsheetFile(file, { semester: year, assessment: exam.name, mode });
 
   const studentsByRoll = new Map(
     db.students
       .filter((s) => s.isActive && (s.semester ?? 1) === year)
       .map((s) => [s.rollNumber.toLowerCase(), s])
   );
+  const studentsById = new Map([...studentsByRoll.values()].map((student) => [student.id, student]));
+  if (mode === 'update' && !marksUpdateHeadersMatch(parsed.headers, subjects)) {
+    throw new ApiError(400, 'The export columns no longer match the selected semester. Export a fresh workbook.');
+  }
 
   const newEntries: MarksPreviewChange[] = [];
   const updates: MarksPreviewChange[] = [];
@@ -1921,13 +1927,14 @@ export async function apiPreviewMarksBulk(
       errors.push({ rowNumber: row.rowNumber, field: 'Roll Number', reason: 'Roll Number is required.' });
       continue;
     }
-    const student = studentsByRoll.get(rollRaw.toLowerCase());
+    const student = mode === 'update' ? studentsById.get(row.values[MARKS_STUDENT_ID]) : studentsByRoll.get(rollRaw.toLowerCase());
     if (!student) {
       errors.push({
         rowNumber: row.rowNumber,
         field: 'Roll Number',
         identifier: rollRaw,
-        reason: `Unknown Roll Number "${rollRaw}" for Year ${year}.`,
+        reason: mode === 'update' ? 'This student is no longer in the selected semester, or the workbook is missing their ID.'
+          : `Unknown Roll Number "${rollRaw}" for Semester ${year}.`,
       });
       continue;
     }
@@ -1941,8 +1948,8 @@ export async function apiPreviewMarksBulk(
 
     for (const sub of subjects) {
       const cellRaw = row.values[sub.name.toLowerCase()] ?? '';
-      if (cellRaw.trim() === '') {
-        // Blank cell = leave existing unchanged
+      const original = row.values[marksOriginalColumn(sub.id)] ?? '';
+      if (cellRaw.trim() === '' || (mode === 'update' && cellRaw === original)) {
         unchangedCount += 1;
         continue;
       }
@@ -1964,8 +1971,14 @@ export async function apiPreviewMarksBulk(
       const oldValue = existing?.marksObtained ?? null;
       const oldAbsent = existing?.isAbsent ?? false;
 
-      if (hasExisting && oldValue === parsedCell.value && oldAbsent === parsedCell.isAbsent) {
+      const decision = marksImportDecision(mode, original,
+        String(marksWorkbookValue(oldValue, oldAbsent)), String(marksWorkbookValue(parsedCell.value, parsedCell.isAbsent)));
+      if (decision === 'unchanged') {
         unchangedCount += 1;
+        continue;
+      }
+      if (decision !== 'change') {
+        errors.push({ rowNumber: row.rowNumber, field: sub.name, identifier: student.rollNumber, reason: decision });
         continue;
       }
 
@@ -1991,7 +2004,7 @@ export async function apiPreviewMarksBulk(
     }
   }
 
-  const preview: MarksBulkPreview = {
+  const preview: MarksBulkPreview & { mode: MarksImportMode } = {
     previewId: uid('prev-mrk'),
     fileName: file.name,
     year,
@@ -2002,6 +2015,7 @@ export async function apiPreviewMarksBulk(
     updates,
     unchangedCount,
     errors,
+    mode,
   };
 
   previewCache.set(preview.previewId, {
@@ -2024,7 +2038,13 @@ export async function apiConfirmMarksBulk(previewId: string): Promise<BulkConfir
     throw new ApiError(404, 'Marks preview expired or invalid. Please upload the file again.');
   }
 
-  const preview = entry.payload as MarksBulkPreview;
+  const preview = entry.payload as MarksBulkPreview & { mode?: MarksImportMode };
+  if (preview.mode === 'update' && preview.errors.length > 0) {
+    throw new ApiError(400, 'Resolve the workbook errors before applying marks updates.');
+  }
+  if (preview.mode === 'update' ? preview.newEntries.length > 0 : preview.updates.length > 0) {
+    throw new ApiError(409, 'This preview uses the wrong marks workflow. Preview the file again.');
+  }
   if (!loadMockModuleSettings().activeSemesters.includes(preview.year)) throw new ApiError(409, `Semester ${preview.year} was disabled after this preview.`);
   const now = new Date().toISOString();
   const allChanges = [...preview.newEntries, ...preview.updates];

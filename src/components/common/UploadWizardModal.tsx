@@ -24,7 +24,9 @@ import {
   downloadMarksTemplate,
   downloadStudentTemplate,
   downloadTeacherTemplate,
+  exportMarksGridToExcel,
 } from '../../utils/excel';
+import type { MarksImportMode } from '../../../shared/semesterTemplates';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Input';
@@ -36,6 +38,7 @@ interface UploadWizardModalProps {
   type: UploadType;
   defaultExamId?: string;
   defaultSemester?: number;
+  marksMode?: MarksImportMode;
 }
 
 export function UploadWizardModal({
@@ -44,7 +47,9 @@ export function UploadWizardModal({
   type,
   defaultExamId,
   defaultSemester = 1,
+  marksMode = 'add',
 }: UploadWizardModalProps) {
+  const updatingMarks = type === 'MARKS' && marksMode === 'update';
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const modules = useModuleSettings();
@@ -77,10 +82,10 @@ export function UploadWizardModal({
 
   const title =
     type === 'TEACHERS'
-      ? 'Bulk Upload Teachers'
+      ? 'Add Teachers in Bulk'
       : type === 'STUDENTS'
-        ? 'Bulk Upload Students'
-        : 'Bulk Upload Marks';
+        ? 'Add Students in Bulk'
+        : updatingMarks ? 'Bulk Update Marks' : 'Add Marks in Bulk';
 
   const handleDownloadTemplate = async () => {
     try {
@@ -93,6 +98,15 @@ export function UploadWizardModal({
         return;
       }
       const grid = await api.getMarksGrid(year, examId);
+      if (updatingMarks) {
+        if (!grid.rows.some((row) => Object.values(row.cells).some((cell) => cell.isAbsent || cell.marksObtained !== null))) {
+          showToast('There are no saved marks for the selected semester and exam.', 'info');
+          return;
+        }
+        await exportMarksGridToExcel({ year, examName: grid.exam.name, maxMarks: grid.exam.maxMarks,
+          subjects: grid.subjects, rows: grid.rows });
+        return;
+      }
       const students = grid.rows.map((r) => ({ rollNumber: r.rollNumber, name: r.name }));
       await downloadMarksTemplate(students, grid.exam.name, year, grid.subjects.map((subject) => ({
         name: subject.name,
@@ -116,7 +130,7 @@ export function UploadWizardModal({
         const prev = await api.previewStudentsBulk(file, year);
         setStudentPreview(prev);
       } else {
-        const prev = await api.previewMarksBulk(file, year, examId);
+        const prev = await api.previewMarksBulk(file, year, examId, marksMode);
         setMarksPreview(prev);
       }
     } catch (err) {
@@ -142,6 +156,7 @@ export function UploadWizardModal({
         void queryClient.invalidateQueries({ queryKey: ['marks'] });
         void queryClient.invalidateQueries({ queryKey: queryKeys.examsAndSubjects(marksPreview.year) });
         void queryClient.invalidateQueries({ queryKey: ['student'] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.myStudentMarks });
       } else {
         return;
       }
@@ -171,7 +186,11 @@ export function UploadWizardModal({
       open={open}
       onClose={onClose}
       title={title}
-      subtitle="Supported: .xlsx or .csv · Max 5 MB · Max 1,000 rows"
+      subtitle={type === 'STUDENTS'
+        ? 'Use the upload template to create new student accounts.'
+        : type === 'TEACHERS'
+          ? 'Use the upload template to create new teacher accounts.'
+          : 'Supported: .xlsx or .csv · Max 5 MB · Max 1,000 rows'}
       maxWidthClass="max-w-2xl"
     >
       {/* STEP 3: RESULT SUMMARY */}
@@ -272,10 +291,12 @@ export function UploadWizardModal({
                   <FileSpreadsheet className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-slate-900">1. Download Excel Template</p>
+                  <p className="text-sm font-semibold text-slate-900">{updatingMarks ? '1. Export Saved Marks' : '1. Download Excel Template'}</p>
                   <p className="text-xs text-slate-500">
                     {type === 'MARKS'
-                      ? 'Use the template for the selected semester and exam. Marks above the subject maximum are rejected. Marks exports cannot be uploaded.'
+                      ? updatingMarks
+                        ? 'Edit saved scores in the export, then upload it here to preview corrections.'
+                        : 'Use this blank template to enter missing marks for the selected semester and exam. Use Bulk Update for corrections.'
                       : <>
                         Includes required headers and a sample row.
                         <span className="block">(delete sample row before uploading)</span>
@@ -287,8 +308,8 @@ export function UploadWizardModal({
                 type="button"
                 variant="outline"
                 size="sm"
-                aria-label="Download Excel template"
-                title="Download Excel template"
+                aria-label={updatingMarks ? 'Export saved marks' : 'Download Excel template'}
+                title={updatingMarks ? 'Export saved marks' : 'Download Excel template'}
                 className="h-10 w-10 shrink-0"
                 onClick={() => void handleDownloadTemplate()}
               >
@@ -526,9 +547,10 @@ export function UploadWizardModal({
             )}
 
           <PreviewFooter
-            hasValid={marksPreview.newEntries.length + marksPreview.updates.length > 0}
+            hasValid={marksPreview.newEntries.length + marksPreview.updates.length > 0 &&
+              (!updatingMarks || marksPreview.errors.length === 0)}
             hasErrors={marksPreview.errors.length > 0}
-            validOnlyLabel="Apply Valid Marks Only"
+            validOnlyLabel={updatingMarks ? 'Resolve Errors to Apply' : 'Apply Valid Marks Only'}
             loading={loading}
             onBack={resetToUploadStep}
             onConfirm={() => void handleConfirm()}
