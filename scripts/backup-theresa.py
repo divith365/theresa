@@ -12,7 +12,6 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
-from urllib.parse import quote
 from uuid import uuid4
 
 
@@ -39,7 +38,9 @@ def command(label, args, timeout=900):
     except subprocess.TimeoutExpired:
         raise BackupError(f"{label} timed out.") from None
     if result.returncode:
-        raise BackupError(f"{label} failed (exit {result.returncode}). Check credentials and resource names.")
+        service_error = re.search(r"An error occurred \(([A-Za-z0-9_-]+)\)", result.stderr)
+        detail = service_error.group(1) if service_error else f"exit {result.returncode}"
+        raise BackupError(f"{label} failed ({detail}). Check credentials and resource names.")
     return result.stdout
 
 
@@ -86,9 +87,25 @@ def object_key(source_key, etag, size):
     return OBJECTS + version
 
 
-def copy_object(source_bucket, source_key, target_bucket, target_key, etag):
-    r2("copy-object", "--copy-source", quote(f"{source_bucket}/{source_key}", safe="/"),
-       "--copy-source-if-match", etag, "--bucket", target_bucket, "--key", target_key)
+def copy_object(source_bucket, source_key, target_bucket, target_key, etag, directory):
+    # GET and PUT work with the bucket-scoped object keys and preserve attachment metadata.
+    # The ETag condition ensures we transfer the same object version that we listed.
+    with tempfile.TemporaryDirectory(prefix="attachment-", dir=directory) as temporary:
+        file = Path(temporary) / "object"
+        source = r2("get-object", "--bucket", source_bucket, "--key", source_key,
+                    "--if-match", etag, file)
+        if source.get("ETag") != etag or source.get("ContentLength") != file.stat().st_size:
+            raise BackupError("An attachment changed or was incomplete during transfer.")
+        properties = {
+            "ContentType": "--content-type", "ContentDisposition": "--content-disposition",
+            "ContentEncoding": "--content-encoding", "ContentLanguage": "--content-language",
+            "CacheControl": "--cache-control",
+        }
+        args = [value for field, flag in properties.items() if source.get(field) for value in (flag, source[field])]
+        if source.get("Metadata"):
+            args.extend(("--metadata", json.dumps(source["Metadata"])))
+        r2("put-object", "--bucket", target_bucket, "--key", target_key, "--body", file,
+           "--if-none-match", "*", *args)
 
 
 def sha256(path):
@@ -119,7 +136,7 @@ def backup(directory):
         target = object_key(key, etag, size)
         saved = archived.get(target)
         if saved is None:
-            copy_object(LIVE_BUCKET, key, BACKUP_BUCKET, target, etag)
+            copy_object(LIVE_BUCKET, key, BACKUP_BUCKET, target, etag, directory)
             head = r2("head-object", "--bucket", BACKUP_BUCKET, "--key", target)
             saved = {"Size": head["ContentLength"], "ETag": head["ETag"]}
         if saved["Size"] != size:
@@ -207,7 +224,7 @@ def restore(directory, args):
             raise BackupError("The backup is missing a verified attachment.")
 
     def recover(item):
-        copy_object(BACKUP_BUCKET, item["archive_key"], target_bucket, item["source_key"], item["archive_etag"])
+        copy_object(BACKUP_BUCKET, item["archive_key"], target_bucket, item["source_key"], item["archive_etag"], directory)
         head = r2("head-object", "--bucket", target_bucket, "--key", item["source_key"])
         if head["ContentLength"] != item["bytes"]:
             raise BackupError("A recovered attachment failed its size check.")
