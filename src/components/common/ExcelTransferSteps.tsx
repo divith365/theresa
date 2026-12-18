@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from 'react';
-import { Download, FileSpreadsheet, Upload, XCircle } from 'lucide-react';
+import { Download, FileSpreadsheet, Loader2, Upload, XCircle } from 'lucide-react';
 import { Button } from '../ui/Button';
 
 export function ExcelTransferSteps({
@@ -27,10 +27,15 @@ export function ExcelTransferSteps({
           <p className="text-sm font-semibold text-slate-900">1. {downloadLabel}</p>
           <p className="text-xs text-slate-600">{downloadHint}</p>
         </div>
-        <Button type="button" variant="primary" size="sm" aria-label={downloadLabel} title={downloadLabel}
-          className="h-11 w-11 shrink-0 gap-0 px-0" onClick={onDownload}
-          loading={downloading} disabled={downloadDisabled || uploading}
-          leftIcon={<Download aria-hidden="true" className="h-6 w-6" />} />
+        <button type="button" aria-label={downloadLabel} title={downloadLabel} aria-busy={downloading}
+          className="grid size-11 shrink-0 place-items-center rounded-xl bg-teal-700 p-0 text-white shadow-xs transition-colors
+            hover:bg-teal-800 active:bg-teal-900 focus-visible:outline-2 focus-visible:outline-offset-2
+            focus-visible:outline-teal-700 disabled:opacity-50"
+          onClick={onDownload} disabled={downloading || downloadDisabled || uploading}>
+          {downloading
+            ? <Loader2 aria-hidden="true" className="size-6 animate-spin" />
+            : <Download aria-hidden="true" size={28} strokeWidth={2.25} />}
+        </button>
       </div>
     </div>
 
