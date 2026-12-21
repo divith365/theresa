@@ -136,6 +136,8 @@ npm run pages:dev
    ```bash
    npx wrangler d1 migrations apply theresa-nursing-db --remote
    ```
+   If local Wrangler has no production access, use **Actions → Theresa production D1 migrations**.
+   Run **check** first. Then run **apply** with the confirmed pending filenames separated by commas.
 4. Set production secrets on the Pages project:
    ```bash
    npx wrangler pages secret put JWT_SECRET

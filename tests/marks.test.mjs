@@ -253,6 +253,12 @@ const versionRoute = `${marks}/versions`;
 const versionList = (examId = exam) => `${versionRoute}?semester=1&exam=${examId}`;
 const versionUrl = (id) => `${versionRoute}/${id}`;
 
+test('an unapplied version migration reports maintenance instead of an internal error', async (t) => {
+  const { sql, call } = await fixture(t);
+  sql.exec('DROP TABLE marks_versions');
+  await assert.rejects(call(versionList()), { status: 503, message: /waiting for a database update/ });
+});
+
 test('bulk saves capture history and restoring the baseline creates a new version with scores, AB, and blanks', async (t) => {
   const { call, upload, mark } = await fixture(t);
   assert.deepEqual(await call(versionList()), []);

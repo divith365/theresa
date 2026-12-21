@@ -35,7 +35,14 @@ export async function handleMarksRoutes(
   env: Env
 ): Promise<Response | null> {
   if (path === '/api/v1/marks/versions' || path.startsWith('/api/v1/marks/versions/')) {
-    return handleMarksVersions(path, method, request, env);
+    try {
+      return await handleMarksVersions(path, method, request, env);
+    } catch (error) {
+      if (error instanceof Error && /no such table:\s*(?:main\.)?marks_(?:versions|scope_revisions|version_cells)\b/i.test(error.message)) {
+        throw new HttpError(503, 'Marks version history is waiting for a database update. Try again after the update.');
+      }
+      throw error;
+    }
   }
   const uploadAudit = path.match(/^\/api\/v1\/marks\/bulk\/audit\/([a-z0-9-]+)(\/undo)?$/);
   if (uploadAudit) return handleMarksUploadAudit(uploadAudit[1], Boolean(uploadAudit[2]), method, request, env);
