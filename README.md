@@ -37,6 +37,13 @@ token scoped to `divith365/theresa` with repository **Actions: Read and write** 
 This is separate from the Cloudflare credentials held in GitHub Actions. If the Pages secret
 is absent, Super Admin can still view R2 backup history and start the workflow from GitHub.
 
+Use **Download ZIP** on a completed snapshot to prepare an offline copy. The first request
+queues the **Theresa backup ZIP** workflow using the existing backup credentials. When it
+finishes, download the ZIP from the same snapshot. The ZIP contains `database.sql.gz`,
+`manifest.json`, and the archived R2 objects listed in the manifest. It is unencrypted.
+Store it in restricted storage outside Cloudflare. The prepared ZIP stays in the private
+snapshot folder and shares its expiration. Download requests are recorded in Admin Action Logs.
+
 To restore production, open **Backups → Restore** on the selected snapshot and type
 `RESTORE LIVE BACKUP OK`. The **Theresa production restore** workflow uses the same GitHub
 secrets as the nightly backup. It restores to `theresa-nursing-db` and

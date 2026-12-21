@@ -22,6 +22,11 @@ export interface BackupOverview {
   snapshots: BackupSnapshot[];
 }
 
+export interface BackupZipStatus {
+  ready: boolean;
+  run: BackupRun | null;
+}
+
 export const BACKUP_WORKFLOW_URL = 'https://github.com/divith365/theresa/actions/workflows/theresa-backup.yml';
 export const RESTORE_WORKFLOW_URL = 'https://github.com/divith365/theresa/actions/workflows/theresa-restore-live.yml';
 export const DELETE_BACKUP_CONFIRMATION = 'DELETE BACKUP OK';

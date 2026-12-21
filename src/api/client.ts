@@ -1,7 +1,7 @@
 import * as mock from '../mock/store';
 import type { StudentContactPatch } from '../../shared/studentContact';
 import type { RosterBulkAuditRecord } from '../../shared/studentBulkUpdate';
-import type { BackupOverview } from '../../shared/backups';
+import type { BackupOverview, BackupZipStatus } from '../../shared/backups';
 import type { MarksImportMode } from '../../shared/semesterTemplates';
 import type { StudentSort, TeacherSort } from '../../shared/rosterSort';
 import type { FeeAccount, PassbookEntry, PassbookPosting, PassbookReportScope, PassbookStudent, StudentPassbook } from '../../shared/feePassbook';
@@ -181,6 +181,13 @@ export const api = {
     http<{ queued: true }>(`/api/v1/superadmin/backups/${encodeURIComponent(id)}/restore`, {
       method: 'POST', body: JSON.stringify({ confirmation }),
     }),
+  getBackupZipStatus: (id: string) =>
+    http<BackupZipStatus>(`/api/v1/superadmin/backups/${encodeURIComponent(id)}/zip/status`),
+  prepareBackupZip: (id: string) =>
+    http<BackupZipStatus>(`/api/v1/superadmin/backups/${encodeURIComponent(id)}/zip`, {
+      method: 'POST', body: JSON.stringify({}),
+    }),
+  backupZipUrl: (id: string) => `${API_BASE}/api/v1/superadmin/backups/${encodeURIComponent(id)}/zip`,
   getRosterAccounts: (userType: RosterUserType, inactive: boolean, q: string, page: number, semester?: number, allMatching = false) => {
     if (USE_MOCK) return runMock(() => mock.apiGetRosterAccounts(userType, inactive, q, page, semester, allMatching));
     const params = new URLSearchParams({ userType, inactive: String(inactive), q, page: String(page) });

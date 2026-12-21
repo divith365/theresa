@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { CloudUpload, ExternalLink, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
+import { CloudUpload, Download, ExternalLink, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { Navigate } from 'react-router-dom';
 import {
   BACKUP_WORKFLOW_URL, DELETE_BACKUP_CONFIRMATION,
   RESTORE_BACKUP_CONFIRMATION, RESTORE_WORKFLOW_URL, type BackupRun, type BackupSnapshot,
 } from '../../../shared/backups';
 import { api } from '../../api/client';
+import { BackupZipDialog } from '../../components/common/BackupZipDialog';
 import { AppShell } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -36,6 +37,7 @@ export function AdminBackupsPage() {
   const [restoreRequestedAt, setRestoreRequestedAt] = useState(0);
   const [error, setError] = useState('');
   const [selection, setSelection] = useState<{ snapshot: BackupSnapshot; action: 'delete' | 'restore' } | null>(null);
+  const [zipSnapshot, setZipSnapshot] = useState<BackupSnapshot | null>(null);
   const [confirmation, setConfirmation] = useState('');
   const [actionError, setActionError] = useState('');
   const query = useQuery({
@@ -169,6 +171,9 @@ export function AdminBackupsPage() {
                       {snapshot.databaseBytes !== null ? `D1 · ${formatSize(snapshot.databaseBytes)}` : 'D1 snapshot'}
                       {snapshot.attachmentCount !== null && ` · ${snapshot.attachmentCount} attachments`}
                     </p>
+                    <Button type="button" size="sm" variant="outline" disabled={snapshot.databaseBytes === null}
+                      leftIcon={<Download aria-hidden="true" className="size-3.5" />}
+                      onClick={() => setZipSnapshot(snapshot)}>Download ZIP</Button>
                     <Button type="button" size="sm" variant="outline"
                       disabled={data.workflowAccess !== 'ready' || data.backupRunning || data.restoreRunning || pendingRestore || snapshot.databaseBytes === null}
                       leftIcon={<RotateCcw aria-hidden="true" className="size-3.5" />}
@@ -183,6 +188,7 @@ export function AdminBackupsPage() {
           </section>
         </>}
       </div>
+      {zipSnapshot && <BackupZipDialog key={zipSnapshot.id} snapshot={zipSnapshot} onClose={() => setZipSnapshot(null)} />}
       <Modal open={Boolean(selection)} onClose={() => { if (!operate.isPending) setSelection(null); }}
         title={deleting ? 'Delete backup' : 'Restore live portal'} subtitle={selection?.snapshot.id}>
         {selection && <form className="space-y-3" onSubmit={(event) => {

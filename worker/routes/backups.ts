@@ -1,4 +1,4 @@
-import type { BackupOverview, BackupRun, BackupSnapshot } from '../../shared/backups';
+import type { BackupOverview, BackupRun, BackupSnapshot, BackupZipStatus } from '../../shared/backups';
 import { BACKUP_ID_PATTERN, DELETE_BACKUP_CONFIRMATION, RESTORE_BACKUP_CONFIRMATION } from '../../shared/backups';
 import { json, readJson, recordAdminAction, requireAuth } from '../helpers';
 import { type Env, HttpError } from '../types';
@@ -6,6 +6,7 @@ import { type Env, HttpError } from '../types';
 const apiRoot = 'https://api.github.com/repos/divith365/theresa/actions/workflows';
 const backupWorkflow = '/theresa-backup.yml';
 const restoreWorkflow = '/theresa-restore-live.yml';
+const zipWorkflow = '/theresa-backup-zip.yml';
 const responseHeaders = { 'Cache-Control': 'no-store' };
 const manifestKey = /^snapshots\/(\d{8}T\d{6}Z-[0-9a-f]{8})\/manifest\.json$/;
 const requestSetting = 'superadmin_backup_last_dispatch';
@@ -78,8 +79,78 @@ async function reserveWorkflowRequest(env: Env, actorId: string, setting: string
   if (reserved.meta.changes !== 1) throw new HttpError(409, 'A request was made recently. Refresh its status in a minute.');
 }
 
+async function handleBackupZip(id: string, status: boolean, method: string, request: Request, env: Env, actorId: string) {
+  if (!BACKUP_ID_PATTERN.test(id)) throw new HttpError(400, 'Choose a valid backup.');
+  const storage = env.BACKUPS;
+  if (!storage) throw new HttpError(503, 'Backup storage is unavailable.');
+  const prefix = `snapshots/${id}/`;
+  const manifest = await storage.head(prefix + 'manifest.json');
+  if (!manifest) throw new HttpError(404, 'That completed backup was not found.');
+  const key = prefix + 'backup.zip';
+
+  if (!status && method === 'GET') {
+    const fetchSite = request.headers.get('Sec-Fetch-Site');
+    if (fetchSite === 'cross-site') throw new HttpError(403, 'Open the download from the Backups page.');
+    const archive = await storage.get(key);
+    if (!archive) throw new HttpError(404, 'Prepare the backup ZIP before downloading.');
+    const count = archive.customMetadata?.['attachment-count'];
+    try {
+      await recordAdminAction(env.DB, actorId, 'BACKUP_ZIP_DOWNLOAD_STARTED', null, id, {
+        backupId: id, format: 'ZIP', database: 'database.sql.gz', manifest: 'manifest.json',
+        attachmentCount: count && /^\d+$/.test(count) ? Number(count) : null, archiveBytes: archive.size,
+      });
+    } catch (error) {
+      await archive.body.cancel();
+      throw error;
+    }
+    return new Response(archive.body, {
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="theresa-backup-${id}.zip"`,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, no-store',
+      },
+    });
+  }
+
+  if (await storage.head(key)) return json({ ready: true, run: null } satisfies BackupZipStatus, 200, responseHeaders);
+  const token = env.BACKUP_GITHUB_TOKEN;
+  if (!token) throw new HttpError(503, 'ZIP preparation is not configured in this environment.');
+  let run: GitHubRun | undefined;
+  try {
+    run = (await getRuns(token, zipWorkflow)).find((entry) => entry.display_title === `Package backup ${id}`);
+  } catch {
+    throw new HttpError(502, 'Could not check ZIP preparation in GitHub.');
+  }
+  if (method === 'GET' || (run && run.status !== 'completed')) {
+    return json({ ready: false, run: asBackupRun(run) } satisfies BackupZipStatus, 200, responseHeaders);
+  }
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== new URL(request.url).origin) throw new HttpError(403, 'Invalid request origin.');
+  if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) {
+    throw new HttpError(415, 'A JSON request is required.');
+  }
+  await reserveWorkflowRequest(env, actorId, 'superadmin_backup_zip_last_dispatch');
+  try {
+    const dispatched = await workflowRequest(token, zipWorkflow + '/dispatches', {
+      method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { backup_id: id } }),
+    });
+    if (!dispatched.ok) throw new Error('ZIP dispatch rejected.');
+  } catch {
+    throw new HttpError(502, 'GitHub did not confirm the ZIP request. Check the workflow before trying again.');
+  }
+  return json({ ready: false, run: null } satisfies BackupZipStatus, 202, responseHeaders);
+}
+
 export async function handleBackupRoutes(path: string, method: string, request: Request, env: Env) {
   const backupAction = path.match(/^\/api\/v1\/superadmin\/backups\/([^/]+)\/(delete|restore)$/);
+  const zip = path.match(/^\/api\/v1\/superadmin\/backups\/([^/]+)\/zip(\/status)?$/);
+  if (zip) {
+    if (method !== 'GET' && (method !== 'POST' || zip[2])) return null;
+    const actor = await requireAuth(request, env, ['ADMIN']);
+    if (!actor.isSuperAdmin) throw new HttpError(403, 'Super Admin access required.');
+    return handleBackupZip(zip[1], Boolean(zip[2]), method, request, env, actor.id);
+  }
   if (path !== '/api/v1/superadmin/backups' && !backupAction) return null;
   if (method !== 'POST' && (backupAction || method !== 'GET')) return null;
   const actor = await requireAuth(request, env, ['ADMIN']);
@@ -140,7 +211,7 @@ export async function handleBackupRoutes(path: string, method: string, request: 
       // Hide the completion marker before removing the dump. Shared objects
       // remain available for every other snapshot that references them.
       await storage.delete(prefix + 'manifest.json');
-      await storage.delete(prefix + 'database.sql.gz');
+      await storage.delete([prefix + 'database.sql.gz', prefix + 'backup.zip']);
       await recordAdminAction(env.DB, actor.id, 'BACKUP_DELETED', null, id).catch(() => {});
       return json({ deleted: true }, 200, responseHeaders);
     }

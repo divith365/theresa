@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 from uuid import uuid4
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -220,6 +221,25 @@ def verified_snapshot(directory, backup_id):
     return sql_path, attachments
 
 
+def package_snapshot(directory, backup_id):
+    _, attachments = verified_snapshot(directory, backup_id)
+    bundle = directory / "backup.zip"
+    with ZipFile(bundle, "w") as archive:
+        archive.write(directory / "database.sql.gz", "database.sql.gz")
+        archive.write(directory / "manifest.json", "manifest.json")
+        for item in attachments:
+            with tempfile.TemporaryDirectory(prefix="zip-object-", dir=directory) as temporary:
+                file = Path(temporary) / "object"
+                entry = r2("get-object", "--bucket", BACKUP_BUCKET, "--key", item["archive_key"],
+                           "--if-match", item["archive_etag"], file)
+                if entry.get("ETag") != item["archive_etag"] or file.stat().st_size != item["bytes"]:
+                    raise BackupError("An archived attachment changed while packaging the ZIP.")
+                archive.write(file, item["archive_key"])
+    key = f"{SNAPSHOTS}{backup_id}/backup.zip"
+    upload(bundle, key, "application/zip", {"attachment-count": str(len(attachments))})
+    print(f"Backup ZIP prepared with the database, manifest, and {len(attachments)} attachment(s).")
+
+
 def recover_attachment(item, target_bucket, directory):
     copy_object(BACKUP_BUCKET, item["archive_key"], target_bucket, item["source_key"], item["archive_etag"], directory)
     head = r2("head-object", "--bucket", target_bucket, "--key", item["source_key"])
@@ -316,6 +336,8 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("backup")
     sub.add_parser("check")
+    package = sub.add_parser("package")
+    package.add_argument("--backup-id", required=True)
     recovery = sub.add_parser("restore")
     for name in ("backup-id", "database", "bucket", "confirm-database"):
         recovery.add_argument("--" + name, required=True)
@@ -324,7 +346,7 @@ def main():
     production.add_argument("--confirmation", required=True)
     args = parser.parse_args()
     required = ["CLOUDFLARE_ACCOUNT_ID", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
-    if args.action != "check":
+    if args.action not in {"check", "package"}:
         required.append("CLOUDFLARE_API_TOKEN")
     missing = [name for name in required if not os.environ.get(name)]
     if missing:
@@ -338,6 +360,8 @@ def main():
         directory = Path(temporary)
         if args.action == "backup":
             backup(directory)
+        elif args.action == "package":
+            package_snapshot(directory, args.backup_id)
         elif args.action == "restore-production":
             restore_production(directory, args)
         else:

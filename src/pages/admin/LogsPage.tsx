@@ -510,6 +510,12 @@ export function LogsPage() {
                       <p className="text-xs text-slate-500">
                         By {a.adminName} · {formatIST(a.createdAt)}
                       </p>
+                      {a.action === 'BACKUP_ZIP_DOWNLOAD_STARTED' && (
+                        <p className="text-xs text-slate-600">
+                          Database snapshot · Backup manifest
+                          {typeof a.details.attachmentCount === 'number' && ` · ${a.details.attachmentCount} R2 attachments`}
+                        </p>
+                      )}
                     </div>
                     <Badge tone="slate">{a.action}</Badge>
                   </div>
