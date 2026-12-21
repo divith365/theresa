@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
@@ -27,6 +27,8 @@ export function StudentFormModal({
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const { session } = useAuth();
+  const canEditContact = isEdit && session?.userType === 'ADMIN';
+  const addressId = useId();
   const modules = useModuleSettings();
   const activeSemesters = modules.data?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
   const selectableSemesters = student && !activeSemesters.includes(student.semester ?? 1)
@@ -38,6 +40,9 @@ export function StudentFormModal({
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [parentPhone, setParentPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [emergencyContact, setEmergencyContact] = useState('');
+  const [address, setAddress] = useState('');
   const [year, setYear] = useState(defaultYear);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -50,6 +55,9 @@ export function StudentFormModal({
       setName(student?.name ?? '');
       setPhone(student?.phone ?? '');
       setParentPhone(student?.parentPhone ?? '');
+      setEmail(student?.email ?? '');
+      setEmergencyContact(student?.emergencyContact ?? '');
+      setAddress(student?.address ?? '');
       const preferredSemester = student?.semester ?? defaultYear;
       setYear(student || activeSemesters.includes(preferredSemester) ? preferredSemester : activeSemesters[0] ?? 1);
       setError('');
@@ -64,6 +72,9 @@ export function StudentFormModal({
     if (!isValidIndianPhone(phone)) return 'Student phone must be a valid 10-digit Indian mobile number.';
     if (parentPhone.trim() && !isValidIndianPhone(parentPhone)) {
       return 'Parent phone must be a valid 10-digit Indian mobile number.';
+    }
+    if (canEditContact && emergencyContact.trim() && !isValidIndianPhone(emergencyContact)) {
+      return 'Emergency contact must be a valid 10-digit Indian mobile number.';
     }
     return '';
   };
@@ -80,6 +91,11 @@ export function StudentFormModal({
           phone: normalizeIndianPhone(phone),
           parentPhone: parentPhone.trim() ? normalizeIndianPhone(parentPhone) : null,
           semester: year,
+          ...(canEditContact && {
+            email: email.trim() !== (student.email ?? '') ? email.trim() || null : undefined,
+            emergencyContact: emergencyContact.trim() !== (student.emergencyContact ?? '') ? emergencyContact.trim() || null : undefined,
+            address: address.trim() !== (student.address ?? '') ? address.trim() || null : undefined,
+          }),
         });
         showToast('Student details updated.');
         void queryClient.invalidateQueries({ queryKey: queryKeys.student(student.id) });
@@ -188,6 +204,22 @@ export function StudentFormModal({
               placeholder="Optional 10-digit mobile"
             />
           </div>
+
+          {canEditContact && (
+            <fieldset className="space-y-3 border-t border-slate-200 pt-3">
+              <legend className="pr-2 text-sm font-semibold text-slate-900">Contact &amp; Address Details</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input label="Email ID" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
+                <Input label="Emergency Contact Number" type="tel" inputMode="numeric" value={emergencyContact}
+                  onChange={(e) => setEmergencyContact(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor={addressId} className="block text-sm font-medium text-slate-700">Residential Address</label>
+                <textarea id={addressId} rows={2} maxLength={300} value={address} onChange={(e) => setAddress(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100" />
+              </div>
+            </fieldset>
+          )}
 
           {error && (
             <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>

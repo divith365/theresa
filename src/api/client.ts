@@ -1,4 +1,6 @@
 import * as mock from '../mock/store';
+import type { StudentContactPatch } from '../../shared/studentContact';
+import type { StudentBulkAuditRecord } from '../../shared/studentBulkUpdate';
 import type { BackupOverview } from '../../shared/backups';
 import type { MarksImportMode } from '../../shared/semesterTemplates';
 import type { StudentSort, TeacherSort } from '../../shared/rosterSort';
@@ -460,7 +462,7 @@ export const api = {
       phone?: string;
       parentPhone?: string | null;
       semester?: number;
-    }
+    } & StudentContactPatch
   ): Promise<StudentRecord> =>
     USE_MOCK
       ? runMock(() => mock.apiUpdateStudent(id, input))
@@ -506,6 +508,14 @@ export const api = {
   confirmStudentBulkUpdate: (previewId: string) =>
     http<{ updated: number }>('/api/v1/students/bulk-update/confirm', {
       method: 'POST', body: JSON.stringify({ previewId }),
+    }),
+
+  getStudentBulkAudit: (id: string) =>
+    http<StudentBulkAuditRecord>(`/api/v1/students/bulk-update/audit/${encodeURIComponent(id)}`),
+
+  undoStudentBulkUpdate: (id: string) =>
+    http<{ updated: number }>(`/api/v1/students/bulk-update/audit/${encodeURIComponent(id)}/undo`, {
+      method: 'POST', body: JSON.stringify({ confirm: true }),
     }),
 
   previewTeacherBulkUpdate: (file: File) => {

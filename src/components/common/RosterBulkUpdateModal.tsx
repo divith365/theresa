@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { RosterUpdatePreview, StudentUpdateValues } from '../../../shared/studentBulkUpdate';
+import { STUDENT_BULK_FIELDS, type RosterUpdatePreview, type StudentUpdateValues } from '../../../shared/studentBulkUpdate';
 import type { TeacherUpdateValues } from '../../../shared/teacherBulkUpdate';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
@@ -10,12 +10,7 @@ import { Modal } from '../ui/Modal';
 import { ExcelTransferSteps } from './ExcelTransferSteps';
 
 type Values = Partial<StudentUpdateValues & TeacherUpdateValues>;
-const studentFields = [
-  ['roll', 'Roll No.'],
-  ['registration', 'Registration number'],
-  ['phone', 'Student phone'],
-  ['parent', 'Parent phone'],
-] as const satisfies ReadonlyArray<readonly [keyof StudentUpdateValues, string]>;
+const studentFields = STUDENT_BULK_FIELDS.map(({ key, column }) => [key, column] as const);
 const teacherFields = [
   ['name', 'Name'],
   ['phone', 'Mobile number'],
@@ -80,7 +75,8 @@ export function RosterBulkUpdateModal({ kind, onClose, onExport, exporting, canE
         downloadLabel={`Export ${rosterLabel}`}
         downloadHint={isTeacher
           ? <>Fill only the New columns. Blank cells keep the current value. Enter CLEAR to remove a qualification.</>
-          : <>Edit Roll Number, Registration Number, Student Phone, or Parent Phone. Enter CLEAR to remove a registration number or parent phone.</>}
+          : <>Edit the name, roll number, registration number, phones, email, emergency contact, or address in a fresh export.
+            Type CLEAR to remove an optional value.</>}
         onDownload={() => void onExport()}
         downloadDisabled={!canExport}
         downloading={exporting}

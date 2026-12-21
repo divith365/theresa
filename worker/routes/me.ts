@@ -1,4 +1,6 @@
-import { json, readJson, recordStudentActivity, requireAuth } from '../helpers';
+import { hasStudentContactPatch, parseStudentContact, type StudentContactPatch } from '../../shared/studentContact';
+import { json, normalizeIndianPhone, readJson, recordStudentActivity, requireAuth } from '../helpers';
+import { prepareStudentContactSave } from '../studentContact';
 import { type Env, HttpError } from '../types';
 import { getAppModuleSettings } from '../settings';
 
@@ -225,67 +227,13 @@ export async function handleMeRoutes(
       .first<{ id: string }>();
     if (!stu) throw new HttpError(404, 'Student profile not found.');
 
-    const body = await readJson<{
-      address?: string | null;
-      emergencyContact?: string | null;
-      email?: string | null;
-    }>(request);
-
-    const current = await env.DB.prepare(
-      'SELECT address, emergency_contact, email FROM student_contact_details WHERE student_id = ?'
-    )
-      .bind(stu.id)
+    const body = await readJson<StudentContactPatch>(request);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Invalid contact details.');
+    const { contact, error } = parseStudentContact(body, normalizeIndianPhone);
+    if (!contact) throw new HttpError(400, error);
+    if (!hasStudentContactPatch(contact)) return handleMeRoutes(path, 'GET', request, env);
+    const saved = await prepareStudentContactSave(env.DB, stu.id, contact)
       .first<{ address: string | null; emergency_contact: string | null; email: string | null }>();
-
-    let nextEmail = current?.email ?? null;
-    if (body.email !== undefined) {
-      const trimmed = (body.email ?? '').trim();
-      if (trimmed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-        throw new HttpError(400, 'Please enter a valid email address.');
-      }
-      nextEmail = trimmed || null;
-    }
-
-    let nextEmergency = current?.emergency_contact ?? null;
-    if (body.emergencyContact !== undefined) {
-      const rawEc = (body.emergencyContact ?? '').trim();
-      if (rawEc) {
-        const digits = rawEc.replace(/[^\d]/g, '');
-        const norm =
-          digits.length === 12 && digits.startsWith('91')
-            ? digits.slice(2)
-            : digits.length === 11 && digits.startsWith('0')
-              ? digits.slice(1)
-              : digits;
-        if (!/^[6-9]\d{9}$/.test(norm)) {
-          throw new HttpError(400, 'Emergency contact must be a valid 10-digit Indian mobile number.');
-        }
-        nextEmergency = norm;
-      } else {
-        nextEmergency = null;
-      }
-    }
-
-    let nextAddress = current?.address ?? null;
-    if (body.address !== undefined) {
-      const trimmed = (body.address ?? '').trim();
-      if (trimmed.length > 300) {
-        throw new HttpError(400, 'Address must be 300 characters or fewer.');
-      }
-      nextAddress = trimmed || null;
-    }
-
-    await env.DB.prepare(
-      `INSERT INTO student_contact_details (student_id, address, emergency_contact, email, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(student_id) DO UPDATE SET
-         address = excluded.address,
-         emergency_contact = excluded.emergency_contact,
-         email = excluded.email,
-         updated_at = excluded.updated_at`
-    )
-      .bind(stu.id, nextAddress, nextEmergency, nextEmail, new Date().toISOString())
-      .run();
 
     await recordStudentActivity(env.DB, {
       studentId: stu.id,
@@ -297,9 +245,9 @@ export async function handleMeRoutes(
       action: 'PROFILE_UPDATED',
       summary: 'Updated profile contact details',
       details: {
-        hasAddress: Boolean(nextAddress),
-        hasEmergencyContact: Boolean(nextEmergency),
-        hasEmail: Boolean(nextEmail),
+        hasAddress: Boolean(saved?.address),
+        hasEmergencyContact: Boolean(saved?.emergency_contact),
+        hasEmail: Boolean(saved?.email),
       },
     }).catch(() => {});
 

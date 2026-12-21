@@ -1,6 +1,7 @@
 import { MAX_ROSTER_SELECTION } from '../../shared/roster';
 import { sortStudents, type StudentSort, type TeacherSort } from '../../shared/rosterSort';
 import { isNewPin } from '../../shared/pin';
+import { hasStudentContactPatch, parseStudentContact, type StudentContactPatch } from '../../shared/studentContact';
 import { MARKS_STUDENT_ID, marksImportDecision, marksOriginalColumn, marksUpdateHeadersMatch, marksWorkbookValue, type MarksImportMode } from '../../shared/semesterTemplates';
 import { FEE_ACCOUNTS, passbookBalance, type FeeAccount, type PassbookEntry, type PassbookPosting, type PassbookReportScope } from '../../shared/feePassbook';
 import {
@@ -1411,9 +1412,14 @@ export async function apiUpdateStudent(
     phone?: string;
     parentPhone?: string | null;
     semester?: number;
-  }
+  } & StudentContactPatch
 ): Promise<StudentRecord> {
   const { db, session } = requireSession(['ADMIN', 'TEACHER']);
+  if (hasStudentContactPatch(input) && session.userType !== 'ADMIN') {
+    throw new ApiError(403, 'Only an administrator can edit student contact details.');
+  }
+  const { contact, error } = parseStudentContact(input, normalizeIndianPhone);
+  if (!contact) throw new ApiError(400, error);
   const student = db.students.find((s) => s.id === studentId && s.isActive);
   if (!student) throw new ApiError(404, 'Student not found.');
   const user = db.users.find((u) => u.id === student.userId);
@@ -1471,6 +1477,7 @@ export async function apiUpdateStudent(
     student.registrationNumber = input.registrationNumber?.trim() || null;
   }
 
+  Object.assign(student, contact);
   if (semester !== previousSemester) loadMockFeeReceipts();
   saveDb(db);
   return student;
@@ -2197,43 +2204,14 @@ export async function apiGetMyStudentProfile(): Promise<StudentRecord> {
   return student;
 }
 
-export async function apiUpdateMyStudentProfile(input: {
-  address?: string | null;
-  emergencyContact?: string | null;
-  email?: string | null;
-}): Promise<StudentRecord> {
+export async function apiUpdateMyStudentProfile(input: StudentContactPatch): Promise<StudentRecord> {
   const { db, user } = requireSession(['STUDENT']);
   const student = db.students.find((s) => s.userId === user.id && s.isActive);
   if (!student) throw new ApiError(404, 'Student profile not found.');
 
-  if (input.email !== undefined) {
-    const trimmed = (input.email ?? '').trim();
-    if (trimmed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-      throw new ApiError(400, 'Please enter a valid email address.');
-    }
-    student.email = trimmed || null;
-  }
-
-  if (input.emergencyContact !== undefined) {
-    const raw = (input.emergencyContact ?? '').trim();
-    if (raw) {
-      const norm = normalizeIndianPhone(raw);
-      if (!isValidIndianPhone(norm)) {
-        throw new ApiError(400, 'Emergency contact must be a valid 10-digit Indian mobile number.');
-      }
-      student.emergencyContact = norm;
-    } else {
-      student.emergencyContact = null;
-    }
-  }
-
-  if (input.address !== undefined) {
-    const trimmed = (input.address ?? '').trim();
-    if (trimmed.length > 300) {
-      throw new ApiError(400, 'Address must be 300 characters or fewer.');
-    }
-    student.address = trimmed || null;
-  }
+  const { contact, error } = parseStudentContact(input, normalizeIndianPhone);
+  if (!contact) throw new ApiError(400, error);
+  Object.assign(student, contact);
 
   saveDb(db);
   return student;

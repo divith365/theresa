@@ -1,4 +1,5 @@
 import { sortStudents } from '../../shared/rosterSort';
+import { hasStudentContactPatch, parseStudentContact, type StudentContactPatch } from '../../shared/studentContact';
 import { parseUploadedSpreadsheet } from '../excel';
 import {
   isPhoneTaken,
@@ -11,6 +12,7 @@ import {
   requireAuth,
 } from '../helpers';
 import { getAppModuleSettings } from '../settings';
+import { prepareStudentContactSave } from '../studentContact';
 import { type AccountStatus, type Env, HttpError, uid } from '../types';
 import { getStudentFeeSummariesMap } from './fees';
 import { handleStudentBulkUpdate } from './studentBulkUpdate';
@@ -693,7 +695,13 @@ export async function handleStudentRoutes(
       phone?: string;
       parentPhone?: string | null;
       semester?: number;
-    }>(request);
+    } & StudentContactPatch>(request);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Invalid student details.');
+    if (hasStudentContactPatch(body) && actor.userType !== 'ADMIN') {
+      throw new HttpError(403, 'Only an administrator can edit student contact details.');
+    }
+    const { contact, error: contactError } = parseStudentContact(body, normalizeIndianPhone);
+    if (!contact) throw new HttpError(400, contactError);
 
     const nextSemester = body.semester ?? existing.semester;
     validateSemester(nextSemester);
@@ -756,6 +764,7 @@ export async function handleStudentRoutes(
       env.DB.prepare(
         'UPDATE students SET roll_number = ?, registration_number = ?, name = ?, parent_phone = ?, semester = ?, year = ? WHERE id = ?'
       ).bind(nextRoll, nextReg, nextName, nextParent, nextSemester, Math.ceil(nextSemester / 2), stuId),
+      ...(hasStudentContactPatch(contact) ? [prepareStudentContactSave(env.DB, stuId, contact)] : []),
     ]);
 
     const changedFields: string[] = [];
@@ -765,6 +774,9 @@ export async function handleStudentRoutes(
     if (nextParent !== existing.parent_phone) changedFields.push('parent phone');
     if (nextReg !== existing.registration_number) changedFields.push('registration number');
     if (nextSemester !== existing.semester) changedFields.push('semester');
+    if (contact.email !== undefined && contact.email !== existing.email) changedFields.push('email ID');
+    if (contact.emergencyContact !== undefined && contact.emergencyContact !== existing.emergency_contact) changedFields.push('emergency contact');
+    if (contact.address !== undefined && contact.address !== existing.address) changedFields.push('address');
 
     if (changedFields.length > 0) {
       await recordStudentActivity(env.DB, {

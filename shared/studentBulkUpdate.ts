@@ -1,15 +1,28 @@
-export const STUDENT_UPDATE_COLUMNS = [
-  'Student ID', 'Original Roll Number', 'Original Registration Number', 'Original Student Phone', 'Original Parent Phone',
-] as const;
-
 export const STUDENT_LEGACY_UPDATE_COLUMNS = ['New Roll Number', 'New Student Phone', 'New Parent Phone', 'Student ID'] as const;
 
 export interface StudentUpdateValues {
+  name: string;
   roll: string;
   registration: string | null;
   phone: string;
   parent: string | null;
+  email: string | null;
+  emergencyContact: string | null;
+  address: string | null;
 }
+
+export const STUDENT_BULK_FIELDS = [
+  { key: 'name', column: 'Name' },
+  { key: 'roll', column: 'Roll Number' },
+  { key: 'registration', column: 'Registration Number' },
+  { key: 'phone', column: 'Student Phone' },
+  { key: 'parent', column: 'Parent Phone' },
+  { key: 'email', column: 'Email ID' },
+  { key: 'emergencyContact', column: 'Emergency Contact' },
+  { key: 'address', column: 'Address' },
+] as const satisfies ReadonlyArray<{ key: keyof StudentUpdateValues; column: string }>;
+
+export const STUDENT_UPDATE_COLUMNS = ['Student ID', ...STUDENT_BULK_FIELDS.map(({ column }) => `Original ${column}`)];
 
 export interface RosterUpdateRow<Values = StudentUpdateValues> {
   rowNumber: number;
@@ -26,3 +39,15 @@ export interface RosterUpdatePreview<Values = StudentUpdateValues> {
 
 export type StudentUpdateRow = RosterUpdateRow;
 export type StudentUpdatePreview = RosterUpdatePreview;
+
+export interface StudentBulkAuditRow {
+  id: string;
+  name: string;
+  fields: { field: keyof StudentUpdateValues; before: string | null; after: string | null }[];
+}
+
+export interface StudentBulkAuditRecord {
+  count: number;
+  changes: StudentBulkAuditRow[];
+  undoneAt: string | null;
+}

@@ -8,7 +8,7 @@ import type {
 } from '../types';
 import type { WorkSheet } from 'xlsx-js-style';
 import { createOfficialWorksheet } from './workbookStyle';
-import { STUDENT_UPDATE_COLUMNS } from '../../shared/studentBulkUpdate';
+import { STUDENT_BULK_FIELDS, STUDENT_UPDATE_COLUMNS, type StudentUpdateValues } from '../../shared/studentBulkUpdate';
 import { TEACHER_UPDATE_COLUMNS } from '../../shared/teacherBulkUpdate';
 import { formatIST } from './date';
 import {
@@ -340,7 +340,12 @@ export async function exportStudentsToExcel(
     'Status',
     ...(includeUpdateColumns ? STUDENT_UPDATE_COLUMNS : []),
   ];
-  const rows = students.map((s) => [
+  const rows = students.map((s) => {
+    const editable: StudentUpdateValues = {
+      name: s.name, roll: s.rollNumber, registration: s.registrationNumber, phone: s.phone,
+      parent: s.parentPhone, email: s.email, emergencyContact: s.emergencyContact, address: s.address,
+    };
+    return [
     s.rollNumber,
     s.registrationNumber ?? '',
     s.name,
@@ -352,8 +357,9 @@ export async function exportStudentsToExcel(
     s.program,
     s.year,
     s.status,
-    ...(includeUpdateColumns ? [s.id, s.rollNumber, s.registrationNumber ?? '', s.phone, s.parentPhone ?? ''] : []),
-  ]);
+      ...(includeUpdateColumns ? [s.id, ...STUDENT_BULK_FIELDS.map(({ key }) => editable[key] ?? '')] : []),
+    ];
+  });
   const ws = createOfficialWorksheet(XLSX.utils, [headers, ...rows], 0);
   ws['!cols'] = [
     { wch: 14 },
