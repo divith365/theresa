@@ -4,6 +4,7 @@ import { type Env, HttpError, uid } from '../types';
 import { getAppModuleSettings } from '../settings';
 import { MARKS_STUDENT_ID, marksImportDecision, marksOriginalColumn, marksUpdateHeadersMatch, marksWorkbookValue } from '../../shared/semesterTemplates';
 import { handleMarksUploadAudit } from './marksUploadUndo';
+import { captureMarksVersion, handleMarksVersions, pruneMarksVersions } from './marksVersions';
 
 type CurriculumSubject = {
   id: string;
@@ -33,6 +34,9 @@ export async function handleMarksRoutes(
   request: Request,
   env: Env
 ): Promise<Response | null> {
+  if (path === '/api/v1/marks/versions' || path.startsWith('/api/v1/marks/versions/')) {
+    return handleMarksVersions(path, method, request, env);
+  }
   const uploadAudit = path.match(/^\/api\/v1\/marks\/bulk\/audit\/([a-z0-9-]+)(\/undo)?$/);
   if (uploadAudit) return handleMarksUploadAudit(uploadAudit[1], Boolean(uploadAudit[2]), method, request, env);
 
@@ -656,6 +660,8 @@ export async function handleMarksRoutes(
     // The audit upload row is inserted only if every mark still matches the preview.
     // Its unique ID gates every write in this transaction, including preview consumption.
     const approved = 'EXISTS (SELECT 1 FROM upload_logs WHERE id = ?)';
+    const sheet = { semester: preview.year, examId: preview.examId };
+    const claim = { sql: approved, args: [uploadLogId] };
     const [applied] = await env.DB.batch<{ rows_added: number; rows_updated: number }>([
       env.DB.prepare(
         `${candidates}, checked AS (
@@ -688,6 +694,7 @@ export async function handleMarksRoutes(
       ).bind(payload, preview.year, preview.year, preview.examId, uploadLogId, actor.id, now,
         preview.fileName, preview.year, preview.examId, preview.totalRows, preview.errors.length, JSON.stringify(preview.errors),
         body.previewId, actor.id, now, changes.length),
+      captureMarksVersion(env.DB, sheet, 'BASELINE', actor.id, now, claim),
       env.DB.prepare(
         `${candidates}
          INSERT INTO marks_change_log (id, marks_id, student_id, subject_id, exam_id, old_value, new_value,
@@ -717,6 +724,8 @@ export async function handleMarksRoutes(
          JOIN exams ex ON ex.id = ? WHERE ${approved} GROUP BY st.id`
       ).bind(payload, actor.id, actor.name, actor.userType, preview.fileName, uploadLogId, now, preview.examId, uploadLogId),
       env.DB.prepare(`DELETE FROM bulk_previews WHERE id = ? AND ${approved}`).bind(body.previewId, uploadLogId),
+      captureMarksVersion(env.DB, sheet, 'UPLOAD', actor.id, now, claim),
+      pruneMarksVersions(env.DB, sheet, claim),
     ]);
     const totals = applied.results[0];
     if (!totals) {

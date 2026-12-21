@@ -3,6 +3,7 @@ import type { StudentContactPatch } from '../../shared/studentContact';
 import type { RosterBulkAuditRecord } from '../../shared/studentBulkUpdate';
 import type { BackupOverview, BackupZipStatus } from '../../shared/backups';
 import type { MarksImportMode } from '../../shared/semesterTemplates';
+import type { MarksVersion, MarksVersionPreview } from '../../shared/marksVersions';
 import type { StudentSort, TeacherSort } from '../../shared/rosterSort';
 import type { FeeAccount, PassbookEntry, PassbookPosting, PassbookReportScope, PassbookStudent, StudentPassbook } from '../../shared/feePassbook';
 import type {
@@ -557,6 +558,15 @@ export const api = {
           method: 'PATCH',
           body: JSON.stringify({ examId, edits }),
         }),
+
+  getMarksVersions: (semester: number, examId: string) =>
+    http<MarksVersion[]>(`/api/v1/marks/versions?semester=${semester}&exam=${encodeURIComponent(examId)}`),
+  previewMarksVersion: (id: string) =>
+    http<MarksVersionPreview>(`/api/v1/marks/versions/${encodeURIComponent(id)}`),
+  restoreMarksVersion: (id: string, revision: number) =>
+    http<{ restored: number }>(`/api/v1/marks/versions/${encodeURIComponent(id)}/restore`, {
+      method: 'POST', body: JSON.stringify({ confirm: true, revision }),
+    }),
 
   previewMarksBulk: (file: File, year: number, examId: string, mode: MarksImportMode = 'add'): Promise<MarksBulkPreview> => {
     if (USE_MOCK) return runMock(() => mock.apiPreviewMarksBulk(file, year, examId, mode));

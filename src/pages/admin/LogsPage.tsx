@@ -365,6 +365,7 @@ export function LogsPage() {
                 <option value="MANUAL">Manual Grid Edit</option>
                 <option value="UPLOAD">Excel Upload</option>
                 <option value="UNDO">Upload Undo</option>
+                <option value="RESTORE">Version Restore</option>
               </select>
             </div>
 

@@ -1,6 +1,7 @@
 import { json, readJson, requireAuth } from '../helpers';
 import { getAppModuleSettings } from '../settings';
 import { type Env, HttpError, uid } from '../types';
+import { captureMarksVersion, pruneMarksVersions } from './marksVersions';
 
 const originalChanges = "upload_log_id = ? AND source = 'UPLOAD' AND previous_row_exists IS NOT NULL";
 const approved = 'EXISTS (SELECT 1 FROM upload_logs WHERE id = l.upload_log_id AND marks_undo_id = ?)';
@@ -28,9 +29,9 @@ export async function handleMarksUploadAudit(id: string, undo: boolean, method: 
   if (!(await getAppModuleSettings(db)).marksEnabled) {
     throw new HttpError(403, 'Marks & Results are currently disabled by admin.');
   }
-  const upload = await db.prepare(`SELECT marks_undo_count AS count, marks_undone_at AS undoneAt
+  const upload = await db.prepare(`SELECT marks_undo_count AS count, marks_undone_at AS undoneAt, year AS semester, exam_id AS examId
     FROM upload_logs WHERE id = ? AND upload_type = 'MARKS' AND marks_undo_count > 0`)
-    .bind(id).first<{ count: number; undoneAt: string | null }>();
+    .bind(id).first<{ count: number; undoneAt: string | null; semester: number; examId: string }>();
   if (!upload) throw new HttpError(404, 'Before-and-after marks are unavailable for this upload.');
 
   if (!undo) {
@@ -50,6 +51,7 @@ export async function handleMarksUploadAudit(id: string, undo: boolean, method: 
   if (confirm !== true) throw new HttpError(400, 'Confirm before undoing this upload.');
   const now = new Date().toISOString();
   const undoId = uid('aal');
+  const versionClaim = { sql: 'EXISTS (SELECT 1 FROM upload_logs WHERE id = ? AND marks_undo_id = ?)', args: [id, undoId] };
 
   const [claim] = await db.batch<{ marks_undo_count: number }>([
     // Only the transaction that claims this upload may write marks or audit entries.
@@ -58,6 +60,7 @@ export async function handleMarksUploadAudit(id: string, undo: boolean, method: 
         AND marks_undo_count = (SELECT COUNT(*) FROM marks_change_log WHERE ${originalChanges})
         AND NOT EXISTS (${findConflicts})
       RETURNING marks_undo_count`).bind(undoId, now, id, id, id),
+    captureMarksVersion(db, upload, 'BASELINE', actor.id, now, versionClaim),
     db.prepare(`INSERT INTO marks_change_log (
         id, marks_id, student_id, subject_id, exam_id, old_value, new_value,
         old_absent, new_absent, changed_by, changed_at, source, upload_log_id
@@ -73,6 +76,8 @@ export async function handleMarksUploadAudit(id: string, undo: boolean, method: 
     db.prepare(`INSERT INTO admin_action_logs (id, admin_id, action, created_at, details)
       SELECT ?, ?, 'MARKS_UPLOAD_UNDONE', ?, json_object('uploadLogId', id, 'fileName', file_name, 'count', marks_undo_count)
       FROM upload_logs WHERE id = ? AND marks_undo_id = ?`).bind(undoId, actor.id, now, id, undoId),
+    captureMarksVersion(db, upload, 'UNDO', actor.id, now, versionClaim),
+    pruneMarksVersions(db, upload, versionClaim),
   ]);
 
   const restored = claim.results[0]?.marks_undo_count;

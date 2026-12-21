@@ -566,8 +566,7 @@ export async function handleStudentRoutes(
       .bind(studentId).first<{ id: string; user_id: string; name: string; year: number; semester: number }>();
     if (!student) throw new HttpError(404, 'Student not found.');
     if (semester >= student.semester) throw new HttpError(400, 'Only results from a past semester can be deleted.');
-    // Both statements use the same filter in a single transaction. Recheck the
-    // student's current semester inside that transaction before deleting.
+    // Recheck the student's current semester before deleting live and versioned results.
     const filter = `student_id = ?
       AND subject_id IN (SELECT id FROM subjects WHERE semester = ?)
       AND EXISTS (SELECT 1 FROM students s WHERE s.id = marks.student_id AND s.semester > ?)`;
@@ -581,6 +580,11 @@ export async function handleStudentRoutes(
       ).bind(uid('aal'), admin.id, student.user_id, `${student.name} · Semester ${semester}`,
         new Date().toISOString(), studentId, semester, studentId, semester, semester),
       env.DB.prepare(`DELETE FROM marks WHERE ${filter}`).bind(studentId, semester, semester),
+      env.DB.prepare(`DELETE FROM marks_version_cells WHERE student_id = ?
+        AND version_id IN (SELECT id FROM marks_versions WHERE semester = ?)
+        AND changes() > 0
+        AND EXISTS (SELECT 1 FROM students WHERE id = ? AND semester > ?)`)
+        .bind(studentId, semester, studentId, semester),
     ]);
     const deletedCount = removed.meta.changes;
     if (!deletedCount) {

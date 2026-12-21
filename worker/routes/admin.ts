@@ -772,7 +772,8 @@ export async function handleAdminRoutes(
               m.subject_id, sb.name AS subject_name, m.exam_id, ex.name AS exam_name,
               m.old_value, m.new_value, m.old_absent, m.new_absent, m.changed_by,
               CASE WHEN usr.user_type = 'ADMIN' THEN 'College Admin' ELSE COALESCE(t.name, 'User') END AS changed_by_name,
-              m.changed_at, CASE WHEN m.source = 'MANUAL' AND m.upload_log_id IS NOT NULL THEN 'UNDO' ELSE m.source END AS source
+              m.changed_at, CASE WHEN m.version_restore_id IS NOT NULL THEN 'RESTORE'
+                WHEN m.source = 'MANUAL' AND m.upload_log_id IS NOT NULL THEN 'UNDO' ELSE m.source END AS source
        FROM marks_change_log m
        JOIN students st ON st.id = m.student_id
        JOIN subjects sb ON sb.id = m.subject_id

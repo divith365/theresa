@@ -192,7 +192,7 @@ export interface MarksChangeLog {
   changedBy: string;
   changedByName: string;
   changedAt: string;
-  source: 'UPLOAD' | 'MANUAL' | 'UNDO';
+  source: 'UPLOAD' | 'MANUAL' | 'UNDO' | 'RESTORE';
 }
 
 export type LoginResult =

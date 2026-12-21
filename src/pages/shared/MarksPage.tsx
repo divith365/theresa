@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useBlocker } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ArrowUpDown, RotateCcw, Save, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, History, RotateCcw, Save, Search } from 'lucide-react';
 import type { MarksImportMode } from '../../../shared/semesterTemplates';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useExamsAndSubjects, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
 import type { StudentMarkCellEdit } from '../../types';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { ExcelHeaderActions } from '../../components/common/ExcelHeaderActions';
+import { MarksVersionsDialog } from '../../components/common/MarksVersionsDialog';
 import { AppShell } from '../../components/layout/AppShell';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/Modal';
@@ -50,6 +52,7 @@ function parseCellInput(raw: string, maxMarks: number): ParsedEdit {
 export function MarksPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const { session } = useAuth();
   const modules = useModuleSettings();
   const activeSemesters = modules.data?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
 
@@ -64,6 +67,7 @@ export function MarksPage() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [uploadMode, setUploadMode] = useState<MarksImportMode | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [pendingExamSwitch, setPendingExamSwitch] = useState<string | null>(null);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
@@ -293,15 +297,22 @@ export function MarksPage() {
             ))}
           </select>
 
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
-            <input
-              type="search"
-              value={filterText}
-              onChange={(e) => setFilterText(e.target.value)}
-              placeholder="Filter roll no or student..."
-              className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-sm"
-            />
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+              <input
+                type="search"
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                placeholder="Student or roll no."
+                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-sm"
+              />
+            </div>
+            {session?.userType === 'ADMIN' && <Button type="button" size="sm" variant="outline"
+              className="min-h-11 shrink-0" title="View marks version history" disabled={!grid || hasUnsavedChanges || saving}
+              leftIcon={<History aria-hidden="true" className="size-4" />} onClick={() => setHistoryOpen(true)}>
+              Versions
+            </Button>}
           </div>
         </div>
 
@@ -481,6 +492,9 @@ export function MarksPage() {
           </div>
         )}
       </div>
+
+      {historyOpen && grid && <MarksVersionsDialog semester={year} examId={examId}
+        examName={grid.exam.name} onClose={() => setHistoryOpen(false)} />}
 
       <UploadWizardModal
         open={uploadMode !== null}

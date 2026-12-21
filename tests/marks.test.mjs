@@ -79,7 +79,7 @@ async function fixture(t) {
     return response.json();
   }
 
-  async function upload(mode, scores, originals = [], actor = 'teacher') {
+  async function upload(mode, scores, originals = [], actor = 'teacher', assessment = { id: exam, name: examName }) {
     const update = mode === 'update';
     const headers = ['Roll Number', 'Name', 'Nursing', 'Health', 'Care'];
     if (update) headers.push(MARKS_STUDENT_ID, ...['nursing', 'health', 'care'].map(marksOriginalColumn));
@@ -87,13 +87,13 @@ async function fixture(t) {
     if (update) row.push('stu', ...originals);
     const workbook = utils.book_new();
     utils.book_append_sheet(workbook, utils.aoa_to_sheet([
-      [semesterTemplateTitle(1, update ? 'Marks Update' : 'Marks Upload', examName)],
+      [semesterTemplateTitle(1, update ? 'Marks Update' : 'Marks Upload', assessment.name)],
       headers, [SUBJECT_MAXIMUM_ROW, '', 50, 50, 50], row,
     ]), 'Marks');
     const form = new FormData();
     form.append('file', new File([write(workbook, { type: 'buffer', bookType: 'xlsx' })], 'marks.xlsx'));
     form.set('year', '1');
-    form.set('examId', exam);
+    form.set('examId', assessment.id);
     form.set('mode', mode);
     const preview = await call(`${marks}/bulk/preview`, 'POST', form, actor);
     assert.deepEqual(preview.errors, []);
@@ -247,4 +247,114 @@ test('clearing admin actions keeps only the latest clear record and is restricte
   assert.deepEqual(actionIds(), [event.id]);
   assert.equal((await clear('super')).deletedCount, 0);
   assert.deepEqual(actionIds(), [event.id]);
+});
+
+const versionRoute = `${marks}/versions`;
+const versionList = (examId = exam) => `${versionRoute}?semester=1&exam=${examId}`;
+const versionUrl = (id) => `${versionRoute}/${id}`;
+
+test('bulk saves capture history and restoring the baseline creates a new version with scores, AB, and blanks', async (t) => {
+  const { call, upload, mark } = await fixture(t);
+  assert.deepEqual(await call(versionList()), []);
+  await upload('update', [38, 27, ''], [32, 'AB', '']);
+  await upload('add', ['', '', 41]);
+  const versions = await call(versionList());
+  assert.deepEqual(versions.map(({ version, kind }) => [version, kind]), [[3, 'UPLOAD'], [2, 'UPLOAD'], [1, 'BASELINE']]);
+  const baseline = versionUrl(versions.at(-1).id);
+  const preview = await call(baseline);
+  assert.deepEqual(preview.changes.map(({ subjectName, newValue, newAbsent }) => [subjectName, newValue, newAbsent]),
+    [['Care', null, 0], ['Health', null, 1], ['Nursing', 32, 0]]);
+  assert.equal((await call(`${baseline}/restore`, 'POST', { revision: preview.revision, confirm: true })).restored, 3);
+  assert.deepEqual(mark('nursing'), [32, 0]);
+  assert.deepEqual(mark('health'), [null, 1]);
+  assert.equal(mark('care'), null);
+  assert.equal((await call(versionList()))[0].kind, 'RESTORE');
+  assert.equal((await call(`${logs}/marks-changes?source=RESTORE`)).length, 3);
+  assert.equal((await call(`${logs}/actions`))[0].action, 'MARKS_VERSION_RESTORED');
+  assert.deepEqual((await call(baseline)).changes, []);
+});
+
+test('manual edits make an open version preview stale and are checkpointed before a later confirmed restore', async (t) => {
+  const { call, upload, edit, mark } = await fixture(t);
+  await upload('add', ['', '', 41]);
+  const [, baseline] = await call(versionList());
+  const path = versionUrl(baseline.id);
+  const stale = await call(path);
+  await edit('nursing', 40);
+  assert.equal((await call(versionList())).length, 2);
+  await assert.rejects(call(`${path}/restore`, 'POST', { revision: stale.revision, confirm: true }), { status: 409 });
+  assert.deepEqual(mark('care'), [41, 0]);
+  assert.deepEqual(mark('nursing'), [40, 0]);
+
+  const fresh = await call(path);
+  assert.equal((await call(`${path}/restore`, 'POST', { revision: fresh.revision, confirm: true })).restored, 2);
+  const [restored, checkpoint] = await call(versionList());
+  assert.equal(restored.kind, 'RESTORE');
+  assert.equal(checkpoint.kind, 'CHECKPOINT');
+  assert.deepEqual((await call(versionUrl(checkpoint.id))).changes.map(({ subjectName, newValue }) => [subjectName, newValue]),
+    [['Care', 41], ['Nursing', 40]]);
+});
+
+test('history keeps the latest ten per exam and Undo records another version', async (t) => {
+  const { sql, call, upload, undo } = await fixture(t);
+  await upload('add', ['', '', 30]);
+  const first = (await call(versionList())).at(-1);
+  let recent;
+  for (let score = 31; score <= 40; score++) {
+    recent = await upload('update', ['', '', score], [32, 'AB', score - 1]);
+  }
+  assert.deepEqual((await call(versionList())).map(({ version }) => version), [12, 11, 10, 9, 8, 7, 6, 5, 4, 3]);
+  await assert.rejects(call(versionUrl(first.id)), { status: 404 });
+  await undo(recent);
+  assert.equal((await call(versionList()))[0].kind, 'UNDO');
+  assert.equal((await call(versionList())).length, 10);
+  assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM marks_version_cells WHERE version_id = ?').get(first.id).count, 0);
+  sql.exec("INSERT INTO exams (id, name, max_marks, display_order) VALUES ('another-exam', 'Another Exam', 50, 100)");
+  await upload('add', [15, '', ''], [], 'teacher', { id: 'another-exam', name: 'Another Exam' });
+  assert.deepEqual((await call(versionList('another-exam'))).map(({ version }) => version), [2, 1]);
+  assert.equal((await call(versionList()))[0].version, 13);
+});
+
+test('restore rejects changed rosters, scores above a lowered maximum, and unauthorized users', async (t) => {
+  const { sql, call, upload, mark } = await fixture(t);
+  await upload('update', [20, '', ''], [32, 'AB', '']);
+  const [, baseline] = await call(versionList());
+  const path = versionUrl(baseline.id);
+  await assert.rejects(call(versionList(), 'GET', undefined, 'teacher'), { status: 403 });
+  const preview = await call(path);
+  await assert.rejects(call(`${path}/restore`, 'POST', { revision: preview.revision, confirm: true }, 'teacher'), { status: 403 });
+  sql.exec("UPDATE students SET semester = 2 WHERE id = 'stu'");
+  await assert.rejects(call(path), /roster or subjects have changed/);
+  sql.exec("UPDATE students SET semester = 1 WHERE id = 'stu'");
+  await call('/api/v1/curriculum/nursing', 'PATCH', { subject: 'Nursing', maxMarks: 25 });
+  const limited = await call(path);
+  assert.equal(limited.changes[0].exceedsMaximum, 1);
+  await assert.rejects(call(`${path}/restore`, 'POST', { revision: limited.revision, confirm: true }), { status: 409 });
+  assert.deepEqual(mark('nursing'), [20, 0]);
+});
+
+test('a failed version write rolls back the restore and preserves the saved marks', async (t) => {
+  const { sql, call, upload, mark } = await fixture(t);
+  await upload('update', [38, 27, ''], [32, 'AB', '']);
+  const [, baseline] = await call(versionList());
+  const path = versionUrl(baseline.id);
+  const preview = await call(path);
+  sql.exec(`CREATE TRIGGER fixture_version_failure BEFORE INSERT ON marks_versions WHEN NEW.kind = 'RESTORE'
+    BEGIN SELECT RAISE(ABORT, 'fixture version failure'); END`);
+  await assert.rejects(call(`${path}/restore`, 'POST', { revision: preview.revision, confirm: true }), /fixture version failure/);
+  assert.deepEqual(mark('nursing'), [38, 0]);
+  assert.deepEqual(mark('health'), [27, 0]);
+  assert.deepEqual(await call(`${logs}/marks-changes?source=RESTORE`), []);
+  assert.equal((await call(versionList())).length, 2);
+});
+
+test('an unsuccessful bulk save leaves both live marks and version history untouched', async (t) => {
+  const { sql, call, upload, mark } = await fixture(t);
+  sql.exec(`CREATE TRIGGER fixture_upload_version_failure BEFORE INSERT ON marks_versions WHEN NEW.kind = 'UPLOAD'
+    BEGIN SELECT RAISE(ABORT, 'fixture upload version failure'); END`);
+  await assert.rejects(upload('update', [38, 27, ''], [32, 'AB', '']), /fixture upload version failure/);
+  assert.deepEqual(mark('nursing'), [32, 0]);
+  assert.deepEqual(mark('health'), [null, 1]);
+  assert.deepEqual(await call(versionList()), []);
+  assert.deepEqual(await call(`${logs}/uploads`), []);
 });
