@@ -13,7 +13,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
-import { processTeacherPhoto } from '../../utils/image';
+import { processProfilePhoto } from '../../utils/image';
 import { formatPhoneDisplay } from '../../utils/phone';
 
 export function ProfilePage() {
@@ -27,6 +27,7 @@ export function ProfilePage() {
   // Teacher editable state
   const [qualification, setQualification] = useState('');
   const [email, setEmail] = useState('');
+  const [emergencyContact, setEmergencyContact] = useState('');
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [savingTeacher, setSavingTeacher] = useState(false);
   const [photoError, setPhotoError] = useState('');
@@ -53,6 +54,7 @@ export function ProfilePage() {
     if (teacherQuery.data) {
       setQualification(teacherQuery.data.qualification ?? '');
       setEmail(teacherQuery.data.email ?? '');
+      setEmergencyContact(teacherQuery.data.emergencyContact ?? '');
       setPhotoUrl(teacherQuery.data.photoUrl ?? null);
     }
   }, [teacherQuery.data]);
@@ -67,10 +69,11 @@ export function ProfilePage() {
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setPhotoError('');
     try {
-      const resized = await processTeacherPhoto(file);
+      const resized = await processProfilePhoto(file);
       setPhotoUrl(resized);
       showToast('Photo resized to 512px. Tap Save Profile to apply.', 'info');
     } catch (err) {
@@ -82,8 +85,13 @@ export function ProfilePage() {
     e.preventDefault();
     setSavingTeacher(true);
     try {
-      await api.updateMyTeacherProfile({ qualification, email, photoUrl });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.myTeacherProfile });
+      const updated = await api.updateMyTeacherProfile({
+        qualification,
+        email,
+        photoUrl,
+        emergencyContact: emergencyContact === (teacherQuery.data?.emergencyContact ?? '') ? undefined : emergencyContact,
+      });
+      queryClient.setQueryData(queryKeys.myTeacherProfile, updated);
       void queryClient.invalidateQueries({ queryKey: ['teachers'] });
       showToast('Profile updated.');
     } catch (err) {
@@ -156,10 +164,10 @@ export function ProfilePage() {
                       <img
                         src={photoUrl}
                         alt={teacherQuery.data.name}
-                        className="profile-photo-preview h-20 w-20 rounded-2xl border border-slate-200 object-cover"
+                        className="profile-photo-preview h-20 w-20 shrink-0 rounded-2xl border border-slate-200 object-cover"
                       />
                     ) : (
-                      <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-teal-100 text-xl font-bold text-teal-800">
+                      <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-teal-100 text-xl font-bold text-teal-800">
                         {teacherQuery.data.name
                           .split(/\s+/)
                           .slice(0, 2)
@@ -167,7 +175,9 @@ export function ProfilePage() {
                           .join('')}
                       </div>
                     )}
-                    <div className="space-y-1.5">
+                    <div className="min-w-0 space-y-1.5">
+                      <p className="break-words font-semibold text-slate-900">{teacherQuery.data.name}</p>
+                      <p className="text-sm font-medium text-teal-800">{teacherQuery.data.roleLabelName || 'Faculty'}</p>
                       <input
                         ref={fileRef}
                         type="file"
@@ -198,32 +208,31 @@ export function ProfilePage() {
                         )}
                       </div>
                       <p className="text-[11px] text-slate-400">
-                        JPG, PNG, or WebP · Max 15 MB · Resized and compressed (512px)
+                        JPG, PNG, or WebP · Max 5 MB
                       </p>
                       {photoError && <p className="text-xs font-medium text-rose-600">{photoError}</p>}
                     </div>
                   </div>
                 </div>
 
-                {/* Read-only identity fields */}
-                <dl className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm sm:grid-cols-3">
-                  <div>
-                    <dt className="text-xs text-slate-500">Name (Read-only)</dt>
-                    <dd className="font-semibold text-slate-900">{teacherQuery.data.name}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-slate-500">Phone (Read-only)</dt>
-                    <dd className="font-semibold text-slate-900 tabular-nums">
-                      {formatPhoneDisplay(teacherQuery.data.phone)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-slate-500">Role Label</dt>
-                    <dd className="font-semibold text-teal-800">
-                      {teacherQuery.data.roleLabelName || 'Faculty'}
-                    </dd>
-                  </div>
-                </dl>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <Input
+                    label="Phone (Read-only)"
+                    type="tel"
+                    value={formatPhoneDisplay(teacherQuery.data.phone)}
+                    readOnly
+                    className="bg-slate-50 tabular-nums"
+                  />
+                  <Input
+                    label="Emergency Contact"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    value={emergencyContact}
+                    onChange={(e) => setEmergencyContact(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    placeholder="10-digit number"
+                  />
+                </div>
 
                 <Input
                   label="Qualification"

@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { Camera, User } from 'lucide-react';
 import { api } from '../../api/client';
 import { useToast } from '../../context/ToastContext';
-import { processTeacherPhoto } from '../../utils/image';
+import { processProfilePhoto } from '../../utils/image';
 
 interface ProfilePhotoUploadProps {
   kind: 'teacher' | 'student';
@@ -21,7 +21,7 @@ export function ProfilePhotoUpload({ kind, id, name, photoUrl, onSaved, compact 
   async function upload(file: File) {
     setBusy(true);
     try {
-      const photo = await processTeacherPhoto(file);
+      const photo = await processProfilePhoto(file);
       await api.uploadProfilePhoto(kind, id, photo);
       onSaved();
       showToast('Profile photo saved.');

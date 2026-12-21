@@ -201,7 +201,7 @@ export async function handleStudentRoutes(
   }
 
   if (path === '/api/v1/students' && method === 'POST') {
-    const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const actor = await requireAuth(request, env, ['ADMIN']);
     const body = await readJson<{
       rollNumber?: string;
       registrationNumber?: string;
@@ -314,7 +314,7 @@ export async function handleStudentRoutes(
 
   // Bulk Upload Preview & Confirm
   if (path === '/api/v1/students/bulk/preview' && method === 'POST') {
-    const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const actor = await requireAuth(request, env, ['ADMIN']);
     const form = await request.formData();
     const file = form.get('file');
     const year = Number(form.get('year') ?? 1) || 1;
@@ -456,7 +456,7 @@ export async function handleStudentRoutes(
   }
 
   if (path === '/api/v1/students/bulk/confirm' && method === 'POST') {
-    const actor = await requireAuth(request, env, ['ADMIN', 'TEACHER']);
+    const actor = await requireAuth(request, env, ['ADMIN']);
     const body = await readJson<{ previewId?: string }>(request);
     if (!body.previewId) throw new HttpError(400, 'previewId is required.');
 

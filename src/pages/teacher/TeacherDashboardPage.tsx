@@ -1,17 +1,16 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { CalendarOff, ClipboardCheck, GraduationCap, MapPin, Plus, Upload } from 'lucide-react';
-import { api, ApiError } from '../../api/client';
+import { CalendarOff, ChevronRight, ClipboardCheck, GraduationCap, MapPin, Upload } from 'lucide-react';
+import { api } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { AppShell } from '../../components/layout/AppShell';
 import { LatestNoticesWidget, NoticeBellButton } from '../../components/notices/LatestNoticesWidget';
-import { StudentFormModal } from '../../components/students/StudentFormModal';
 import { Button } from '../../components/ui/Button';
-import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
+import { ErrorBanner } from '../../components/ui/States';
 import { useAuth } from '../../context/AuthContext';
 import { formatISTShort } from '../../utils/date';
 
@@ -19,21 +18,14 @@ export function TeacherDashboardPage() {
   const { session } = useAuth();
   const navigate = useNavigate();
 
-  const [addStudentOpen, setAddStudentOpen] = useState(false);
-  const [uploadStudentsOpen, setUploadStudentsOpen] = useState(false);
   const [uploadMarksOpen, setUploadMarksOpen] = useState(false);
   const [noticesOpen, setNoticesOpen] = useState(false);
 
   const modulesQuery = useModuleSettings();
-  const attendanceEnabled = modulesQuery.data?.attendanceEnabled ?? true;
-  const leaveEnabled = modulesQuery.data?.leaveEnabled ?? true;
-  const notificationsEnabled = modulesQuery.data?.teacherNotificationsEnabled ?? true;
-  const marksEnabled = modulesQuery.data?.marksEnabled ?? true;
-
-  const studentsQuery = useQuery({
-    queryKey: queryKeys.students({ year: 1, page: 1 }),
-    queryFn: () => api.getStudents({ year: 1, page: 1, pageSize: 25 }),
-  });
+  const attendanceEnabled = modulesQuery.data?.attendanceEnabled === true;
+  const leaveEnabled = modulesQuery.data?.leaveEnabled === true;
+  const notificationsEnabled = modulesQuery.data?.teacherNotificationsEnabled === true;
+  const marksEnabled = modulesQuery.data?.marksEnabled === true;
 
   const teacherProfileQuery = useQuery({
     queryKey: queryKeys.myTeacherProfile,
@@ -62,15 +54,11 @@ export function TeacherDashboardPage() {
     (item) => item.userId !== session?.userId
   );
   const todayAtt = myAttendanceQuery.data?.todayRecord;
+  const teacher = teacherProfileQuery.data;
 
   return (
     <AppShell
-      title={`Welcome, ${session?.name ?? 'Faculty'}`}
-      subtitle={
-        teacherProfileQuery.data?.roleLabelName
-          ? `${teacherProfileQuery.data.roleLabelName} · BSc Nursing`
-          : 'Faculty · BSc Nursing'
-      }
+      title="Teacher Dashboard"
       headerRight={
         notificationsEnabled ? (
           <NoticeBellButton open={noticesOpen} onToggle={() => setNoticesOpen((v) => !v)} />
@@ -84,39 +72,31 @@ export function TeacherDashboardPage() {
 
         <CollegeBanner compact />
 
+        <section className="flex items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-teal-800 to-teal-600 p-5 text-white shadow-sm">
+          <div className="min-w-0 break-words">
+            <p className="text-sm text-teal-100">Welcome back</p>
+            <h2 className="mt-1 text-xl font-bold">{teacher?.name ?? session?.name ?? 'Faculty'}</h2>
+            <p className="mt-1 text-sm text-teal-100">{teacher?.roleLabelName || 'Faculty'} · BSc Nursing</p>
+          </div>
+          {teacher?.photoUrl && (
+            <img src={teacher.photoUrl} alt="" className="size-14 shrink-0 rounded-xl object-cover ring-2 ring-white/40 sm:size-16" />
+          )}
+        </section>
+
         <GlobalSearchBar />
 
-        {/* Year Student Count Card */}
-        {studentsQuery.isLoading ? (
-          <LoadingSkeleton rows={1} />
-        ) : studentsQuery.isError ? (
-          <ErrorBanner
-            message={
-              studentsQuery.error instanceof ApiError
-                ? studentsQuery.error.message
-                : 'Failed to load student count.'
-            }
-            onRetry={() => void studentsQuery.refetch()}
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => navigate('/students')}
-            className="flex w-full items-center justify-between rounded-2xl border border-teal-200 bg-teal-50/70 p-5 text-left transition-colors hover:bg-teal-50"
-          >
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-teal-800">
-                BSc Nursing · Semester 1
-              </p>
-              <p className="mt-1 text-3xl font-bold text-slate-900 tabular-nums">
-                {studentsQuery.data?.total ?? 0}
-              </p>
-              <p className="mt-0.5 text-xs text-slate-600">Enrolled students · Tap to view list</p>
-            </div>
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-700 text-white">
-              <GraduationCap className="h-6 w-6" />
-            </div>
-          </button>
+        <button
+          type="button"
+          onClick={() => navigate('/students')}
+          className="flex w-full items-center gap-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-left font-semibold text-teal-900 transition-colors hover:bg-teal-50"
+        >
+          <GraduationCap aria-hidden="true" className="h-5 w-5" />
+          <span className="flex-1">Students</span>
+          <ChevronRight aria-hidden="true" className="h-4 w-4" />
+        </button>
+
+        {modulesQuery.isError && !modulesQuery.data && (
+          <ErrorBanner message="Could not load portal settings." onRetry={() => void modulesQuery.refetch()} />
         )}
 
         {/* Today's Geo-Fence / WFH Attendance Card */}
@@ -131,15 +111,17 @@ export function TeacherDashboardPage() {
                 Today&apos;s Attendance
               </p>
               <p className="text-lg font-bold text-slate-900">
-                {!todayAtt
+                {myAttendanceQuery.isPending ? 'Loading attendance…' : !myAttendanceQuery.data
+                  ? 'Attendance unavailable'
+                  : !todayAtt
                   ? 'Not punched in yet'
                   : !todayAtt.punchOutAt
                     ? `Punched in (${todayAtt.mode === 'WFH' ? 'WFH' : todayAtt.punchInLocationName || 'Campus'})`
                     : `Completed (${todayAtt.mode === 'WFH' ? 'WFH' : 'Campus'})`}
               </p>
               <p className="truncate text-xs text-slate-500">
-                {!todayAtt
-                  ? 'Tap to punch in via Campus Geo-Fence or WFH'
+                {!myAttendanceQuery.data ? 'Open Attendance' : !todayAtt
+                  ? 'Tap to open Attendance'
                   : `In: ${formatISTShort(todayAtt.punchInAt)}${
                       todayAtt.punchOutAt
                         ? ` · Out: ${formatISTShort(todayAtt.punchOutAt)}`
@@ -165,15 +147,14 @@ export function TeacherDashboardPage() {
                 My Leave Balance
               </p>
               <p className="text-lg font-bold text-slate-900 tabular-nums">
-                {myLeavesQuery.data?.balance.availableDays ?? '—'} days available
                 {myLeavesQuery.data?.balance
-                  ? ` · ${myLeavesQuery.data.balance.approvedUsedDays}/${myLeavesQuery.data.balance.allocatedDays} used`
-                  : ''}
+                  ? `${myLeavesQuery.data.balance.availableDays} days available · ${myLeavesQuery.data.balance.approvedUsedDays}/${myLeavesQuery.data.balance.allocatedDays} used`
+                  : myLeavesQuery.isPending ? 'Loading leave balance…' : 'Leave balance unavailable'}
               </p>
               <p className="truncate text-xs text-slate-500">
                 {otherOnLeaveToday.length > 0
                   ? `On leave today: ${otherOnLeaveToday.map((t) => t.teacherName).join(', ')}`
-                  : 'No other teachers on leave today · Tap to apply'}
+                  : todayLeavesQuery.data ? 'No other teachers on leave today' : 'Open Leave'}
               </p>
             </div>
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
@@ -182,76 +163,33 @@ export function TeacherDashboardPage() {
           </button>
         )}
 
-        {/* Quick Actions */}
-        <section className="space-y-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Quick Actions
-          </h2>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {marksEnabled && <Button
-              variant="primary"
-              fullWidth
-              leftIcon={<ClipboardCheck className="h-4 w-4" />}
-              onClick={() => navigate('/marks')}
-            >
-              Open Marks Grid
-            </Button>}
-            {attendanceEnabled && (
+        {marksEnabled && (
+          <section className="space-y-2.5">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Quick Actions</h2>
+            <div className="grid grid-cols-2 gap-2.5">
+              <Button
+                variant="primary"
+                fullWidth
+                leftIcon={<ClipboardCheck className="h-4 w-4" />}
+                onClick={() => navigate('/marks')}
+              >
+                Marks Grid
+              </Button>
               <Button
                 variant="outline"
                 fullWidth
-                leftIcon={<MapPin className="h-4 w-4" />}
-                onClick={() => navigate('/teacher/attendance')}
+                leftIcon={<Upload className="h-4 w-4" />}
+                onClick={() => setUploadMarksOpen(true)}
               >
-                Punch Attendance
+                Bulk Marks
               </Button>
-            )}
-            {leaveEnabled && (
-              <Button
-                variant="outline"
-                fullWidth
-                leftIcon={<CalendarOff className="h-4 w-4" />}
-                onClick={() => navigate('/teacher/leave')}
-              >
-                Apply / View Leave
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              fullWidth
-              leftIcon={<Upload className="h-4 w-4" />}
-              onClick={() => setUploadMarksOpen(true)}
-            >
-              Add Marks in Bulk
-            </Button>
-            <Button
-              variant="outline"
-              fullWidth
-              leftIcon={<Plus className="h-4 w-4" />}
-              onClick={() => setAddStudentOpen(true)}
-            >
-              Add Student
-            </Button>
-            <Button
-              variant="outline"
-              fullWidth
-              leftIcon={<Upload className="h-4 w-4" />}
-              onClick={() => setUploadStudentsOpen(true)}
-            >
-              Upload Students (.xlsx)
-            </Button>
-          </div>
-        </section>
+            </div>
+          </section>
+        )}
       </div>
 
-      <StudentFormModal open={addStudentOpen} onClose={() => setAddStudentOpen(false)} />
       <UploadWizardModal
-        open={uploadStudentsOpen}
-        onClose={() => setUploadStudentsOpen(false)}
-        type="STUDENTS"
-      />
-      <UploadWizardModal
-        open={uploadMarksOpen}
+        open={marksEnabled && uploadMarksOpen}
         onClose={() => setUploadMarksOpen(false)}
         type="MARKS"
       />

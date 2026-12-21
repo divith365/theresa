@@ -1,5 +1,5 @@
-const MAX_PROFILE_PHOTO_BYTES = 15 * 1024 * 1024;
-const TEACHER_TARGET_MAX_DIM = 512;
+const MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024;
+const PROFILE_PHOTO_MAX_DIM = 512;
 
 const MAX_NOTICE_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 const NOTICE_TARGET_MAX_DIM = 1600;
@@ -38,28 +38,24 @@ function renderResizedCanvas(img: HTMLImageElement, maxDim: number): HTMLCanvasE
   return canvas;
 }
 
-/**
- * Validates a profile photo (JPG/PNG/WebP, <= 15 MB), resizes to <= 512px,
- * and compresses to WebP (with JPEG fallback if browser lacks WebP encoding).
- */
-export async function processTeacherPhoto(file: File): Promise<string> {
+export async function processProfilePhoto(file: File): Promise<string> {
   const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
   if (!validTypes.includes(file.type.toLowerCase())) {
     throw new Error('Only JPG, PNG, and WebP images are allowed.');
   }
   if (file.size > MAX_PROFILE_PHOTO_BYTES) {
-    throw new Error('Image must be 15 MB or smaller.');
+    throw new Error('Profile photo must be 5 MB or smaller.');
   }
 
   const dataUrl = await readFileAsDataUrl(file);
   const img = await loadImage(dataUrl);
-  const canvas = renderResizedCanvas(img, TEACHER_TARGET_MAX_DIM);
+  const canvas = renderResizedCanvas(img, PROFILE_PHOTO_MAX_DIM);
 
   const webpUrl = canvas.toDataURL('image/webp', 0.82);
-  if (webpUrl.startsWith('data:image/webp')) {
-    return webpUrl;
+  if (!webpUrl.startsWith('data:image/webp;')) {
+    throw new Error('This browser could not compress the photo to WebP.');
   }
-  return canvas.toDataURL('image/jpeg', 0.85);
+  return webpUrl;
 }
 
 async function compressImageToWebp(

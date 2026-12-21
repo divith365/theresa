@@ -7,7 +7,6 @@ import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { ExcelHeaderActions } from '../../components/common/ExcelHeaderActions';
 import { RosterAccountManager } from '../../components/common/RosterAccountManager';
 import { RosterSortButton, rosterSortDirection } from '../../components/common/RosterSortButton';
@@ -25,11 +24,12 @@ import { formatPhoneDisplay } from '../../utils/phone';
 export function StudentsPage() {
   const navigate = useNavigate();
   const { session } = useAuth();
+  const canManageStudents = session?.userType === 'ADMIN';
   const { data: moduleSettings } = useModuleSettings();
   const activeSemesters = moduleSettings?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
   const showFeeSummaries = session?.userType === 'ADMIN' && moduleSettings?.feeManagementEnabled === true;
   const { showToast } = useToast();
-  const [year, setYear] = useState<number | 'ALL'>(1);
+  const [year, setYear] = useState<number | 'ALL'>('ALL');
   const defaultStudentSemester = year === 'ALL' ? (activeSemesters[0] ?? 1) : year;
   const [search, setSearch] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
@@ -105,7 +105,8 @@ export function StudentsPage() {
         <div className="flex items-center gap-1.5">
           <ExcelHeaderActions
             download={{ onClick: () => void handleExport(), help: 'Export the current filtered list to Excel', disabled: !canExport, loading: exporting }}
-            add={{ onClick: () => setUploadOpen(true), help: 'Upload the template to create new student accounts in bulk' }}
+            add={canManageStudents
+              ? { onClick: () => setUploadOpen(true), help: 'Upload the template to create new student accounts in bulk' } : undefined}
             update={session?.userType === 'ADMIN'
               ? { onClick: () => setUpdateOpen(true), help: 'Edit a student export to update existing records' } : undefined}
           />
@@ -117,17 +118,16 @@ export function StudentsPage() {
               <span className="hidden whitespace-nowrap xl:inline">Manage Accounts</span>
             </Button>
           )}
-          <Button type="button" size="sm" className="!w-10 !px-0"
-            aria-label="Add student" title="Add Student" onClick={() => setAddOpen(true)}>
-            <Plus aria-hidden="true" className="h-5 w-5" />
-          </Button>
+          {canManageStudents && (
+            <Button type="button" size="sm" className="!w-10 !px-0"
+              aria-label="Add student" title="Add Student" onClick={() => setAddOpen(true)}>
+              <Plus aria-hidden="true" className="h-5 w-5" />
+            </Button>
+          )}
         </div>
       }
     >
       <div className="space-y-4">
-        {/* Global search across semesters */}
-        <GlobalSearchBar placeholder="Global search across semesters (name, roll/reg ID, student or parent phone)..." />
-
         {/* Semester filter, search, and sort */}
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 md:grid-cols-2">
           <select
@@ -153,7 +153,8 @@ export function StudentsPage() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter semester list..."
+              aria-label="Search students"
+              placeholder="Search students"
               className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-sm"
             />
           </div>
@@ -180,10 +181,10 @@ export function StudentsPage() {
             description={
               debouncedQ
                 ? `No students in ${year === 'ALL' ? 'any semester' : `Semester ${year}`} match "${debouncedQ}".`
-                : 'Add a student manually or bulk upload from Excel.'
+                : canManageStudents ? 'Add a student manually or bulk upload from Excel.' : 'No students are listed for the selected semester.'
             }
             action={
-              !debouncedQ ? (
+              !debouncedQ && canManageStudents ? (
                 <div className="flex gap-2">
                   <Button variant="outline" onClick={() => setUploadOpen(true)}>
                     Add in Bulk
@@ -332,9 +333,9 @@ export function StudentsPage() {
         )}
       </div>
 
-      <StudentFormModal open={addOpen} onClose={() => setAddOpen(false)} defaultYear={defaultStudentSemester} />
+      {canManageStudents && <StudentFormModal open={addOpen} onClose={() => setAddOpen(false)} defaultYear={defaultStudentSemester} />}
       {manageOpen && session?.userType === 'ADMIN' && <RosterAccountManager userType="STUDENT" onClose={() => setManageOpen(false)} />}
-      <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="STUDENTS" defaultSemester={defaultStudentSemester} />
+      {canManageStudents && <UploadWizardModal open={uploadOpen} onClose={() => setUploadOpen(false)} type="STUDENTS" defaultSemester={defaultStudentSemester} />}
       {updateOpen && session?.userType === 'ADMIN' && <RosterBulkUpdateModal kind="student"
         onClose={() => setUpdateOpen(false)} onExport={handleExport} exporting={exporting} canExport={canExport} />}
     </AppShell>

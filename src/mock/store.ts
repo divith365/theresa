@@ -1370,7 +1370,7 @@ export async function apiCreateStudent(input: {
   year?: number;
   hostelStatus?: StudentHostelStatusChange;
 }): Promise<StudentRecord> {
-  const { db, user: actor } = requireSession(['ADMIN', 'TEACHER']);
+  const { db, user: actor } = requireSession(['ADMIN']);
   if (input.hostelStatus && actor.userType !== 'ADMIN') throw new ApiError(403, 'Only an administrator can change hostel status.');
   if (input.hostelStatus && !isBillingMonth(input.hostelStatus.effectiveMonth)) throw new ApiError(400, 'Choose a valid effective month.');
   const semester = input.semester ?? input.year ?? 1;
@@ -1561,7 +1561,7 @@ export async function apiDeletePastSemesterResults(studentId: string, semester: 
 }
 
 export async function apiPreviewStudentsBulk(file: File, year = 1): Promise<StudentBulkPreview> {
-  const { db, user: actor } = requireSession(['ADMIN', 'TEACHER']);
+  const { db, user: actor } = requireSession(['ADMIN']);
   cleanupExpiredPreviews();
   validateCurriculumSemester(year);
   if (!loadMockModuleSettings().activeSemesters.includes(year)) throw new ApiError(400, `Semester ${year} is disabled for student uploads.`);
@@ -1682,7 +1682,7 @@ export async function apiPreviewStudentsBulk(file: File, year = 1): Promise<Stud
 }
 
 export async function apiConfirmStudentsBulk(previewId: string): Promise<BulkConfirmResult> {
-  const { db, user: actor } = requireSession(['ADMIN', 'TEACHER']);
+  const { db, user: actor } = requireSession(['ADMIN']);
   cleanupExpiredPreviews();
 
   const entry = previewCache.get(previewId);
@@ -2212,18 +2212,26 @@ export async function apiGetMyTeacherProfile(): Promise<TeacherProfile> {
 export async function apiUpdateMyTeacherProfile(input: {
   qualification?: string;
   email?: string;
+  emergencyContact?: string;
   photoUrl?: string | null;
 }): Promise<TeacherProfile> {
   const { db, user } = requireSession(['TEACHER']);
   const teacher = db.teachers.find((t) => t.userId === user.id && t.isActive);
   if (!teacher) throw new ApiError(404, 'Teacher profile not found.');
 
+  const emergencyContact = input.emergencyContact?.trim();
+  if (emergencyContact && !/^[6-9]\d{9}$/.test(emergencyContact)) {
+    throw new ApiError(400, 'Enter a valid 10-digit Indian emergency contact number.');
+  }
   if (input.email !== undefined) {
     const trimmedEmail = input.email.trim();
     if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       throw new ApiError(400, 'Please enter a valid email address.');
     }
     teacher.email = trimmedEmail || null;
+  }
+  if (emergencyContact !== undefined) {
+    teacher.emergencyContact = emergencyContact || null;
   }
   if (input.qualification !== undefined) {
     teacher.qualification = input.qualification.trim() || null;

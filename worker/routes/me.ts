@@ -1,5 +1,5 @@
 import { hasStudentContactPatch, parseStudentContact, type StudentContactPatch } from '../../shared/studentContact';
-import { json, normalizeIndianPhone, readJson, recordStudentActivity, requireAuth } from '../helpers';
+import { isValidIndianPhone, json, normalizeIndianPhone, readJson, recordStudentActivity, requireAuth } from '../helpers';
 import { prepareStudentContactSave } from '../studentContact';
 import { type Env, HttpError } from '../types';
 import { getAppModuleSettings } from '../settings';
@@ -96,8 +96,18 @@ export async function handleMeRoutes(
     const body = await readJson<{
       qualification?: string;
       email?: string;
+      emergencyContact?: string;
       photoUrl?: string | null;
     }>(request);
+
+    let emergencyContact: string | null | undefined;
+    if (body.emergencyContact !== undefined) {
+      const raw = body.emergencyContact;
+      if (typeof raw !== 'string' || (raw.trim() && (!/^\d{10}$/.test(raw.trim()) || !isValidIndianPhone(raw)))) {
+        throw new HttpError(400, 'Enter a valid 10-digit Indian emergency contact number.');
+      }
+      emergencyContact = raw.trim() ? normalizeIndianPhone(raw) : null;
+    }
 
     let emailVal: string | null | undefined;
     if (body.email !== undefined) {
@@ -141,12 +151,16 @@ export async function handleMeRoutes(
       .first<{ qualification: string | null; email: string | null; photo_url: string | null }>();
 
     await env.DB.prepare(
-      'UPDATE teachers SET qualification = ?, email = ?, photo_url = ?, updated_at = ? WHERE id = ?'
+      `UPDATE teachers SET qualification = ?, email = ?, photo_url = ?,
+       emergency_contact = CASE WHEN ? THEN ? ELSE emergency_contact END,
+       updated_at = ? WHERE id = ?`
     )
       .bind(
         body.qualification !== undefined ? body.qualification.trim() || null : current?.qualification ?? null,
         emailVal !== undefined ? emailVal : current?.email ?? null,
         nextPhotoUrl !== undefined ? nextPhotoUrl : current?.photo_url ?? null,
+        emergencyContact !== undefined ? 1 : 0,
+        emergencyContact ?? null,
         now,
         teacher.id
       )

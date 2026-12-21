@@ -5,7 +5,7 @@ type Action = { onClick: () => void; help: string; disabled?: boolean; loading?:
 
 export function ExcelHeaderActions({ download, add, update }: {
   download: Action;
-  add: Action;
+  add?: Action;
   update?: Action;
 }) {
   const actions = [

@@ -614,6 +614,7 @@ export const api = {
   updateMyTeacherProfile: (input: {
     qualification?: string;
     email?: string;
+    emergencyContact?: string;
     photoUrl?: string | null;
   }): Promise<TeacherProfile> =>
     USE_MOCK

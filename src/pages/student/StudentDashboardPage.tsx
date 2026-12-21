@@ -45,10 +45,19 @@ export function StudentDashboardPage() {
   return <AppShell title="Student Dashboard" subtitle="Your college account at a glance">
     <div className="space-y-5">
       <CollegeBanner compact />
-      <section className="rounded-2xl bg-gradient-to-r from-teal-800 to-teal-600 p-5 text-white shadow-sm">
-        <p className="text-sm text-teal-100">Welcome back</p>
-        <h2 className="mt-1 text-xl font-bold">{studentName}</h2>
-        <p className="mt-1 text-sm text-teal-100">{profile.data?.rollNumber ? `Roll No. ${profile.data.rollNumber}` : 'Your results and account summary'}</p>
+      <section className="flex items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-teal-800 to-teal-600 p-5 text-white shadow-sm">
+        <div className="min-w-0 break-words">
+          <p className="text-sm text-teal-100">Welcome back</p>
+          <h2 className="mt-1 text-xl font-bold">{studentName}</h2>
+          <p className="mt-1 text-sm text-teal-100">{profile.data?.rollNumber ? `Roll No. ${profile.data.rollNumber}` : 'Your results and account summary'}</p>
+        </div>
+        {profile.data?.photoUrl && (
+          <img
+            src={profile.data.photoUrl}
+            alt=""
+            className="size-14 shrink-0 rounded-xl object-cover ring-2 ring-white/40 sm:size-16"
+          />
+        )}
       </section>
 
       {feeEnabled && <section className="space-y-3">
