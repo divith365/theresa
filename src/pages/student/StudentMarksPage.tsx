@@ -23,7 +23,7 @@ export function StudentMarksPage() {
   const { showToast } = useToast();
 
   const modulesQuery = useModuleSettings();
-  const notificationsEnabled = modulesQuery.data?.studentNotificationsEnabled ?? true;
+  const notificationsEnabled = modulesQuery.data?.studentNotificationsEnabled === true;
 
   const query = useQuery({
     queryKey: [...queryKeys.myStudentMarks, selectedSemester],

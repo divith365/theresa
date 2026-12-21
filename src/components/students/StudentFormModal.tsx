@@ -211,7 +211,8 @@ export function StudentFormModal({
               <div className="grid gap-3 sm:grid-cols-2">
                 <Input label="Email ID" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
                 <Input label="Emergency Contact Number" type="tel" inputMode="numeric" value={emergencyContact}
-                  onChange={(e) => setEmergencyContact(e.target.value)} />
+                  maxLength={10} pattern="[0-9]{10}" placeholder="Optional 10-digit mobile"
+                  onChange={(e) => setEmergencyContact(e.target.value.replace(/\D/g, '').slice(0, 10))} />
               </div>
               <div className="space-y-1.5">
                 <label htmlFor={addressId} className="block text-sm font-medium text-slate-700">Residential Address</label>

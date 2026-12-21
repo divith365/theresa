@@ -278,15 +278,14 @@ export function ProfilePage() {
                     }} />
                   <div className="min-w-0 flex-1">
                     <h2 className="break-words text-base font-bold text-slate-900 sm:text-lg">{studentQuery.data.name}</h2>
-                    <p className="text-xs font-semibold text-teal-700 tabular-nums sm:text-sm">Roll Number: {studentQuery.data.rollNumber}</p>
-                    <p className="mt-0.5 text-xs text-slate-500">{studentQuery.data.program} · Year {studentQuery.data.year}</p>
+                    <p className="text-xs font-semibold text-teal-700 tabular-nums sm:text-sm">Roll No. {studentQuery.data.rollNumber}</p>
 
-                    <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-teal-100 pt-2 text-xs sm:gap-3 sm:text-sm">
+                    <dl className="mt-2 grid grid-cols-2 gap-x-2 gap-y-2 border-t border-teal-100 pt-2 text-xs sm:gap-3 sm:text-sm">
                     <div>
                       <dt className="text-[11px] font-medium leading-tight text-teal-800 sm:text-xs">Student Phone</dt>
                       <dd className="mt-0.5">
-                        <a href={`tel:${studentQuery.data.phone.replace(/[^\d+]/g, '')}`} className="inline-flex items-center gap-1 font-semibold text-teal-800 tabular-nums hover:text-teal-950">
-                        <Phone className="h-3.5 w-3.5 text-teal-600" />
+                        <a href={`tel:${studentQuery.data.phone.replace(/[^\d+]/g, '')}`} className="inline-flex items-center gap-1 whitespace-nowrap font-semibold text-teal-800 tabular-nums hover:text-teal-950">
+                        <Phone className="size-3 shrink-0 text-teal-600 sm:size-3.5" aria-hidden="true" />
                         {formatPhoneDisplay(studentQuery.data.phone)}
                         </a>
                       </dd>
@@ -295,20 +294,20 @@ export function ProfilePage() {
                       <dt className="text-[11px] font-medium leading-tight text-sky-800 sm:text-xs">Parent Phone</dt>
                       <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
                         {studentQuery.data.parentPhone
-                          ? <a href={`tel:${studentQuery.data.parentPhone.replace(/[^\d+]/g, '')}`} className="inline-flex items-center gap-1 font-semibold text-sky-800 hover:text-sky-950"><Phone className="h-3.5 w-3.5 text-sky-600" />{formatPhoneDisplay(studentQuery.data.parentPhone)}</a>
+                          ? <a href={`tel:${studentQuery.data.parentPhone.replace(/[^\d+]/g, '')}`} className="inline-flex items-center gap-1 whitespace-nowrap font-semibold text-sky-800 hover:text-sky-950"><Phone className="size-3 shrink-0 text-sky-600 sm:size-3.5" aria-hidden="true" />{formatPhoneDisplay(studentQuery.data.parentPhone)}</a>
                           : 'Not provided'}
                       </dd>
                     </div>
                     <div>
                       <dt className="text-[11px] font-medium leading-tight text-indigo-700 sm:text-xs">Reg No.</dt>
-                      <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
+                      <dd className="mt-0.5 break-words font-medium text-slate-800 tabular-nums">
                         {studentQuery.data.registrationNumber || 'Not provided'}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[11px] font-medium leading-tight text-indigo-700 sm:text-xs">Semester</dt>
+                      <dt className="text-[11px] font-medium leading-tight text-indigo-700 sm:text-xs">Program</dt>
                       <dd className="mt-0.5 font-medium text-slate-800">
-                        {studentQuery.data.semester ? `Semester ${studentQuery.data.semester}` : 'Not provided'}
+                        {studentQuery.data.program}{studentQuery.data.semester ? ` · Sem ${studentQuery.data.semester}` : ''}
                       </dd>
                     </div>
                   </dl>
@@ -342,9 +341,11 @@ export function ProfilePage() {
                       label="Emergency Contact Number"
                       type="tel"
                       inputMode="numeric"
+                      maxLength={10}
+                      pattern="[0-9]{10}"
                       leftAddon={<Phone className="h-4 w-4" />}
                       value={stuEmergencyContact}
-                      onChange={(e) => setStuEmergencyContact(e.target.value)}
+                      onChange={(e) => setStuEmergencyContact(e.target.value.replace(/\D/g, '').slice(0, 10))}
                       placeholder="10-digit mobile"
                     />
                   </div>

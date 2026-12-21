@@ -18,10 +18,8 @@ export function PushSettingsCard() {
   const { session } = useAuth();
   const { showToast } = useToast();
   const modulesQuery = useModuleSettings();
-  const notificationsEnabled = isNotificationsEnabledForRole(
-    modulesQuery.data,
-    session?.userType
-  );
+  const notificationsEnabled = Boolean(session && modulesQuery.data) &&
+    isNotificationsEnabledForRole(modulesQuery.data, session?.userType);
 
   const [supported] = useState(() => isPushSupported());
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(() =>
@@ -33,11 +31,11 @@ export function PushSettingsCard() {
   const needsIosInstall = isIosDevice() && !isStandalonePwa();
 
   useEffect(() => {
-    if (!supported) return;
+    if (!notificationsEnabled || !supported) return;
     void getActivePushSubscription()
       .then((sub) => setIsSubscribed(Boolean(sub)))
       .catch(() => setIsSubscribed(false));
-  }, [supported]);
+  }, [notificationsEnabled, supported]);
 
   const handleToggle = async () => {
     if (busy || !notificationsEnabled) return;
@@ -71,7 +69,7 @@ export function PushSettingsCard() {
     }
   };
 
-  if (!modulesQuery.isLoading && !notificationsEnabled) return null;
+  if (!notificationsEnabled) return null;
 
   const isEnabled = isSubscribed && permission === 'granted';
 

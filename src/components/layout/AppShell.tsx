@@ -68,11 +68,11 @@ export function AppShell({
   const studentAttendanceEnabled = moduleSettingsQuery.data?.studentAttendanceEnabled ?? true;
   const feeManagementEnabled = moduleSettingsQuery.data?.feeManagementEnabled === true;
   const studentFeeEnabled = feeManagementEnabled && moduleSettingsQuery.data?.studentFeeEnabled === true;
-  const notificationsEnabled = isNotificationsEnabledForRole(
+  const notificationsEnabled = Boolean(moduleSettingsQuery.data) && isNotificationsEnabledForRole(
     moduleSettingsQuery.data,
     session?.userType
   );
-  const showNotificationSetup = Boolean(session && moduleSettingsQuery.data) && notificationsEnabled;
+  const showNotificationSetup = Boolean(session) && notificationsEnabled;
   const { unreadCount } = useUnreadNoticeCount(Boolean(session) && notificationsEnabled);
 
   useEffect(() => {
