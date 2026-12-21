@@ -1,5 +1,5 @@
 import { MAX_ROSTER_SELECTION } from '../../shared/roster';
-import { getAppModuleSettings } from '../settings';
+import { assertTeacherRoleLabelsEnabled, getAppModuleSettings } from '../settings';
 import { json, readJson, requireAuth } from '../helpers';
 import { type Env, HttpError, uid } from '../types';
 
@@ -172,6 +172,7 @@ export async function handleAccountRoutes(path: string, method: string, request:
         (roleLabelId !== null && (typeof roleLabelId !== 'string' || !roleLabelId || roleLabelId.length > 128))) {
       throw new HttpError(400, 'Choose a teacher role or clear the role assignment.');
     }
+    await assertTeacherRoleLabelsEnabled(env.DB);
     const selected = JSON.stringify(uniqueIds);
     const roleIsValid = '(? IS NULL OR EXISTS (SELECT 1 FROM role_labels WHERE id = ?))';
     const eligible = `u.user_type = 'TEACHER' AND u.is_active = 1

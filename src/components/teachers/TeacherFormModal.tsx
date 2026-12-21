@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import type { TeacherProfile } from '../../types';
 import { isValidIndianPhone, normalizeIndianPhone } from '../../utils/phone';
@@ -32,11 +32,12 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const rolesEnabled = useModuleSettings(open).data?.teacherRoleLabelsEnabled === true;
 
   const { data: roles = [] } = useQuery({
     queryKey: queryKeys.roles,
     queryFn: () => api.getRoles(),
-    enabled: open,
+    enabled: open && rolesEnabled,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -80,7 +81,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
         await api.updateTeacher(teacher.id, {
           name: name.trim(),
           phone: normalizeIndianPhone(phone),
-          roleLabelId: roleLabelId || null,
+          roleLabelId: rolesEnabled ? roleLabelId || null : undefined,
           email: email.trim() !== (teacher.email ?? '').trim() ? email.trim() || null : undefined,
           qualification: nextQualification !== (teacher.qualification ?? '').trim() ? nextQualification : undefined,
           emergencyContact: nextEmergencyContact !== (teacher.emergencyContact ?? null) ? nextEmergencyContact : undefined,
@@ -91,7 +92,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
         await api.createTeacher({
           name: name.trim(),
           phone: normalizeIndianPhone(phone),
-          roleLabelId: roleLabelId || null,
+          roleLabelId: rolesEnabled ? roleLabelId || null : undefined,
           email: email.trim() || null,
           qualification: qualification.trim(),
           emergencyContact: emergencyContact.trim() ? normalizeIndianPhone(emergencyContact) : null,
@@ -196,7 +197,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
             maxLength={160}
           />
 
-          <div className="space-y-2">
+          {rolesEnabled && <div className="space-y-2">
             <div className="flex items-end gap-2">
               <div className="flex-1">
                 <Select
@@ -236,7 +237,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
                 </Button>
               </div>
             )}
-          </div>
+          </div>}
 
           {error && (
             <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>

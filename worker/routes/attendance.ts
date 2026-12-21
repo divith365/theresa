@@ -246,6 +246,7 @@ export async function handleAttendanceRoutes(
       leaveEnabled?: boolean;
       allowWfh?: boolean;
       teacherNotificationsEnabled?: boolean;
+      teacherRoleLabelsEnabled?: boolean;
       studentAttendanceEnabled?: boolean;
       feeManagementEnabled?: boolean;
       studentFeeEnabled?: boolean;
@@ -260,6 +261,7 @@ export async function handleAttendanceRoutes(
       ['leaveEnabled', SETTING_KEYS.LEAVE_ENABLED],
       ['allowWfh', SETTING_KEYS.ALLOW_WFH],
       ['teacherNotificationsEnabled', SETTING_KEYS.TEACHER_NOTIFICATIONS_ENABLED],
+      ['teacherRoleLabelsEnabled', SETTING_KEYS.TEACHER_ROLE_LABELS_ENABLED],
       ['studentAttendanceEnabled', SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED],
       ['feeManagementEnabled', SETTING_KEYS.FEE_MANAGEMENT_ENABLED],
       ['studentFeeEnabled', SETTING_KEYS.STUDENT_FEE_ENABLED],

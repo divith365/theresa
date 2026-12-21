@@ -319,6 +319,7 @@ export async function apiMoveRosterStudents(ids: string[], semester: number) {
 
 export async function apiAssignRosterTeacherRole(ids: string[], roleLabelId: string | null) {
   const { db, user: admin } = requireSession(['ADMIN']);
+  assertMockTeacherRoleLabelsEnabled();
   if (ids.length === 0 || ids.length > MAX_ROSTER_SELECTION) throw new ApiError(400, 'Select up to 50 teacher accounts.');
   const role = roleLabelId === null ? null : db.roleLabels.find((entry) => entry.id === roleLabelId);
   if (role === undefined) throw new ApiError(404, 'Selected teacher role no longer exists.');
@@ -776,11 +777,13 @@ export async function apiBulkLockUsers(userType: 'TEACHER' | 'STUDENT', action: 
 
 export async function apiGetRoles(): Promise<RoleLabel[]> {
   const { db } = requireSession(['ADMIN']);
+  assertMockTeacherRoleLabelsEnabled();
   return [...db.roleLabels].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function apiCreateRole(name: string): Promise<RoleLabel> {
   const { db, user: admin } = requireSession(['ADMIN']);
+  assertMockTeacherRoleLabelsEnabled();
   const trimmed = name.trim();
   if (!trimmed) {
     throw new ApiError(400, 'Role name is required.');
@@ -801,6 +804,7 @@ export async function apiCreateRole(name: string): Promise<RoleLabel> {
 
 export async function apiRenameRole(roleId: string, name: string): Promise<RoleLabel> {
   const { db, user: admin } = requireSession(['ADMIN']);
+  assertMockTeacherRoleLabelsEnabled();
   const trimmed = name.trim();
   if (!trimmed) {
     throw new ApiError(400, 'Role name is required.');
@@ -826,6 +830,7 @@ export async function apiRenameRole(roleId: string, name: string): Promise<RoleL
 
 export async function apiDeleteRole(roleId: string): Promise<void> {
   const { db, user: admin } = requireSession(['ADMIN']);
+  assertMockTeacherRoleLabelsEnabled();
   const role = db.roleLabels.find((r) => r.id === roleId);
   if (!role) {
     throw new ApiError(404, 'Role label not found.');
@@ -919,6 +924,7 @@ export async function apiCreateTeacher(input: {
     throw new ApiError(409, `Phone number ${phone} is already registered to another account.`);
   }
 
+  if (input.roleLabelId) assertMockTeacherRoleLabelsEnabled();
   const role = input.roleLabelId ? db.roleLabels.find((r) => r.id === input.roleLabelId) ?? null : null;
   const now = new Date().toISOString();
   const userId = uid('usr-tch');
@@ -990,7 +996,8 @@ export async function apiUpdateTeacher(
     user.phone = phone;
   }
 
-  if (input.roleLabelId !== undefined) {
+  if (input.roleLabelId !== undefined && (input.roleLabelId || null) !== teacher.roleLabelId) {
+    assertMockTeacherRoleLabelsEnabled();
     if (input.roleLabelId === null || input.roleLabelId === '') {
       teacher.roleLabelId = null;
       teacher.roleLabelName = null;
@@ -3140,6 +3147,7 @@ function loadMockModuleSettings(): ModuleSettings {
         leaveEnabled: parsed.leaveEnabled ?? true,
         allowWfh: parsed.allowWfh ?? true,
         teacherNotificationsEnabled: parsed.teacherNotificationsEnabled ?? legacyNotif,
+        teacherRoleLabelsEnabled: parsed.teacherRoleLabelsEnabled ?? true,
         studentAttendanceEnabled: parsed.studentAttendanceEnabled ?? true,
         feeManagementEnabled: parsed.feeManagementEnabled ?? true,
         studentFeeEnabled: parsed.studentFeeEnabled ?? true,
@@ -3147,11 +3155,11 @@ function loadMockModuleSettings(): ModuleSettings {
         accountLockControlsEnabled: parsed.accountLockControlsEnabled ?? false,
         marksEnabled: parsed.marksEnabled ?? true,
         activeSemesters: parsed.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8],
-        featureEntitlements: parsed.featureEntitlements ?? {
+        featureEntitlements: {
           attendanceEnabled: true, leaveEnabled: true, allowWfh: true,
-          teacherNotificationsEnabled: true, studentAttendanceEnabled: true,
+          teacherNotificationsEnabled: true, teacherRoleLabelsEnabled: true, studentAttendanceEnabled: true,
           feeManagementEnabled: true, studentFeeEnabled: true, studentNotificationsEnabled: true,
-          accountLockControlsEnabled: false, marksEnabled: true,
+          accountLockControlsEnabled: false, marksEnabled: true, ...parsed.featureEntitlements,
         },
       };
     }
@@ -3163,6 +3171,7 @@ function loadMockModuleSettings(): ModuleSettings {
     leaveEnabled: true,
     allowWfh: true,
     teacherNotificationsEnabled: true,
+    teacherRoleLabelsEnabled: true,
     studentAttendanceEnabled: true,
     feeManagementEnabled: true,
     studentFeeEnabled: true,
@@ -3172,11 +3181,21 @@ function loadMockModuleSettings(): ModuleSettings {
     activeSemesters: [1, 2, 3, 4, 5, 6, 7, 8],
     featureEntitlements: {
       attendanceEnabled: true, leaveEnabled: true, allowWfh: true,
-      teacherNotificationsEnabled: true, studentAttendanceEnabled: true,
+      teacherNotificationsEnabled: true, teacherRoleLabelsEnabled: true, studentAttendanceEnabled: true,
       feeManagementEnabled: true, studentFeeEnabled: true, studentNotificationsEnabled: true,
       accountLockControlsEnabled: false, marksEnabled: true,
     },
   };
+}
+
+function effectiveMockModuleSettings(settings: ModuleSettings): ModuleSettings {
+  return { ...settings, teacherRoleLabelsEnabled: settings.teacherRoleLabelsEnabled && settings.featureEntitlements.teacherRoleLabelsEnabled };
+}
+
+function assertMockTeacherRoleLabelsEnabled() {
+  if (!effectiveMockModuleSettings(loadMockModuleSettings()).teacherRoleLabelsEnabled) {
+    throw new ApiError(403, 'Teacher role management is currently disabled.');
+  }
 }
 
 function loadMockAttLocations(): AttendanceLocation[] {
@@ -3236,7 +3255,7 @@ function mockHaversineMeters(lat1: number, lon1: number, lat2: number, lon2: num
 
 export async function apiGetModuleSettings(): Promise<ModuleSettings> {
   requireSession();
-  return loadMockModuleSettings();
+  return effectiveMockModuleSettings(loadMockModuleSettings());
 }
 
 export async function apiUpdateModuleSettings(
@@ -3244,12 +3263,16 @@ export async function apiUpdateModuleSettings(
 ): Promise<ModuleSettings> {
   requireSession(['ADMIN']);
   const cur = loadMockModuleSettings();
+  if (patch.teacherRoleLabelsEnabled === true && !cur.featureEntitlements.teacherRoleLabelsEnabled) {
+    throw new ApiError(403, 'This feature is not available. Contact Super Admin.');
+  }
   const next: ModuleSettings = {
     attendanceEnabled: patch.attendanceEnabled ?? cur.attendanceEnabled,
     leaveEnabled: patch.leaveEnabled ?? cur.leaveEnabled,
     allowWfh: patch.allowWfh ?? cur.allowWfh,
     teacherNotificationsEnabled:
       patch.teacherNotificationsEnabled ?? cur.teacherNotificationsEnabled,
+    teacherRoleLabelsEnabled: patch.teacherRoleLabelsEnabled ?? cur.teacherRoleLabelsEnabled,
     studentAttendanceEnabled: patch.studentAttendanceEnabled ?? cur.studentAttendanceEnabled,
     feeManagementEnabled: patch.feeManagementEnabled ?? cur.feeManagementEnabled,
     studentFeeEnabled: patch.studentFeeEnabled ?? cur.studentFeeEnabled,
@@ -3261,7 +3284,7 @@ export async function apiUpdateModuleSettings(
     featureEntitlements: cur.featureEntitlements,
   };
   localStorage.setItem(MOCK_MODULE_SETTINGS_KEY, JSON.stringify(next));
-  return next;
+  return effectiveMockModuleSettings(next);
 }
 
 export async function apiSetFeatureEntitlement(feature: ModuleFeatureKey, enabled: boolean): Promise<ModuleSettings> {
@@ -3276,7 +3299,7 @@ export async function apiSetFeatureEntitlements(features: ModuleFeatureKey[], en
   for (const feature of features) entitlements[feature] = enabled;
   const next = { ...current, featureEntitlements: entitlements };
   localStorage.setItem(MOCK_MODULE_SETTINGS_KEY, JSON.stringify(next));
-  return next;
+  return effectiveMockModuleSettings(next);
 }
 
 export async function apiGetSuperAdminAccounts(): Promise<SuperAdminAccount[]> {

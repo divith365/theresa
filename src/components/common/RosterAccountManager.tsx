@@ -52,8 +52,9 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   });
   const securityActions: RosterSecurityAction[] = modules.data?.accountLockControlsEnabled
     ? ['LOCK', 'UNLOCK', 'RESET_PIN'] : ['UNLOCK', 'RESET_PIN'];
+  const canAssignRole = userType === 'TEACHER' && modules.data?.teacherRoleLabelsEnabled === true;
   const roles = useQuery({ queryKey: queryKeys.roles, queryFn: api.getRoles,
-    enabled: userType === 'TEACHER' && !inactive, staleTime: 5 * 60 * 1000 });
+    enabled: canAssignRole && !inactive, staleTime: 5 * 60 * 1000 });
   const accounts = query.data?.items ?? [];
   const chosen = selected;
   const selectedIds = new Set(selected.map((account) => account.id));
@@ -190,7 +191,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const relatedRecords = userType === 'STUDENT' ? 'marks, fee records, and uploaded receipts' : 'attendance, leave, and teacher profile data';
 
   return (
-    <Modal open onClose={() => { if (!busy) onClose(); }} title={action === 'MOVE_SEMESTER' ? 'Move Students' : action === 'ASSIGN_ROLE' ? 'Assign Teacher Role' : confirmation ? `${label} accounts?` : `Manage ${plural}`} titleAccessory={!confirmation && <RosterHelp userType={userType} />} maxWidthClass="max-w-2xl">
+    <Modal open onClose={() => { if (!busy) onClose(); }} title={action === 'MOVE_SEMESTER' ? 'Move Students' : action === 'ASSIGN_ROLE' ? 'Assign Teacher Role' : confirmation ? `${label} accounts?` : `Manage ${plural}`} titleAccessory={!confirmation && <RosterHelp userType={userType} canAssignRole={canAssignRole} />} maxWidthClass="max-w-2xl">
       <div className="space-y-2.5">
         {confirmation ? (
           <>
@@ -238,7 +239,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="outline" disabled={busy} onClick={() => { setConfirmation(null); setError(''); }}>Back</Button>
               <Button variant={action === 'PURGE' || action === 'DEACTIVATE' || action === 'LOCK' || action === 'RESET_PIN' ? 'danger' : 'primary'} loading={busy}
-                disabled={(action === 'MOVE_SEMESTER' && destinationSemester === null) || (action === 'ASSIGN_ROLE' && !roleSelection)}
+                disabled={(action === 'MOVE_SEMESTER' && destinationSemester === null) || (action === 'ASSIGN_ROLE' && (!roleSelection || !canAssignRole))}
                 onClick={() => void applyAction()}>
                 {label} ({confirmation.accounts.length})
               </Button>
@@ -270,14 +271,14 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                   </>
                 ) : (
                   <>
-                    <Button size="sm" variant="outline" disabled={disableActions}
+                    {(userType === 'STUDENT' || canAssignRole) && <Button size="sm" variant="outline" disabled={disableActions}
                       aria-label={userType === 'STUDENT' ? 'Move selected students' : 'Assign roles to selected teachers'}
                       title={userType === 'STUDENT' ? 'Move semester' : 'Assign role'}
                       className="max-sm:gap-0 max-sm:px-2.5"
                       leftIcon={userType === 'STUDENT' ? <ArrowRightLeft aria-hidden="true" className="h-4 w-4" /> : <UserCog aria-hidden="true" className="h-4 w-4" />}
                       onClick={() => confirm(userType === 'STUDENT' ? 'MOVE_SEMESTER' : 'ASSIGN_ROLE', chosen)}>
                       <span className="hidden sm:inline">{userType === 'STUDENT' ? 'Move' : 'Role'}</span>
-                    </Button>
+                    </Button>}
                     <Button size="sm" variant="danger" disabled={disableActions}
                       aria-label={`Deactivate selected accounts (${chosen.length})`} title="Deactivate"
                       className="max-sm:gap-0 max-sm:px-2.5" leftIcon={<UserMinus aria-hidden="true" className="h-4 w-4" />}
@@ -382,7 +383,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   );
 }
 
-function RosterHelp({ userType }: { userType: RosterUserType }) {
+function RosterHelp({ userType, canAssignRole }: { userType: RosterUserType; canAssignRole: boolean }) {
   const id = useId();
   const [hovered, setHovered] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -414,7 +415,7 @@ function RosterHelp({ userType }: { userType: RosterUserType }) {
             <div><dt className="inline font-semibold">Reset PIN:</dt> <dd className="inline">Clears the saved PIN so the person can choose a new six-digit PIN.</dd></div>
             {userType === 'STUDENT' ? (
               <div><dt className="inline font-semibold">Move Semester:</dt> <dd className="inline">Moves selected students to an enabled semester and keeps marks under their original semesters.</dd></div>
-            ) : (
+            ) : canAssignRole && (
               <div><dt className="inline font-semibold">Assign Role:</dt> <dd className="inline">Assigns or clears a role for the selected teachers.</dd></div>
             )}
           </dl>

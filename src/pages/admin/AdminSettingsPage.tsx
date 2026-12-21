@@ -92,6 +92,13 @@ const TEACHER_MODULES: ModuleCardConfig[] = [
     icon: Home,
     iconBgClass: 'bg-slate-100 text-slate-700',
   },
+  {
+    key: 'teacherRoleLabelsEnabled',
+    title: 'Teacher Role Labels',
+    description: 'Create, edit, and assign teacher role labels.',
+    icon: Tags,
+    iconBgClass: 'bg-indigo-50 text-indigo-700',
+  },
 ];
 
 const STUDENT_MODULES: ModuleCardConfig[] = [
@@ -331,6 +338,7 @@ export function AdminSettingsPage() {
     leaveEnabled: true,
     allowWfh: true,
     teacherNotificationsEnabled: true,
+    teacherRoleLabelsEnabled: true,
     studentAttendanceEnabled: true,
     feeManagementEnabled: true,
     studentFeeEnabled: true,
@@ -340,7 +348,7 @@ export function AdminSettingsPage() {
     activeSemesters: [1, 2, 3, 4, 5, 6, 7, 8],
     featureEntitlements: {
       attendanceEnabled: true, leaveEnabled: true, allowWfh: true,
-      teacherNotificationsEnabled: true, studentAttendanceEnabled: true,
+      teacherNotificationsEnabled: true, teacherRoleLabelsEnabled: true, studentAttendanceEnabled: true,
       feeManagementEnabled: true, studentFeeEnabled: true, studentNotificationsEnabled: true,
       accountLockControlsEnabled: false, marksEnabled: true,
     },
@@ -565,9 +573,9 @@ export function AdminSettingsPage() {
           <CurriculumSettingsCard />
         </SettingsSection>}
 
-        <SettingsSection title="Teacher Role Settings" icon={Tags}>
+        {modulesQuery.data?.teacherRoleLabelsEnabled && <SettingsSection title="Teacher Role Settings" icon={Tags}>
           <TeacherRolesCard />
-        </SettingsSection>
+        </SettingsSection>}
       </div>
     </AppShell>
   );

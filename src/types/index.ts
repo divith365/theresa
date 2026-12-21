@@ -507,6 +507,7 @@ export interface ModuleSettings {
   leaveEnabled: boolean;
   allowWfh: boolean;
   teacherNotificationsEnabled: boolean;
+  teacherRoleLabelsEnabled: boolean;
   studentAttendanceEnabled: boolean;
   feeManagementEnabled: boolean;
   studentFeeEnabled: boolean;
@@ -522,6 +523,7 @@ export type ModuleFeatureKey =
   | 'leaveEnabled'
   | 'allowWfh'
   | 'teacherNotificationsEnabled'
+  | 'teacherRoleLabelsEnabled'
   | 'studentAttendanceEnabled'
   | 'feeManagementEnabled'
   | 'studentFeeEnabled'

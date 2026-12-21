@@ -3,13 +3,14 @@ import { HttpError, type UserType } from './types';
 export type ModuleFeatureKey =
   | 'attendanceEnabled' | 'leaveEnabled' | 'allowWfh' | 'teacherNotificationsEnabled'
   | 'studentAttendanceEnabled' | 'feeManagementEnabled' | 'studentFeeEnabled'
-  | 'studentNotificationsEnabled' | 'accountLockControlsEnabled' | 'marksEnabled';
+  | 'studentNotificationsEnabled' | 'accountLockControlsEnabled' | 'marksEnabled' | 'teacherRoleLabelsEnabled';
 
 export interface AppModuleSettings {
   attendanceEnabled: boolean;
   leaveEnabled: boolean;
   allowWfh: boolean;
   teacherNotificationsEnabled: boolean;
+  teacherRoleLabelsEnabled: boolean;
   studentAttendanceEnabled: boolean;
   feeManagementEnabled: boolean;
   studentFeeEnabled: boolean;
@@ -26,6 +27,7 @@ export const SETTING_KEYS = {
   ALLOW_WFH: 'attendance_allow_wfh',
   LEGACY_NOTIFICATIONS_ENABLED: 'notifications_enabled',
   TEACHER_NOTIFICATIONS_ENABLED: 'teacher_notifications_enabled',
+  TEACHER_ROLE_LABELS_ENABLED: 'teacher_role_labels_enabled',
   STUDENT_ATTENDANCE_ENABLED: 'student_attendance_enabled',
   FEE_MANAGEMENT_ENABLED: 'fee_management_enabled',
   STUDENT_FEE_ENABLED: 'student_fee_enabled',
@@ -40,6 +42,7 @@ export const FEATURE_SETTING_KEYS: Record<ModuleFeatureKey, string> = {
   leaveEnabled: SETTING_KEYS.LEAVE_ENABLED,
   allowWfh: SETTING_KEYS.ALLOW_WFH,
   teacherNotificationsEnabled: SETTING_KEYS.TEACHER_NOTIFICATIONS_ENABLED,
+  teacherRoleLabelsEnabled: SETTING_KEYS.TEACHER_ROLE_LABELS_ENABLED,
   studentAttendanceEnabled: SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED,
   feeManagementEnabled: SETTING_KEYS.FEE_MANAGEMENT_ENABLED,
   studentFeeEnabled: SETTING_KEYS.STUDENT_FEE_ENABLED,
@@ -99,6 +102,7 @@ export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSet
     leaveEnabled: enabled('leaveEnabled', SETTING_KEYS.LEAVE_ENABLED, true),
     allowWfh: enabled('allowWfh', SETTING_KEYS.ALLOW_WFH, true),
     teacherNotificationsEnabled: enabled('teacherNotificationsEnabled', SETTING_KEYS.TEACHER_NOTIFICATIONS_ENABLED, legacyNotifications),
+    teacherRoleLabelsEnabled: enabled('teacherRoleLabelsEnabled', SETTING_KEYS.TEACHER_ROLE_LABELS_ENABLED, true),
     studentAttendanceEnabled: enabled('studentAttendanceEnabled', SETTING_KEYS.STUDENT_ATTENDANCE_ENABLED, true),
     feeManagementEnabled: enabled('feeManagementEnabled', SETTING_KEYS.FEE_MANAGEMENT_ENABLED, true),
     studentFeeEnabled: enabled('studentFeeEnabled', SETTING_KEYS.STUDENT_FEE_ENABLED, true),
@@ -108,6 +112,12 @@ export async function getAppModuleSettings(db: D1Database): Promise<AppModuleSet
     activeSemesters,
     featureEntitlements,
   };
+}
+
+export async function assertTeacherRoleLabelsEnabled(db: D1Database): Promise<void> {
+  if (!(await getAppModuleSettings(db)).teacherRoleLabelsEnabled) {
+    throw new HttpError(403, 'Teacher role management is currently disabled.');
+  }
 }
 
 export async function upsertAppSetting(

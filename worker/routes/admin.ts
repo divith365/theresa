@@ -12,7 +12,7 @@ import {
   requireAuth,
   validatePinFormat,
 } from '../helpers';
-import { getAppModuleSettings } from '../settings';
+import { assertTeacherRoleLabelsEnabled, getAppModuleSettings } from '../settings';
 import { type AccountStatus, type Env, HttpError, uid, type UserType } from '../types';
 
 export async function handleAdminRoutes(
@@ -280,6 +280,7 @@ export async function handleAdminRoutes(
   // Roles CRUD
   if (path === '/api/v1/roles' && method === 'GET') {
     await requireAuth(request, env, ['ADMIN']);
+    await assertTeacherRoleLabelsEnabled(env.DB);
     const rows = await env.DB.prepare(
       'SELECT id, name, created_at FROM role_labels ORDER BY name ASC'
     ).all<{ id: string; name: string; created_at: string }>();
@@ -288,6 +289,7 @@ export async function handleAdminRoutes(
 
   if (path === '/api/v1/roles' && method === 'POST') {
     const admin = await requireAuth(request, env, ['ADMIN']);
+    await assertTeacherRoleLabelsEnabled(env.DB);
     const body = await readJson<{ name?: string }>(request);
     const trimmed = (body.name ?? '').trim();
     if (!trimmed) throw new HttpError(400, 'Role name is required.');
@@ -308,6 +310,7 @@ export async function handleAdminRoutes(
   const roleMatch = path.match(/^\/api\/v1\/roles\/([^/]+)$/);
   if (roleMatch && method === 'PATCH') {
     const admin = await requireAuth(request, env, ['ADMIN']);
+    await assertTeacherRoleLabelsEnabled(env.DB);
     const roleId = decodeURIComponent(roleMatch[1]);
     const body = await readJson<{ name?: string }>(request);
     const trimmed = (body.name ?? '').trim();
@@ -335,6 +338,7 @@ export async function handleAdminRoutes(
 
   if (roleMatch && method === 'DELETE') {
     const admin = await requireAuth(request, env, ['ADMIN']);
+    await assertTeacherRoleLabelsEnabled(env.DB);
     const roleId = decodeURIComponent(roleMatch[1]);
     const existing = await env.DB.prepare('SELECT id, name FROM role_labels WHERE id = ?')
       .bind(roleId)
@@ -452,6 +456,7 @@ export async function handleAdminRoutes(
 
     let role: { id: string; name: string } | null = null;
     if (body.roleLabelId) {
+      await assertTeacherRoleLabelsEnabled(env.DB);
       role = await env.DB.prepare('SELECT id, name FROM role_labels WHERE id = ?')
         .bind(body.roleLabelId)
         .first<{ id: string; name: string }>();
@@ -1178,11 +1183,12 @@ async function updateTeacherInternal(
 
   let nextRoleId = existing.roleLabelId;
   let nextRoleName = existing.roleLabelName;
-  if (input.roleLabelId !== undefined) {
-    if (input.roleLabelId === null || input.roleLabelId === '') {
+  if (input.roleLabelId !== undefined && (input.roleLabelId || null) !== existing.roleLabelId) {
+    await assertTeacherRoleLabelsEnabled(env.DB);
+    if (!input.roleLabelId) {
       nextRoleId = null;
       nextRoleName = null;
-    } else if (input.roleLabelId !== existing.roleLabelId) {
+    } else {
       const role = await env.DB.prepare('SELECT id, name FROM role_labels WHERE id = ?')
         .bind(input.roleLabelId)
         .first<{ id: string; name: string }>();
