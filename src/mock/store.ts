@@ -4106,7 +4106,7 @@ export async function apiGetPassbookPayments(semester: number | 'ALL') {
   if (semester !== 'ALL' && !activeSemesters.includes(semester)) throw new ApiError(400, 'Choose an enabled semester.');
   return loadMockFeeReceipts().flatMap((receipt) => {
     const student = db.students.find((item) => item.id === receipt.studentId);
-    if (!student || !activeSemesters.includes(student.semester ?? 1) ||
+    if (!student ||
       (semester !== 'ALL' && (student.semester ?? 1) !== semester) ||
       (receipt.status !== 'PENDING' && !(receipt.status === 'RECEIVED' && !receipt.account && !receipt.hostelAllocations?.length))) return [];
     const user = db.users.find((item) => item.id === student.userId);

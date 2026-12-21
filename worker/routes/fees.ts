@@ -248,10 +248,9 @@ export async function handleFeeRoutes(
   }
   if (path === '/api/v1/admin/passbooks/payments' && method === 'GET') {
     await requireFeeAccess(request, env, ['ADMIN']);
-    const { activeSemesters } = await getAppModuleSettings(env.DB);
     const semesterParam = new URL(request.url).searchParams.get('semester') ?? 'ALL';
     const semester = semesterParam === 'ALL' ? null : Number(semesterParam);
-    if (semester !== null && (!Number.isInteger(semester) || !activeSemesters.includes(semester))) {
+    if (semester !== null && (!Number.isInteger(semester) || !(await getAppModuleSettings(env.DB)).activeSemesters.includes(semester))) {
       throw new HttpError(400, 'Choose an enabled semester.');
     }
     ctx?.waitUntil(cleanDeletedAttachments(env, 'fees/*').catch((error) => {
@@ -265,9 +264,9 @@ export async function handleFeeRoutes(
        WHERE (r.status = 'PENDING'
          OR (r.status = 'RECEIVED' AND r.fee_type = 'HOSTEL' AND r.passbook_account IS NULL
            AND COALESCE(json_array_length(r.hostel_allocations), 0) = 0))
-         AND s.semester IN (SELECT value FROM json_each(?)) AND (? IS NULL OR s.semester = ?)
+         AND (? IS NULL OR s.semester = ?)
        ORDER BY r.created_at, r.id`
-    ).bind(JSON.stringify(activeSemesters), semester, semester)
+    ).bind(semester, semester)
       .all<FeeReceiptDbRow & { student_name: string; roll_number: string; student_semester: number; registration_number: string | null; phone: string }>();
     return json(results.map((row) => ({ ...mapFeeReceipt(row), studentName: row.student_name,
       rollNumber: row.roll_number, semester: row.student_semester, registrationNumber: row.registration_number, phone: row.phone })),

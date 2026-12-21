@@ -51,6 +51,7 @@ async function fixture(t) {
   const tokens = new Map();
   for (const [id, role, semester, active] of [
     ['admin', 'ADMIN', null, 1],
+    ['superadmin', 'ADMIN', null, 1],
     ['teacher', 'TEACHER', null, 1],
     ['alice', 'STUDENT', 1, 1],
     ['bala', 'STUDENT', 1, 1],
@@ -58,8 +59,8 @@ async function fixture(t) {
     ['inactive', 'STUDENT', 1, 0],
   ]) {
     const phone = String(9100000000 + tokens.size);
-    sql.prepare("INSERT INTO users (id, phone, user_type, status, is_active, created_at) VALUES (?, ?, ?, 'ACTIVE', ?, ?)")
-      .run(id, phone, role, active, TIME);
+    sql.prepare("INSERT INTO users (id, phone, user_type, status, is_active, created_at, is_super_admin) VALUES (?, ?, ?, 'ACTIVE', ?, ?, ?)")
+      .run(id, phone, role, active, TIME, Number(id === 'superadmin'));
     if (semester) {
       sql.prepare('INSERT INTO students (id, user_id, roll_number, registration_number, name, year, semester, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)')
         .run(`student-${id}`, id, id, `reg-${id}`, id, semester, TIME);
@@ -153,6 +154,27 @@ test('monthly food bills are independent and duplicate billing periods are skipp
   const { entries } = await passbook('student-alice');
   assert.equal(passbookBalance(entries, 'FOOD'), 850000);
   assert.deepEqual(entries.map(({ period }) => period).sort(), ['2026-11', '2026-12']);
+});
+
+test('the default payment queue shows new submissions to both admins, including disabled semesters', async (t) => {
+  const { call, submit, review, setSetting } = await fixture(t);
+  const payments = `${PASSBOOKS}/payments`;
+  setSetting('active_semesters', '[1]');
+  assert.deepEqual(await call(payments), []);
+
+  const alice = await submit('alice');
+  const chitra = await submit('chitra');
+  const ids = (rows) => rows.map(({ id }) => id).sort();
+  assert.deepEqual(ids(await call(payments)), [alice.id, chitra.id].sort());
+  const superQueue = await call(`${payments}?semester=ALL`, { actor: 'superadmin' });
+  assert.deepEqual(ids(superQueue), [alice.id, chitra.id].sort());
+  assert.equal(superQueue.find(({ id }) => id === chitra.id).semester, 2);
+  assert.deepEqual(ids(await call(`${payments}?semester=1`)), [alice.id]);
+  await assert.rejects(call(`${payments}?semester=2`), { status: 400 });
+  await assert.rejects(call(payments, { actor: 'teacher' }), { status: 403 });
+
+  await review(chitra);
+  assert.deepEqual(ids(await call(payments)), [alice.id]);
 });
 
 test('fee audit logs record the actual posting count, reason, and transfer accounts once per operation', async (t) => {

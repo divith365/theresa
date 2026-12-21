@@ -38,6 +38,7 @@ export function AdminFeesPage() {
   const [studentId, setStudentId] = useState(params.get('studentId') ?? '');
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [paymentSearch, setPaymentSearch] = useState('');
+  const [paymentSemester, setPaymentSemester] = useState<number | 'ALL'>('ALL');
   const [historySearch, setHistorySearch] = useState('');
   const [historyQuery, setHistoryQuery] = useState('');
   const [studentSemesterFilter, setStudentSemesterFilter] = useState<number | 'ALL' | 'CHOOSE'>('CHOOSE');
@@ -67,9 +68,9 @@ export function AdminFeesPage() {
   const { showToast } = useToast();
   const modules = useModuleSettings();
   const enabledSemesters = modules.data?.activeSemesters ?? [];
-  const payments = useQuery({ queryKey: ['fees', 'passbook-payments', studentSemesterFilter],
-    queryFn: () => api.getPassbookPayments(studentSemesterFilter === 'CHOOSE' ? 'ALL' : studentSemesterFilter),
-    enabled: tab === 'payments' && studentSemesterFilter !== 'CHOOSE',
+  const payments = useQuery({ queryKey: ['fees', 'passbook-payments', paymentSemester],
+    queryFn: () => api.getPassbookPayments(paymentSemester),
+    enabled: tab === 'payments',
     refetchInterval: 10 * 1000, refetchOnWindowFocus: 'always' });
   const receiptHistory = useQuery({ queryKey: ['fees', 'approved-receipt-history', historyQuery, studentSemesterFilter],
     queryFn: () => api.getApprovedFeeReceipts(historyQuery, studentSemesterFilter === 'CHOOSE' ? 'ALL' : studentSemesterFilter),
@@ -98,8 +99,7 @@ export function AdminFeesPage() {
     item.studentName, item.rollNumber, item.registrationNumber ?? '', item.phone,
     item.account ? FEE_ACCOUNT_LABELS[item.account] : 'hostel',
     item.officialReceiptNumber ? `receipt ${item.officialReceiptNumber}` : '',
-  ].some((value) => value.toLowerCase().includes(paymentQuery)) &&
-    (studentSemesterFilter === 'ALL' || (typeof studentSemesterFilter === 'number' && item.semester === studentSemesterFilter)));
+  ].some((value) => value.toLowerCase().includes(paymentQuery)));
   useEffect(() => {
     if (modules.isSuccess && typeof postingSemester === 'number' && !enabledSemesters.includes(postingSemester)) {
       setPostingSemester('CHOOSE');
@@ -157,6 +157,17 @@ export function AdminFeesPage() {
       setStudentSemesterFilter('CHOOSE');
     }
   }, [modules.isSuccess, enabledSemesters, studentSemesterFilter]);
+
+  useEffect(() => {
+    if (modules.isSuccess && typeof paymentSemester === 'number' && !enabledSemesters.includes(paymentSemester)) {
+      setPaymentSemester('ALL');
+    }
+  }, [modules.isSuccess, enabledSemesters, paymentSemester]);
+
+  async function refreshPayments() {
+    const result = await payments.refetch();
+    if (result.isSuccess) showToast('Payment submissions refreshed.');
+  }
 
   function renderStudentSemesterFilter() {
     return <Select label="Semester" value={studentSemesterFilter} onChange={(event) =>
@@ -246,8 +257,7 @@ export function AdminFeesPage() {
   return (
     <AppShell title="Fee Passbooks" showBack backTo="/admin"
       headerRight={tab === 'payments' && <FeeRefreshButton label="Refresh payment submissions"
-        fetching={payments.isFetching} disabled={studentSemesterFilter === 'CHOOSE'}
-        onRefresh={() => void payments.refetch()} />}>
+        fetching={payments.isFetching} onRefresh={() => void refreshPayments()} />}>
       <div className="space-y-4">
         <div className="flex flex-wrap gap-2">
           {([['post', 'Post Charges or Credits'], ['payments', 'Review Payments'], ['history', 'Approved History'], ['passbook', 'Student Passbooks'], ['reports', 'Reports']] as const).map(([value, label]) =>
@@ -259,19 +269,24 @@ export function AdminFeesPage() {
             <div className="grid grid-cols-2 gap-2 sm:gap-3">
               <Input label="Find student payments" placeholder="Name, roll no., reg no., or phone"
                 value={paymentSearch} onChange={(event) => setPaymentSearch(event.target.value)} />
-              {renderStudentSemesterFilter()}
+              <Select label="Semester" value={paymentSemester} onChange={(event) =>
+                setPaymentSemester(event.target.value === 'ALL' ? 'ALL' : Number(event.target.value))}>
+                <option value="ALL">All semesters</option>
+                {enabledSemesters.map((semester) => <option key={semester} value={semester}>Semester {semester}</option>)}
+              </Select>
             </div>
-            {studentSemesterFilter === 'CHOOSE' && <p className="text-sm text-slate-600">Choose an enabled semester to load payment submissions.</p>}
-            {payments.isPending && studentSemesterFilter !== 'CHOOSE' && <LoadingSkeleton />}
-            {payments.isError && <ErrorBanner message="Could not load payments." onRetry={() => void payments.refetch()} />}
-            {payments.data?.length === 0 && <p className="text-sm text-slate-600">No payments awaiting review or assignment.</p>}
+            {payments.isPending && <LoadingSkeleton />}
+            {payments.isError && <ErrorBanner message={payments.error.message} onRetry={() => void refreshPayments()} />}
+            {payments.isSuccess && payments.data.length === 0 && <p className="text-sm text-slate-600">
+              {paymentSemester === 'ALL' ? 'No payments awaiting review or assignment.' : 'No payments awaiting review or assignment in this semester.'}
+            </p>}
             {payments.data && payments.data.length > 0 && !visiblePayments.length && <p className="text-sm text-slate-600">No payments match that student search.</p>}
             {visiblePayments.map((item) => (
               <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3">
                 <div className="text-sm">
                   <p className="font-semibold">{item.rollNumber} · {item.studentName}</p>
                   <p className="text-slate-600">{item.account ? FEE_ACCOUNT_LABELS[item.account] : 'Historical hostel payment'} · {formatINR(item.receivedAmount ?? item.paidAmount)}</p>
-                  <p className="text-xs text-slate-500">{formatDateDMY(item.paymentDate ?? getISTDateKey(item.createdAt))}</p>
+                  <p className="text-xs text-slate-500">Sem {item.semester} · {formatDateDMY(item.paymentDate ?? getISTDateKey(item.createdAt))}</p>
                 </div>
                 <Button size="sm" variant="outline" onClick={() => openPayment(item)}>{item.status === 'RECEIVED' ? 'Assign Account' : 'Review'}</Button>
               </div>
