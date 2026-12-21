@@ -1268,6 +1268,19 @@ export const api = {
     USE_MOCK ? runMock(() => mock.apiGetPassbookPayments(semester))
       : http(`/api/v1/admin/passbooks/payments?semester=${semester}`),
 
+  getStudentPaymentRecord: (studentId: string, range?: { from: string; to: string }) => {
+    const params = new URLSearchParams({ studentId });
+    if (range) {
+      params.set('from', range.from);
+      params.set('to', range.to);
+    }
+    return USE_MOCK
+      ? runMock(() => mock.apiGetStudentPaymentRecord(studentId, range))
+      : http<{ student: PassbookStudent; entries: PassbookEntry[];
+          items: (StudentFeeReceipt & { semesterAtSubmission: number | null; recordDate: string })[] }>(
+          `/api/v1/admin/passbooks/payment-record?${params}`);
+  },
+
   getApprovedFeeReceipts: (query: string, semester: number | 'ALL'): Promise<Array<StudentFeeReceipt & {
     studentName: string; rollNumber: string; semester: number; registrationNumber: string | null; phone: string;
     semesterAtSubmission: number | null;
@@ -1280,6 +1293,10 @@ export const api = {
   getFeeReceiptProof: (id: string): Promise<Blob> => USE_MOCK
     ? runMock(() => mock.apiGetFeeReceiptProof(id))
     : httpBlob(`/api/v1/fees/receipts/${encodeURIComponent(id)}/file?download=1`),
+
+  getPaymentRecordProof: (id: string) => USE_MOCK
+    ? runMock(() => mock.apiGetFeeReceiptProof(id, true))
+    : httpBlob(`/api/v1/fees/receipts/${encodeURIComponent(id)}/file`),
 
   assignHistoricalPassbookPayment: (receiptId: string, account: FeeAccount): Promise<{ ok: true }> =>
     USE_MOCK ? runMock(() => mock.apiAssignHistoricalPayment(receiptId, account)) : http('/api/v1/admin/passbooks/assign-payment', { method: 'POST', body: JSON.stringify({ receiptId, account }) }),

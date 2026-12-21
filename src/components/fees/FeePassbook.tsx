@@ -12,6 +12,7 @@ import { downloadOfficialFeeReceipt, downloadOfficialReceiptWithProof } from '..
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
 import { Modal } from '../ui/Modal';
+import { PaymentRecordDownload } from './PaymentRecordDownload';
 
 export function passbookBalanceLabel(paise: number) {
   if (!paise) return 'Settled';
@@ -75,8 +76,13 @@ export function FeePassbook({ entries, student, admin = false }: {
             leftIcon={<Download className="h-4 w-4" />} onClick={() => { setDownloadKind('summary'); setDownloadOpen(true); }}>
             <span className="sm:hidden">Passbook</span><span className="hidden sm:inline">Download Passbook PDF</span>
           </Button>
-          {admin && <Button size="sm" variant="outline" loading={downloading === 'excel'} disabled={downloading !== null}
-            onClick={() => void exportPassbook('excel')}>Download Passbook Excel</Button>}
+          {admin && <>
+            <Button size="sm" variant="outline" loading={downloading === 'excel'} disabled={downloading !== null}
+              aria-label="Download Passbook Excel" onClick={() => void exportPassbook('excel')}>
+              <span className="sm:hidden">Excel</span><span className="hidden sm:inline">Download Passbook Excel</span>
+            </Button>
+            <PaymentRecordDownload studentId={student.id} disabled={downloading !== null} />
+          </>}
         </div>
       </div>
       <Modal open={downloadOpen} onClose={() => { if (!downloading) setDownloadOpen(false); }} title="Download Passbook" maxWidthClass="max-w-sm">

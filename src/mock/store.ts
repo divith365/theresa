@@ -4134,10 +4134,22 @@ export async function apiGetApprovedFeeReceipts(query: string, semester: number 
   }).sort((a, b) => (b.issuedAt ?? b.reviewedAt ?? b.createdAt).localeCompare(a.issuedAt ?? a.reviewedAt ?? a.createdAt));
 }
 
-export async function apiGetFeeReceiptProof(id: string): Promise<Blob> {
+export async function apiGetStudentPaymentRecord(studentId: string, range?: { from: string; to: string }) {
+  const { student, entries } = await apiGetStudentPassbook(studentId);
+  const items = loadMockFeeReceipts().filter((receipt) => receipt.studentId === studentId)
+    .map((receipt) => ({
+      ...receipt, semesterAtSubmission: receipt.semesterAtSubmission ?? null,
+      recordDate: receipt.paymentDate ?? getISTDateKey(receipt.createdAt),
+    }))
+    .filter(({ recordDate }) => !range || (recordDate >= range.from && recordDate <= range.to))
+    .sort((a, b) => a.recordDate.localeCompare(b.recordDate) || a.createdAt.localeCompare(b.createdAt));
+  return { student, entries, items };
+}
+
+export async function apiGetFeeReceiptProof(id: string, includeUnreviewed = false): Promise<Blob> {
   requireMockFeeAccess('ADMIN');
-  const receipt = loadMockFeeReceipts().find((item) => item.id === id && item.status === 'RECEIVED');
-  if (!receipt) throw new ApiError(404, 'Approved receipt proof not found.');
+  const receipt = loadMockFeeReceipts().find((item) => item.id === id && (includeUnreviewed || item.status === 'RECEIVED'));
+  if (!receipt) throw new ApiError(404, 'Receipt proof not found.');
   const response = await fetch(receipt.receiptUrl);
   if (!response.ok) throw new ApiError(404, 'Receipt proof file is missing.');
   return response.blob();

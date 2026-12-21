@@ -177,6 +177,35 @@ test('the default payment queue shows new submissions to both admins, including 
   assert.deepEqual(ids(await call(payments)), [alice.id]);
 });
 
+test('the payment record includes approved, pending, and declined submissions for only the selected student', async (t) => {
+  const { call, submit, review, setSetting } = await fixture(t);
+  const record = `${PASSBOOKS}/payment-record?studentId=student-alice`;
+  const approved = await submit('alice', { paymentDate: '2026-11-11' });
+  await review(approved);
+  const pending = await submit('alice', { paymentDate: '2026-11-12' });
+  const declined = await submit('alice', { paymentDate: '2026-11-13' });
+  await review(declined, { status: 'REJECTED', adminComment: 'Proof does not match the payment' });
+  await submit('bala', { paymentDate: '2026-11-12' });
+  setSetting('active_semesters', '[2]');
+
+  const { items, student, entries } = await call(record, { actor: 'superadmin' });
+  assert.equal(student.id, 'student-alice');
+  assert.deepEqual(items.map(({ id, status }) => [id, status]), [
+    [approved.id, 'RECEIVED'], [pending.id, 'PENDING'], [declined.id, 'REJECTED'],
+  ]);
+  assert.ok(items[0].officialReceiptNumber);
+  assert.equal(items[2].adminComment, 'Proof does not match the payment');
+  assert.equal(entries.filter(({ kind }) => kind === 'PAYMENT').length, 1);
+  const audit = (await call('/api/v1/admin/logs/actions')).find(({ action }) => action === 'FEE_PAYMENT_RECORD_REQUESTED');
+  assert.equal(audit.adminName, 'Super Admin');
+  assert.deepEqual(audit.details, { from: null, to: null, count: 3 });
+  assert.deepEqual((await call(record + '&from=2026-11-12&to=2026-11-13')).items.map(({ id }) => id), [pending.id, declined.id]);
+  await assert.rejects(call(record, { actor: 'alice' }), { status: 403 });
+  await assert.rejects(call(record, { actor: 'teacher' }), { status: 403 });
+  await assert.rejects(call(record + '&from=2026-02-30&to=2026-11-13'), { status: 400 });
+  await assert.rejects(call(record + '&from=2026-11-12'), { status: 400 });
+});
+
 test('fee audit logs record the actual posting count, reason, and transfer accounts once per operation', async (t) => {
   const { call, post, setSetting } = await fixture(t);
   const actions = '/api/v1/admin/logs/actions';

@@ -237,6 +237,42 @@ export async function handleFeeRoutes(
     const admin = await requireFeeAccess(request, env, ['ADMIN']);
     return handleAdminPassbooks(request, env, admin.id);
   }
+  if (path === '/api/v1/admin/passbooks/payment-record' && method === 'GET') {
+    const admin = await requireFeeAccess(request, env, ['ADMIN']);
+    const { searchParams } = new URL(request.url);
+    const studentId = searchParams.get('studentId');
+    if (!studentId) throw new HttpError(400, 'Choose a student.');
+    const from = validateDateOpt(searchParams.get('from'), 'Start date');
+    const to = validateDateOpt(searchParams.get('to'), 'End date');
+    const validDay = (value: string) => {
+      const parsed = new Date(`${value}T00:00:00Z`);
+      return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+    };
+    if ((from || to) && (!from || !to || !validDay(from) || !validDay(to) || from > to)) {
+      throw new HttpError(400, 'Choose a valid payment date range.');
+    }
+    const db = env.DB;
+    const student = await db.prepare(`SELECT id, user_id, name, roll_number AS rollNumber,
+      registration_number AS registrationNumber, semester FROM students WHERE id = ?`)
+      .bind(studentId).first<{ id: string; user_id: string; name: string; rollNumber: string; registrationNumber: string | null; semester: number }>();
+    if (!student) throw new HttpError(404, 'Student not found.');
+    const [receipts, entries] = await Promise.all([
+      db.prepare(`SELECT ${FEE_RECEIPT_COLS}, semester_at_submission,
+        COALESCE(payment_date, date(created_at, '+330 minutes')) AS record_date
+        FROM student_fee_receipts WHERE student_id = ?
+          AND (? IS NULL OR COALESCE(payment_date, date(created_at, '+330 minutes')) BETWEEN ? AND ?)
+        ORDER BY record_date, created_at, id`)
+        .bind(student.id, from, from, to).all<FeeReceiptDbRow & { semester_at_submission: number | null; record_date: string }>(),
+      getPassbook(db, student.id),
+    ]);
+    const items = receipts.results.map((row) => ({
+      ...mapFeeReceipt(row), semesterAtSubmission: row.semester_at_submission, recordDate: row.record_date,
+    }));
+    const { user_id: studentUserId, ...profile } = student;
+    if (items.length) await recordAdminAction(db, admin.id, 'FEE_PAYMENT_RECORD_REQUESTED', studentUserId, student.name,
+      { from, to, count: items.length });
+    return json({ student: profile, items, entries }, 200, { 'Cache-Control': 'no-store' });
+  }
   if (path === '/api/v1/admin/passbooks/overview' && method === 'GET') {
     await requireFeeAccess(request, env, ['ADMIN']);
     return json(await getPassbookOverview(env.DB), 200, { 'Cache-Control': 'no-store' });
