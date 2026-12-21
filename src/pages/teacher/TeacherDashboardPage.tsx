@@ -1,15 +1,13 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { CalendarOff, ChevronRight, ClipboardCheck, GraduationCap, MapPin, Upload } from 'lucide-react';
+import { CalendarOff, ChevronRight, ClipboardCheck, GraduationCap, MapPin } from 'lucide-react';
 import { api } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
-import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { AppShell } from '../../components/layout/AppShell';
 import { LatestNoticesWidget, NoticeBellButton } from '../../components/notices/LatestNoticesWidget';
-import { Button } from '../../components/ui/Button';
 import { ErrorBanner } from '../../components/ui/States';
 import { useAuth } from '../../context/AuthContext';
 import { formatISTShort } from '../../utils/date';
@@ -18,7 +16,6 @@ export function TeacherDashboardPage() {
   const { session } = useAuth();
   const navigate = useNavigate();
 
-  const [uploadMarksOpen, setUploadMarksOpen] = useState(false);
   const [noticesOpen, setNoticesOpen] = useState(false);
 
   const modulesQuery = useModuleSettings();
@@ -85,15 +82,20 @@ export function TeacherDashboardPage() {
 
         <GlobalSearchBar />
 
-        <button
-          type="button"
-          onClick={() => navigate('/students')}
-          className="flex w-full items-center gap-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-left font-semibold text-teal-900 transition-colors hover:bg-teal-50"
-        >
-          <GraduationCap aria-hidden="true" className="h-5 w-5" />
-          <span className="flex-1">Students</span>
-          <ChevronRight aria-hidden="true" className="h-4 w-4" />
-        </button>
+        {[
+          { to: '/students', label: 'Students', Icon: GraduationCap },
+          ...(marksEnabled ? [{ to: '/marks', label: 'Marks Grid', Icon: ClipboardCheck }] : []),
+        ].map(({ to, label, Icon }) => (
+          <Link
+            key={to}
+            to={to}
+            className="flex w-full items-center gap-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-left font-semibold text-teal-900 transition-colors hover:bg-teal-50"
+          >
+            <Icon aria-hidden="true" className="h-5 w-5" />
+            <span className="flex-1">{label}</span>
+            <ChevronRight aria-hidden="true" className="h-4 w-4" />
+          </Link>
+        ))}
 
         {modulesQuery.isError && !modulesQuery.data && (
           <ErrorBanner message="Could not load portal settings." onRetry={() => void modulesQuery.refetch()} />
@@ -162,37 +164,7 @@ export function TeacherDashboardPage() {
             </div>
           </button>
         )}
-
-        {marksEnabled && (
-          <section className="space-y-2.5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Quick Actions</h2>
-            <div className="grid grid-cols-2 gap-2.5">
-              <Button
-                variant="primary"
-                fullWidth
-                leftIcon={<ClipboardCheck className="h-4 w-4" />}
-                onClick={() => navigate('/marks')}
-              >
-                Marks Grid
-              </Button>
-              <Button
-                variant="outline"
-                fullWidth
-                leftIcon={<Upload className="h-4 w-4" />}
-                onClick={() => setUploadMarksOpen(true)}
-              >
-                Bulk Marks
-              </Button>
-            </div>
-          </section>
-        )}
       </div>
-
-      <UploadWizardModal
-        open={marksEnabled && uploadMarksOpen}
-        onClose={() => setUploadMarksOpen(false)}
-        type="MARKS"
-      />
     </AppShell>
   );
 }
