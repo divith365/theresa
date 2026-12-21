@@ -12,6 +12,7 @@ import { ExcelTransferSteps } from './ExcelTransferSteps';
 type Values = Partial<StudentUpdateValues & TeacherUpdateValues>;
 const studentFields = [
   ['roll', 'Roll No.'],
+  ['registration', 'Registration number'],
   ['phone', 'Student phone'],
   ['parent', 'Parent phone'],
 ] as const satisfies ReadonlyArray<readonly [keyof StudentUpdateValues, string]>;
@@ -77,8 +78,9 @@ export function RosterBulkUpdateModal({ kind, onClose, onExport, exporting, canE
     <div className="space-y-4">
       {!preview && <ExcelTransferSteps
         downloadLabel={`Export ${rosterLabel}`}
-        downloadHint={<>Fill only the New columns. Blank cells keep the current value.
-          Enter CLEAR to remove {isTeacher ? 'a qualification' : 'a parent phone'}.</>}
+        downloadHint={isTeacher
+          ? <>Fill only the New columns. Blank cells keep the current value. Enter CLEAR to remove a qualification.</>
+          : <>Edit Roll Number, Registration Number, Student Phone, or Parent Phone. Enter CLEAR to remove a registration number or parent phone.</>}
         onDownload={() => void onExport()}
         downloadDisabled={!canExport}
         downloading={exporting}
@@ -91,7 +93,11 @@ export function RosterBulkUpdateModal({ kind, onClose, onExport, exporting, canE
         {preview.errors.length > 0 && <ul className="max-h-36 space-y-1 overflow-y-auto rounded-lg bg-rose-50 p-3 text-sm text-rose-800">
           {preview.errors.map(({ rowNumber, message }) => <li key={rowNumber}>Row {rowNumber} · {message}</li>)}
         </ul>}
-        <p className="text-sm font-semibold text-slate-900">{preview.changes.length} {kind} updates</p>
+        <p className="text-sm font-semibold text-slate-900">
+          {preview.changes.length === 0 && preview.errors.length === 0
+            ? 'No changes found in the editable columns.'
+            : `${preview.changes.length} ${kind} updates`}
+        </p>
         {preview.changes.length > 0 && <ul className="max-h-52 divide-y divide-slate-200 overflow-y-auto rounded-lg border border-slate-200">
           {preview.changes.map(({ rowNumber, name, before, after }) => <li key={rowNumber} className="break-words p-2 text-sm">
             <p className="font-medium">{name}</p>

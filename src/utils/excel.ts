@@ -352,7 +352,7 @@ export async function exportStudentsToExcel(
     s.program,
     s.year,
     s.status,
-    ...(includeUpdateColumns ? ['', '', '', s.id] : []),
+    ...(includeUpdateColumns ? [s.id, s.rollNumber, s.registrationNumber ?? '', s.phone, s.parentPhone ?? ''] : []),
   ]);
   const ws = createOfficialWorksheet(XLSX.utils, [headers, ...rows], 0);
   ws['!cols'] = [
@@ -369,7 +369,7 @@ export async function exportStudentsToExcel(
     { wch: 14 },
   ];
   if (includeUpdateColumns) {
-    ws['!cols'].push({ wch: 18 }, { wch: 19 }, { wch: 19 }, { hidden: true });
+    ws['!cols'].push(...STUDENT_UPDATE_COLUMNS.map(() => ({ hidden: true })));
   }
   const wb = XLSX.utils.book_new();
   const scope = year === 'ALL' ? 'All Semesters' : `Semester ${year}`;
