@@ -7,6 +7,9 @@ import { FEE_ACCOUNTS, FEE_ACCOUNT_COLOURS, FEE_ACCOUNT_LABELS, type FeeAccount,
 import { noDuePassbookStudents, outstandingPassbookRows, summarizePassbooks } from '../../../shared/passbookReport';
 import { useToast } from '../../context/ToastContext';
 import { formatINR } from '../../utils/date';
+import { downloadPassbookNoDuesPdf } from '../../utils/feeNoDuesPdf';
+import { downloadPassbookOutstandingPdf } from '../../utils/feeOutstandingPdf';
+import { downloadPassbookReportPdf } from '../../utils/feePassbookReportPdf';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Input';
 import { ErrorBanner, LoadingSkeleton } from '../ui/States';
@@ -65,7 +68,6 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
         const { downloadPassbookReportExcel } = await import('../../utils/feePassbookExcel');
         await downloadPassbookReportExcel(query.data, scope);
       } else {
-        const { downloadPassbookReportPdf } = await import('../../utils/feePassbookReportPdf');
         await downloadPassbookReportPdf(query.data, scope);
         await api.logPdfDownload({ document: 'PASSBOOK_REPORT', semester: scope, count: query.data.length }).catch(() => undefined);
       }
@@ -84,7 +86,6 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
         const { downloadPassbookOutstandingExcel } = await import('../../utils/feePassbookExcel');
         await downloadPassbookOutstandingExcel(outstandingRows, outstandingScope, outstandingAccount);
       } else {
-        const { downloadPassbookOutstandingPdf } = await import('../../utils/feeOutstandingPdf');
         await downloadPassbookOutstandingPdf(outstandingRows, outstandingScope, outstandingAccount);
         await api.logPdfDownload({ document: 'OUTSTANDING_DUES', semester: outstandingScope, account: outstandingAccount, count: outstandingRows.length }).catch(() => undefined);
       }
@@ -103,7 +104,6 @@ export function PassbookReports({ onOpenStudent }: { onOpenStudent: (studentId: 
         const { downloadPassbookNoDuesExcel } = await import('../../utils/feePassbookExcel');
         await downloadPassbookNoDuesExcel(noDuePassbooks, noDueScope, noDueAccount);
       } else {
-        const { downloadPassbookNoDuesPdf } = await import('../../utils/feeNoDuesPdf');
         await downloadPassbookNoDuesPdf(noDuePassbooks, noDueScope, noDueAccount);
         await api.logPdfDownload({ document: 'NO_DUES_REPORT', semester: noDueScope, account: noDueAccount, count: noDuePassbooks.length }).catch(() => undefined);
       }
