@@ -17,6 +17,7 @@ import type { StudentActivityCategory, UploadLog } from '../../types';
 import { AppShell } from '../../components/layout/AppShell';
 import { RosterBulkAuditEntry } from '../../components/common/RosterBulkAuditEntry';
 import { MarksUploadAudit } from '../../components/common/MarksUploadAudit';
+import { FeePostingAuditEntry } from '../../components/fees/FeePostingAuditEntry';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog, Modal } from '../../components/ui/Modal';
@@ -495,7 +496,9 @@ export function LogsPage() {
               <EmptyState title="No admin actions logged" description="PIN resets, unlocks, role changes, and notice actions appear here." />
             ) : (
               <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-                {adminActionsQuery.data.map((a) => (a.action === 'STUDENTS_BULK_UPDATED' || a.action === 'TEACHERS_BULK_UPDATED') && a.details.auditVersion === 1
+                {adminActionsQuery.data.map((a) => a.action === 'FEE_PASSBOOK_POSTED'
+                  ? (feesVisible && <FeePostingAuditEntry key={a.id} log={a} />)
+                  : (a.action === 'STUDENTS_BULK_UPDATED' || a.action === 'TEACHERS_BULK_UPDATED') && a.details.auditVersion === 1
                   ? <RosterBulkAuditEntry key={a.id} log={a} />
                   : (
                   <div key={a.id} className="flex flex-col justify-between gap-2 p-4 sm:flex-row sm:items-center">

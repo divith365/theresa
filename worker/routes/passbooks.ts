@@ -1,7 +1,7 @@
-import { FEE_ACCOUNTS, type FeeAccount, type PassbookEntry, type PassbookStudent, type StudentPassbook } from '../../shared/feePassbook';
+import { FEE_ACCOUNTS, type FeeAccount, type PassbookEntry, type PassbookPostingKind, type PassbookStudent, type StudentPassbook } from '../../shared/feePassbook';
 import { parseFeeAmount } from '../../shared/feeAmounts';
 import { json, readJson } from '../helpers';
-import { HttpError, type Env } from '../types';
+import { HttpError, uid, type Env } from '../types';
 import { getAppModuleSettings } from '../settings';
 
 const STUDENT_FIELDS = 's.id, s.name, s.roll_number AS rollNumber, s.registration_number AS registrationNumber, u.phone AS phone, s.semester';
@@ -69,6 +69,22 @@ export async function getPassbookOverview(db: D1Database) {
   return { semesters };
 }
 
+function feePostingAudit(db: D1Database, adminId: string, postedAt: string, posting: {
+  operationId: string;
+  kind: PassbookPostingKind;
+  account: FeeAccount;
+  targetAccount?: FeeAccount;
+  amountPaise: number;
+  reason: string;
+  semester: number | null;
+  period?: string | null;
+}) {
+  // Run directly after the passbook insert in the same batch. A no-op or retry writes no audit row.
+  return db.prepare(`INSERT INTO admin_action_logs (id, admin_id, action, created_at, details)
+    SELECT ?, ?, 'FEE_PASSBOOK_POSTED', ?, json_set(?, '$.studentCount', changes())
+    WHERE changes() > 0`).bind(uid('aal'), adminId, postedAt, JSON.stringify(posting));
+}
+
 async function postAdvanceTransfers(db: D1Database, adminId: string, input: {
   operationId: string;
   sourceAccount: FeeAccount;
@@ -79,7 +95,9 @@ async function postAdvanceTransfers(db: D1Database, adminId: string, input: {
   semester: number | null;
   activeSemesters: number[];
 }) {
-  const { results: transferResults } = await db.prepare(`
+  const postedAt = new Date().toISOString();
+  const [transfer] = await db.batch([
+    db.prepare(`
     WITH selected AS (SELECT value AS id FROM json_each(?)),
     eligible AS (
       SELECT s.id ${ACTIVE_STUDENTS} JOIN selected sel ON sel.id = s.id
@@ -100,14 +118,17 @@ async function postAdvanceTransfers(db: D1Database, adminId: string, input: {
     WHERE (SELECT COUNT(*) FROM eligible) = (SELECT COUNT(*) FROM selected)
       AND NOT EXISTS (SELECT 1 FROM insufficient)
       AND NOT EXISTS (SELECT 1 FROM fee_passbook_transfers WHERE operation_id = ?)
-    ON CONFLICT DO NOTHING
-    RETURNING student_id`)
+    ON CONFLICT DO NOTHING`)
     .bind(JSON.stringify(input.studentIds), JSON.stringify(input.activeSemesters), input.semester, input.semester,
       input.operationId, input.sourceAccount, input.amountPaise, input.operationId, input.sourceAccount,
-      input.targetAccount, input.amountPaise, input.reason, new Date().toISOString(), adminId, input.operationId)
-    .all<{ student_id: string }>();
+      input.targetAccount, input.amountPaise, input.reason, postedAt, adminId, input.operationId),
+    feePostingAudit(db, adminId, postedAt, {
+      operationId: input.operationId, kind: 'TRANSFER', account: input.sourceAccount, targetAccount: input.targetAccount,
+      amountPaise: input.amountPaise, reason: input.reason, semester: input.semester,
+    }),
+  ]);
 
-  if (transferResults.length) return { posted: transferResults.length, selected: input.studentIds.length };
+  if (transfer.meta.changes) return { posted: transfer.meta.changes, selected: input.studentIds.length };
   const prior = await db.prepare('SELECT COUNT(*) AS total FROM fee_passbook_transfers WHERE operation_id = ?')
     .bind(input.operationId).first<{ total: number }>();
   if (prior?.total) return { posted: 0, selected: input.studentIds.length };
@@ -196,28 +217,30 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
     });
     return json(result, 201);
   }
-  // One statement checks the full selection and posts it atomically. A refund requires existing advance credit.
-  const result = await db.prepare(
+  // A refund requires existing advance credit for the full selection.
+  const postedAt = new Date().toISOString();
+  const billingPeriod = period?.toUpperCase() ?? null;
+  const [result] = await db.batch([
+    db.prepare(
     `WITH selected AS (SELECT value AS id FROM json_each(?)),
      eligible AS (
        SELECT s.id ${ACTIVE_STUDENTS} JOIN selected sel ON sel.id = s.id
        WHERE s.semester IN (SELECT value FROM json_each(?)) AND (? IS NULL OR s.semester = ?)
-     ), new_students AS (
-       SELECT id FROM eligible e WHERE NOT EXISTS (
-         SELECT 1 FROM fee_passbook_postings p WHERE p.student_id = e.id AND p.operation_id = ?
-       )
      )
      INSERT INTO fee_passbook_postings (operation_id, student_id, account, kind, amount_paise, period, reason, posted_at, posted_by)
-     SELECT ?, n.id, ?, ?, ?, ?, ?, ?, ? FROM new_students n
+     SELECT ?, e.id, ?, ?, ?, ?, ?, ?, ? FROM eligible e
      WHERE (SELECT COUNT(*) FROM eligible) = (SELECT COUNT(*) FROM selected)
+       AND NOT EXISTS (SELECT 1 FROM fee_passbook_postings WHERE operation_id = ?)
        AND (? <> 'REFUND' OR NOT EXISTS (
-         SELECT 1 FROM new_students r WHERE COALESCE((
+         SELECT 1 FROM eligible r WHERE COALESCE((
            SELECT SUM(amount_paise) FROM fee_passbook_entries WHERE student_id = r.id AND account = ? AND historical = 0
          ), 0) > -?
        ))
      ON CONFLICT DO NOTHING`
-  ).bind(JSON.stringify(studentIds), JSON.stringify(activeSemesters), semester, semester, operationId, operationId, account, kind, amountPaise,
-    period?.toUpperCase() ?? null, reason, new Date().toISOString(), adminId, kind, account, amountPaise).run();
+    ).bind(JSON.stringify(studentIds), JSON.stringify(activeSemesters), semester, semester, operationId,
+      account, kind, amountPaise, billingPeriod, reason, postedAt, adminId, operationId, kind, account, amountPaise),
+    feePostingAudit(db, adminId, postedAt, { operationId, kind, account, amountPaise, reason, semester, period: billingPeriod }),
+  ]);
 
   if (!result.meta.changes) {
     const prior = await db.prepare('SELECT COUNT(*) AS total FROM fee_passbook_postings WHERE operation_id = ?')

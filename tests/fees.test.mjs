@@ -9,6 +9,7 @@ import { passbookBalance, passbookRows } from '../shared/feePassbook.ts';
 import { noDuePassbookStudents, outstandingPassbookRows, summarizePassbooks } from '../shared/passbookReport.ts';
 import { createPassbookReportWorkbook, createPassbookOutstandingWorkbook, createPassbookNoDuesWorkbook } from '../src/utils/feePassbookExcel.ts';
 import { signSessionJwt } from '../worker/crypto.ts';
+import { handleAdminRoutes } from '../worker/routes/admin.ts';
 import { handleFeeRoutes } from '../worker/routes/fees.ts';
 
 const DATE = '2026-11-15';
@@ -72,7 +73,8 @@ async function fixture(t) {
       method, headers: { Authorization: `Bearer ${tokens.get(actor)}`, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const response = await handleFeeRoutes(new URL(request.url).pathname, method, request, env);
+    const handler = path.startsWith('/api/v1/admin/logs/') ? handleAdminRoutes : handleFeeRoutes;
+    const response = await handler(new URL(request.url).pathname, method, request, env);
     assert.ok(response, `Unmatched fee route: ${path}`);
     assert.equal(response.ok, true);
     return response.json();
@@ -151,6 +153,64 @@ test('monthly food bills are independent and duplicate billing periods are skipp
   const { entries } = await passbook('student-alice');
   assert.equal(passbookBalance(entries, 'FOOD'), 850000);
   assert.deepEqual(entries.map(({ period }) => period).sort(), ['2026-11', '2026-12']);
+});
+
+test('fee audit logs record the actual posting count, reason, and transfer accounts once per operation', async (t) => {
+  const { call, post, setSetting } = await fixture(t);
+  const actions = '/api/v1/admin/logs/actions';
+  const bill = { account: 'FOOD', kind: 'BILL', amount: 4250.50, period: '2026-11', reason: 'November food bill' };
+  await post(bill);
+  const operationId = crypto.randomUUID();
+  const bulk = { ...bill, operationId, studentIds: ['student-alice', 'student-bala'] };
+  assert.deepEqual(await post(bulk), { posted: 1, selected: 2 });
+  assert.deepEqual(await post(bulk), { posted: 0, selected: 2 });
+  const bulkAudit = (await call(actions)).filter((row) => row.details.operationId === operationId);
+  assert.equal(bulkAudit.length, 1);
+  assert.equal(bulkAudit[0].adminName, 'College Admin');
+  assert.deepEqual(bulkAudit[0].details, {
+    operationId, kind: 'BILL', account: 'FOOD', amountPaise: 425050,
+    reason: 'November food bill', semester: 1, period: '2026-11', studentCount: 1,
+  });
+  const next = { ...bulk, period: '2026-12', operationId: crypto.randomUUID() };
+  assert.equal((await post(next)).posted, 2);
+  assert.equal((await call(actions)).find((row) => row.details.operationId === next.operationId).details.studentCount, 2);
+
+  await post({ kind: 'CREDIT', amount: 1000 });
+  const transfer = { kind: 'TRANSFER', targetAccount: 'ACCOMMODATION', amount: 80, operationId: crypto.randomUUID() };
+  assert.equal((await post(transfer)).posted, 1);
+  assert.equal((await post(transfer)).posted, 0);
+  const transfers = (await call(actions)).filter((row) => row.details.operationId === transfer.operationId);
+  assert.equal(transfers.length, 1);
+  assert.equal(transfers[0].details.account, 'COLLEGE');
+  assert.equal(transfers[0].details.targetAccount, 'ACCOMMODATION');
+  assert.equal(transfers[0].details.studentCount, 1);
+
+  const refused = { kind: 'REFUND', amount: 2000, operationId: crypto.randomUUID() };
+  await assert.rejects(post(refused), { status: 409 });
+  assert.ok(!(await call(actions)).some((row) => row.details.operationId === refused.operationId));
+  setSetting('fee_management_enabled', 'false');
+  assert.ok(!(await call(actions)).some((row) => row.action === 'FEE_PASSBOOK_POSTED'));
+});
+
+test('a failed fee audit write rolls back both postings and transfers and permits retry', async (t) => {
+  const { sql, post, passbook } = await fixture(t);
+  await post({ kind: 'CREDIT', amount: 1000 });
+  const posting = { operationId: crypto.randomUUID(), amount: 100 };
+  const transfer = {
+    operationId: crypto.randomUUID(), kind: 'TRANSFER', targetAccount: 'ACCOMMODATION', amount: 100,
+  };
+  sql.exec(`CREATE TRIGGER fixture_fee_audit_failure BEFORE INSERT ON admin_action_logs
+    WHEN NEW.action = 'FEE_PASSBOOK_POSTED'
+    BEGIN SELECT RAISE(ABORT, 'fixture fee audit failure'); END`);
+  await assert.rejects(post(posting), /fixture fee audit failure/);
+  await assert.rejects(post(transfer), /fixture fee audit failure/);
+  const { entries } = await passbook('student-alice');
+  assert.equal(entries.length, 1);
+  assert.equal(passbookBalance(entries, 'COLLEGE'), -100000);
+  assert.equal(passbookBalance(entries, 'ACCOMMODATION'), 0);
+  sql.exec('DROP TRIGGER fixture_fee_audit_failure');
+  assert.equal((await post(posting)).posted, 1);
+  assert.equal((await post(transfer)).posted, 1);
 });
 
 test('only approved payments credit the correct account, with unique sequential receipts', async (t) => {

@@ -3,7 +3,7 @@ import { Info } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
-import { useModuleSettings } from '../../api/hooks';
+import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { BILLING_MONTHS, FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, formatPassbookPeriod, passbookBalance, type FeeAccount, type PassbookPosting, type PassbookPostingKind } from '../../../shared/feePassbook';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
 import { amountInIndianWords } from '../../../shared/indianCurrencyWords';
@@ -195,6 +195,7 @@ export function AdminFeesPage() {
       showToast(`Posted ${result.posted} of ${result.selected} entries.${skipped ? ' Already posted entries were skipped.' : ''}`);
       setPosting(null);
       setSelected([]);
+      if (result.posted) void client.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
       await client.invalidateQueries({ queryKey: ['fees'] });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not post the entries.');

@@ -885,6 +885,7 @@ export async function handleAdminRoutes(
 
   if (path === '/api/v1/admin/logs/actions' && method === 'GET') {
     await requireAuth(request, env, ['ADMIN']);
+    const { feeManagementEnabled } = await getAppModuleSettings(env.DB);
     const rows = await env.DB.prepare(
       `SELECT a.id, a.admin_id, a.action, a.target_user_id, a.target_name, a.created_at,
               CASE WHEN a.action IN ('STUDENTS_BULK_UPDATED', 'TEACHERS_BULK_UPDATED') AND json_valid(a.details) THEN json_remove(a.details, '$.changes')
@@ -894,9 +895,10 @@ export async function handleAdminRoutes(
        FROM admin_action_logs a
        LEFT JOIN users u ON u.id = a.admin_id
        LEFT JOIN teachers t ON t.user_id = a.admin_id
+       WHERE ? = 1 OR a.action <> 'FEE_PASSBOOK_POSTED'
        ORDER BY a.created_at DESC
        LIMIT 200`
-    ).all<{
+    ).bind(Number(feeManagementEnabled)).all<{
       id: string;
       admin_id: string;
       action: string;
