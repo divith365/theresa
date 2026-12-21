@@ -1,11 +1,17 @@
-import type { RosterUpdatePreview, RosterUpdateRow } from '../../shared/studentBulkUpdate';
-import { TEACHER_UPDATE_COLUMNS, type TeacherUpdateValues } from '../../shared/teacherBulkUpdate';
+import type { RosterBulkAuditRecord, RosterUpdatePreview, RosterUpdateRow } from '../../shared/studentBulkUpdate';
+import { TEACHER_BULK_FIELDS, TEACHER_UPDATE_COLUMNS, type TeacherUpdateValues } from '../../shared/teacherBulkUpdate';
 import { parseUploadedSpreadsheet } from '../excel';
 import { isValidIndianPhone, json, normalizeIndianPhone, readJson, requireAuth } from '../helpers';
 import { type Env, HttpError, uid } from '../types';
 
 type Change = RosterUpdateRow<TeacherUpdateValues> & { id: string };
 const previewFilter = "id = ? AND kind = 'TEACHERS' AND created_by = ? AND expires_at > ? AND json_extract(payload, '$.workflow') = 'UPDATE'";
+const auditFilter = "id = ? AND action = 'TEACHERS_BULK_UPDATED' AND json_extract(details, '$.auditVersion') = 1";
+const teacherSelect = `SELECT t.id, t.name, t.qualification, u.phone
+  FROM teachers t JOIN users u ON u.id = t.user_id AND u.is_active = 1
+  WHERE t.id IN (SELECT value FROM json_each(?))`;
+type StoredTeacher = TeacherUpdateValues & { id: string };
+type TeacherAudit = RosterBulkAuditRecord<keyof TeacherUpdateValues>;
 const candidates = `WITH changes AS (
   SELECT json_extract(value, '$.id') AS id,
          json_extract(value, '$.before.name') AS old_name,
@@ -17,11 +23,84 @@ const candidates = `WITH changes AS (
   FROM json_each(?)
 )`;
 
+function encodeBatch(value: unknown) {
+  const payload = JSON.stringify(value);
+  if (new TextEncoder().encode(payload).length > 1_400_000) {
+    throw new HttpError(400, 'This update is too large. Export and update the teachers in smaller groups.');
+  }
+  return payload;
+}
+
+async function applyBatch(
+  db: D1Database, changes: Change[], now: string, claim: { sql: string; values: string[] },
+  auditStatements: D1PreparedStatement[], conflictMessage: string,
+) {
+  const payload = encodeBatch(changes);
+  try {
+    await db.batch([
+      // Check the claim and roster in the same transaction as the writes.
+      db.prepare(`${candidates} SELECT CASE WHEN NOT EXISTS (${claim.sql}) OR EXISTS (
+        SELECT 1 FROM changes c LEFT JOIN teachers t ON t.id = c.id LEFT JOIN users u ON u.id = t.user_id
+        WHERE t.id IS NULL OR u.is_active IS NOT 1 OR t.name IS NOT c.old_name
+          OR t.qualification IS NOT c.old_qualification OR u.phone IS NOT c.old_phone
+          OR (c.phone != c.old_phone AND EXISTS (SELECT 1 FROM users WHERE phone = c.phone))
+      ) THEN json('teacher bulk update conflict') ELSE NULL END AS checked`).bind(payload, ...claim.values),
+      db.prepare(`${candidates} UPDATE users SET phone = c.phone
+        FROM changes c JOIN teachers t ON t.id = c.id WHERE users.id = t.user_id AND c.phone != c.old_phone`).bind(payload),
+      db.prepare(`${candidates} UPDATE teachers SET name = c.name, qualification = c.qualification, updated_at = ?
+        FROM changes c WHERE teachers.id = c.id`).bind(payload, now),
+      ...auditStatements,
+    ]);
+  } catch (error) {
+    if (error instanceof Error && /malformed JSON|UNIQUE constraint failed/i.test(error.message)) {
+      throw new HttpError(409, conflictMessage);
+    }
+    throw error;
+  }
+}
+
 export async function handleTeacherBulkUpdate(path: string, method: string, request: Request, env: Env) {
-  if (method !== 'POST') return null;
+  const audit = path.match(/^\/api\/v1\/teachers\/bulk-update\/audit\/([a-z0-9-]+)(\/undo)?$/);
+  if (audit ? method !== (audit[2] ? 'POST' : 'GET') : method !== 'POST') return null;
   const actor = await requireAuth(request, env, ['ADMIN']);
   const db = env.DB;
   const now = new Date().toISOString();
+  if (audit) {
+    const logId = audit[1];
+    const log = await db.prepare(`SELECT details FROM admin_action_logs WHERE ${auditFilter}`).bind(logId).first<{ details: string }>();
+    if (!log) throw new HttpError(404, 'Before-and-after details are not available for this batch.');
+    const { count, changes, undoneAt } = JSON.parse(log.details) as TeacherAudit;
+    if (method === 'GET') return json({ count, changes, undoneAt: undoneAt ?? null }, 200, { 'Cache-Control': 'no-store' });
+    if (undoneAt) throw new HttpError(409, 'This batch has already been undone.');
+    const { confirm } = await readJson<{ confirm?: boolean }>(request);
+    if (confirm !== true) throw new HttpError(400, 'Confirm before undoing this batch.');
+    const { results } = await db.prepare(teacherSelect).bind(JSON.stringify(changes.map(({ id }) => id))).all<StoredTeacher>();
+    const teachers = new Map(results.map(({ id, ...teacher }) => [id, teacher]));
+    const reverse = changes.map(({ id, name, fields }, index): Change => {
+      const before = teachers.get(id);
+      if (!before) throw new HttpError(409, `${name} is no longer an active teacher. Nothing was undone.`);
+      const after = { ...before };
+      for (const { field, before: previous, after: applied } of fields) {
+        if (before[field] !== applied) {
+          const label = TEACHER_BULK_FIELDS.find(({ key }) => key === field)?.column;
+          throw new HttpError(409, `${name}’s ${label} changed after this batch. Nothing was undone.`);
+        }
+        Object.assign(after, { [field]: previous });
+      }
+      return { id, name, rowNumber: index + 1, before, after };
+    });
+    const undoId = uid('aal');
+    await applyBatch(db, reverse, now, {
+      sql: `SELECT 1 FROM admin_action_logs WHERE ${auditFilter} AND json_extract(details, '$.undoneAt') IS NULL`,
+      values: [logId],
+    }, [
+      db.prepare("UPDATE admin_action_logs SET details = json_set(details, '$.undoneAt', ?, '$.undoLogId', ?) WHERE id = ?")
+        .bind(now, undoId, logId),
+      db.prepare('INSERT INTO admin_action_logs (id, admin_id, action, created_at, details) VALUES (?, ?, ?, ?, ?)')
+        .bind(undoId, actor.id, 'TEACHERS_BULK_UPDATE_UNDONE', now, JSON.stringify({ count: reverse.length, originalLogId: logId })),
+    ], 'A teacher changed, a previous phone number is now in use, or the batch has already been undone. Nothing was undone.');
+    return json({ updated: reverse.length });
+  }
   if (path === '/api/v1/teachers/bulk-update/preview') {
     const file = (await request.formData()).get('file');
     if (!(file instanceof File)) throw new HttpError(400, 'Choose an Excel file from Teachers → Export.');
@@ -32,10 +111,8 @@ export async function handleTeacherBulkUpdate(path: string, method: string, requ
     const edited = rows.filter(({ values }) => values['new name'] || values['new phone'] || values['new qualification']);
     const ids = edited.map(({ values }) => values['teacher id']);
     const phones = edited.map(({ values }) => normalizeIndianPhone(values['new phone'] ?? ''));
-    const [roster, usedPhones] = await db.batch<TeacherUpdateValues & { id: string }>([
-      db.prepare(`SELECT t.id, t.name, t.qualification, u.phone
-        FROM teachers t JOIN users u ON u.id = t.user_id AND u.is_active = 1
-        WHERE t.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)),
+    const [roster, usedPhones] = await db.batch<StoredTeacher>([
+      db.prepare(teacherSelect).bind(JSON.stringify(ids)),
       db.prepare('SELECT phone FROM users WHERE phone IN (SELECT value FROM json_each(?))').bind(JSON.stringify(phones)),
     ]);
     const teachers = new Map(roster.results.map((teacher) => [teacher.id, teacher]));
@@ -95,7 +172,7 @@ export async function handleTeacherBulkUpdate(path: string, method: string, requ
       await db.batch([
         db.prepare('DELETE FROM bulk_previews WHERE expires_at < ?').bind(now),
         db.prepare("INSERT INTO bulk_previews (id, kind, created_by, payload, expires_at) VALUES (?, 'TEACHERS', ?, ?, ?)")
-          .bind(previewId, actor.id, JSON.stringify({ workflow: 'UPDATE', changes }), expiry),
+          .bind(previewId, actor.id, encodeBatch({ workflow: 'UPDATE', changes }), expiry),
       ]);
     }
     return json({ previewId, changes, errors } satisfies RosterUpdatePreview<TeacherUpdateValues>);
@@ -109,33 +186,17 @@ export async function handleTeacherBulkUpdate(path: string, method: string, requ
     .bind(...claim).first<{ payload: string }>();
   if (!stored) throw new HttpError(409, 'This preview expired or was already applied. Upload the export again.');
   const { changes } = JSON.parse(stored.payload) as { changes: Change[] };
-  const payload = JSON.stringify(changes);
-  try {
-    await db.batch([
-      // Check the preview and the roster inside the same transaction as the writes.
-      db.prepare(`${candidates} SELECT CASE WHEN NOT EXISTS (
-        SELECT 1 FROM bulk_previews WHERE ${previewFilter}
-      ) OR EXISTS (
-        SELECT 1 FROM changes c LEFT JOIN teachers t ON t.id = c.id LEFT JOIN users u ON u.id = t.user_id
-        WHERE t.id IS NULL OR u.is_active IS NOT 1 OR t.name IS NOT c.old_name
-          OR t.qualification IS NOT c.old_qualification OR u.phone IS NOT c.old_phone
-          OR (c.phone != c.old_phone AND EXISTS (SELECT 1 FROM users WHERE phone = c.phone))
-      ) THEN json('teacher bulk update conflict') ELSE NULL END AS checked`).bind(payload, ...claim),
-      db.prepare(`${candidates} UPDATE users SET phone = c.phone
-        FROM changes c JOIN teachers t ON t.id = c.id WHERE users.id = t.user_id AND c.phone != c.old_phone`).bind(payload),
-      db.prepare(`${candidates} UPDATE teachers SET name = c.name, qualification = c.qualification, updated_at = ?
-        FROM changes c WHERE teachers.id = c.id`).bind(payload, now),
-      db.prepare('INSERT INTO admin_action_logs (id, admin_id, action, created_at, details) VALUES (?, ?, ?, ?, ?)')
-        .bind(uid('aal'), actor.id, 'TEACHERS_BULK_UPDATED', now, JSON.stringify({
-          count: changes.length, teacherIds: changes.map(({ id }) => id),
-        })),
-      db.prepare(`DELETE FROM bulk_previews WHERE ${previewFilter}`).bind(...claim),
-    ]);
-  } catch (error) {
-    if (error instanceof Error && /malformed JSON|UNIQUE constraint failed/i.test(error.message)) {
-      throw new HttpError(409, 'A teacher or mobile number changed after preview. Download a fresh export and preview the edits again.');
-    }
-    throw error;
-  }
+  const auditChanges = changes.map(({ id, name, before, after }) => ({
+    id, name,
+    fields: TEACHER_BULK_FIELDS.filter(({ key }) => before[key] !== after[key])
+      .map(({ key }) => ({ field: key, before: before[key], after: after[key] })),
+  }));
+  await applyBatch(db, changes, now, { sql: `SELECT 1 FROM bulk_previews WHERE ${previewFilter}`, values: claim }, [
+    db.prepare('INSERT INTO admin_action_logs (id, admin_id, action, created_at, details) VALUES (?, ?, ?, ?, ?)')
+      .bind(uid('aal'), actor.id, 'TEACHERS_BULK_UPDATED', now, encodeBatch({
+        count: changes.length, auditVersion: 1, teacherIds: changes.map(({ id }) => id), changes: auditChanges,
+      })),
+    db.prepare(`DELETE FROM bulk_previews WHERE ${previewFilter}`).bind(...claim),
+  ], 'A teacher or mobile number changed after preview. Download a fresh export and preview the edits again.');
   return json({ updated: changes.length });
 }

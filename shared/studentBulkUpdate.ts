@@ -40,14 +40,17 @@ export interface RosterUpdatePreview<Values = StudentUpdateValues> {
 export type StudentUpdateRow = RosterUpdateRow;
 export type StudentUpdatePreview = RosterUpdatePreview;
 
-export interface StudentBulkAuditRow {
+export interface RosterBulkAuditRow<Field extends string> {
   id: string;
   name: string;
-  fields: { field: keyof StudentUpdateValues; before: string | null; after: string | null }[];
+  fields: { field: Field; before: string | null; after: string | null }[];
 }
 
-export interface StudentBulkAuditRecord {
+export interface RosterBulkAuditRecord<Field extends string = string> {
   count: number;
-  changes: StudentBulkAuditRow[];
+  changes: RosterBulkAuditRow<Field>[];
   undoneAt: string | null;
 }
+
+export type StudentBulkAuditRow = RosterBulkAuditRow<keyof StudentUpdateValues>;
+export type StudentBulkAuditRecord = RosterBulkAuditRecord<keyof StudentUpdateValues>;

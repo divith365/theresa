@@ -15,7 +15,7 @@ import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import type { StudentActivityCategory, UploadLog } from '../../types';
 import { AppShell } from '../../components/layout/AppShell';
-import { StudentBulkAuditEntry } from '../../components/students/StudentBulkAuditEntry';
+import { RosterBulkAuditEntry } from '../../components/common/RosterBulkAuditEntry';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog, Modal } from '../../components/ui/Modal';
@@ -489,8 +489,8 @@ export function LogsPage() {
               <EmptyState title="No admin actions logged" description="PIN resets, unlocks, role changes, and notice actions appear here." />
             ) : (
               <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-                {adminActionsQuery.data.map((a) => a.action === 'STUDENTS_BULK_UPDATED' && a.details.auditVersion === 1
-                  ? <StudentBulkAuditEntry key={a.id} log={a} />
+                {adminActionsQuery.data.map((a) => (a.action === 'STUDENTS_BULK_UPDATED' || a.action === 'TEACHERS_BULK_UPDATED') && a.details.auditVersion === 1
+                  ? <RosterBulkAuditEntry key={a.id} log={a} />
                   : (
                   <div key={a.id} className="flex flex-col justify-between gap-2 p-4 sm:flex-row sm:items-center">
                     <div className="space-y-0.5">

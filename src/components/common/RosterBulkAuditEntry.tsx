@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Undo2 } from 'lucide-react';
 import { STUDENT_BULK_FIELDS } from '../../../shared/studentBulkUpdate';
+import { TEACHER_BULK_FIELDS } from '../../../shared/teacherBulkUpdate';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
@@ -12,21 +13,27 @@ import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/Modal';
 import { ErrorBanner, LoadingSkeleton } from '../ui/States';
 
-export function StudentBulkAuditEntry({ log }: { log: AdminActionLog }) {
+export function RosterBulkAuditEntry({ log }: { log: AdminActionLog }) {
+  const isTeacher = log.action === 'TEACHERS_BULK_UPDATED';
+  const roster = isTeacher ? 'teachers' : 'students';
+  const label = isTeacher ? 'teacher' : 'student';
+  const title = isTeacher ? 'Teachers' : 'Students';
+  const fieldLabels = isTeacher ? TEACHER_BULK_FIELDS : STUDENT_BULK_FIELDS;
   const [open, setOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [undoError, setUndoError] = useState('');
   const client = useQueryClient();
   const { showToast } = useToast();
-  const queryKey = ['logs', 'student-bulk-change', log.id];
-  const summary = useQuery({ queryKey, queryFn: () => api.getStudentBulkAudit(log.id), enabled: open });
+  const queryKey = ['logs', 'roster-bulk-change', roster, log.id];
+  const summary = useQuery({ queryKey, queryFn: () => api.getRosterBulkAudit(roster, log.id), enabled: open });
   const undo = useMutation({
-    mutationFn: () => api.undoStudentBulkUpdate(log.id),
+    mutationFn: () => api.undoRosterBulkUpdate(roster, log.id),
     onMutate: () => setUndoError(''),
     onSuccess: ({ updated }) => {
       setConfirmOpen(false);
-      showToast(`Reverted updates for ${updated} student${updated === 1 ? '' : 's'}.`);
-      for (const key of [queryKey, queryKeys.adminActionLogs, ['students'], ['student'], ['roster-accounts'], ['search'], ['fees'], ['marks']]) {
+      showToast(`Reverted updates for ${updated} ${label}${updated === 1 ? '' : 's'}.`);
+      const affected = isTeacher ? [['teachers'], ['teacher']] : [['students'], ['student'], ['fees'], ['marks']];
+      for (const key of [queryKey, queryKeys.adminActionLogs, ['roster-accounts'], ['search'], ...affected]) {
         void client.invalidateQueries({ queryKey: key });
       }
     },
@@ -42,7 +49,7 @@ export function StudentBulkAuditEntry({ log }: { log: AdminActionLog }) {
     <details className="group" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
         <span>
-          <span className="block text-sm font-bold text-slate-900">Students bulk updated · {String(log.details.count)} students</span>
+          <span className="block text-sm font-bold text-slate-900">{title} bulk updated · {String(log.details.count)} {log.details.count === 1 ? label : roster}</span>
           <span className="block text-xs text-slate-500">By {log.adminName} · {formatIST(log.createdAt)}</span>
         </span>
         <span className="flex items-center gap-2">
@@ -61,7 +68,7 @@ export function StudentBulkAuditEntry({ log }: { log: AdminActionLog }) {
                 <dl className="space-y-1">
                   {fields.map(({ field, before, after }) => (
                     <div key={field} className="grid gap-1 text-xs sm:grid-cols-[8rem_minmax(0,1fr)]">
-                      <dt className="font-medium text-slate-600">{STUDENT_BULK_FIELDS.find(({ key }) => key === field)?.column}</dt>
+                      <dt className="font-medium text-slate-600">{fieldLabels.find(({ key }) => key === field)?.column}</dt>
                       <dd className="break-words text-slate-800">{before ?? 'None'} → {after ?? 'None'}</dd>
                     </div>
                   ))}
@@ -77,7 +84,7 @@ export function StudentBulkAuditEntry({ log }: { log: AdminActionLog }) {
       </div>}
       <ConfirmDialog open={confirmOpen} onClose={() => { if (!undo.isPending) setConfirmOpen(false); }}
         onConfirm={() => undo.mutate()} loading={undo.isPending}
-        title="Undo student bulk update?"
+        title={`Undo ${label} bulk update?`}
         description="This will restore the previous values for this batch. If an edited field has since changed or a previous number is now in use, no updates will be undone."
         confirmLabel="Undo Bulk Update" />
     </details>

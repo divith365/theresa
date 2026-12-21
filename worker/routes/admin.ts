@@ -882,7 +882,7 @@ export async function handleAdminRoutes(
     await requireAuth(request, env, ['ADMIN']);
     const rows = await env.DB.prepare(
       `SELECT a.id, a.admin_id, a.action, a.target_user_id, a.target_name, a.created_at,
-              CASE WHEN a.action = 'STUDENTS_BULK_UPDATED' AND json_valid(a.details) THEN json_remove(a.details, '$.changes')
+              CASE WHEN a.action IN ('STUDENTS_BULK_UPDATED', 'TEACHERS_BULK_UPDATED') AND json_valid(a.details) THEN json_remove(a.details, '$.changes')
                    ELSE a.details END AS details,
               CASE WHEN u.is_super_admin = 1 THEN 'Super Admin' WHEN u.user_type = 'ADMIN' THEN 'College Admin'
                    ELSE COALESCE(t.name, 'College Admin') END AS actor_name

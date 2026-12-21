@@ -1,6 +1,6 @@
 import * as mock from '../mock/store';
 import type { StudentContactPatch } from '../../shared/studentContact';
-import type { StudentBulkAuditRecord } from '../../shared/studentBulkUpdate';
+import type { RosterBulkAuditRecord } from '../../shared/studentBulkUpdate';
 import type { BackupOverview } from '../../shared/backups';
 import type { MarksImportMode } from '../../shared/semesterTemplates';
 import type { StudentSort, TeacherSort } from '../../shared/rosterSort';
@@ -510,11 +510,11 @@ export const api = {
       method: 'POST', body: JSON.stringify({ previewId }),
     }),
 
-  getStudentBulkAudit: (id: string) =>
-    http<StudentBulkAuditRecord>(`/api/v1/students/bulk-update/audit/${encodeURIComponent(id)}`),
+  getRosterBulkAudit: (roster: 'students' | 'teachers', id: string) =>
+    http<RosterBulkAuditRecord>(`/api/v1/${roster}/bulk-update/audit/${encodeURIComponent(id)}`),
 
-  undoStudentBulkUpdate: (id: string) =>
-    http<{ updated: number }>(`/api/v1/students/bulk-update/audit/${encodeURIComponent(id)}/undo`, {
+  undoRosterBulkUpdate: (roster: 'students' | 'teachers', id: string) =>
+    http<{ updated: number }>(`/api/v1/${roster}/bulk-update/audit/${encodeURIComponent(id)}/undo`, {
       method: 'POST', body: JSON.stringify({ confirm: true }),
     }),
 
