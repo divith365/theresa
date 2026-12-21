@@ -10,7 +10,6 @@ import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { AppShell } from '../../components/layout/AppShell';
 import { LatestNoticesWidget, NoticeBellButton } from '../../components/notices/LatestNoticesWidget';
 import { StudentMarksMatrix } from '../../components/students/StudentMarksMatrix';
-import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { downloadStudentMarksPdf } from '../../utils/marksPdf';
@@ -24,6 +23,7 @@ export function StudentMarksPage() {
 
   const modulesQuery = useModuleSettings();
   const notificationsEnabled = modulesQuery.data?.studentNotificationsEnabled === true;
+  const showFeePassbook = modulesQuery.data?.feeManagementEnabled && modulesQuery.data.studentFeeEnabled;
 
   const query = useQuery({
     queryKey: [...queryKeys.myStudentMarks, selectedSemester],
@@ -48,7 +48,7 @@ export function StudentMarksPage() {
         },
       });
       void api.logMarksPdfDownload().catch(() => {});
-      showToast('Marks sheet PDF downloaded.', 'success');
+      showToast('Marks card downloaded.', 'success');
     } catch {
       showToast('Failed to generate marks PDF.', 'error');
     } finally {
@@ -59,67 +59,63 @@ export function StudentMarksPage() {
   return (
     <AppShell
       title="My Marks"
-      subtitle={data ? `${data.student.rollNumber} · ${data.student.program} (Semester ${data.resultSemester} results · Current semester ${data.student.semester ?? 1})` : 'BSc Nursing'}
+      subtitle={data ? `${data.student.program} · Sem ${data.resultSemester}` : 'BSc Nursing'}
+      compactContent
       headerRight={
         notificationsEnabled ? (
           <NoticeBellButton open={noticesOpen} onToggle={() => setNoticesOpen((v) => !v)} />
         ) : undefined
       }
     >
-      <div className="space-y-4">
+      <div className="space-y-2.5 sm:space-y-4">
         {notificationsEnabled && noticesOpen && (
           <LatestNoticesWidget onClose={() => setNoticesOpen(false)} />
         )}
         <CollegeBanner compact />
-        {modulesQuery.data?.feeManagementEnabled && modulesQuery.data.studentFeeEnabled && (
-          <Link to="/student/fee" className="inline-flex min-h-[44px] items-center rounded-xl border border-teal-200 bg-teal-50 px-4 text-sm font-semibold text-teal-800 hover:bg-teal-100">
-            Open Fee Passbook
-          </Link>
-        )}
-      {query.isLoading ? (
-        <LoadingSkeleton rows={3} />
-      ) : query.isError ? (
-        <ErrorBanner
-          message={query.error instanceof ApiError ? query.error.message : 'Failed to load your marks.'}
-          onRetry={() => void query.refetch()}
-        />
-      ) : data ? (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
-            <div>
-              <p className="text-sm font-bold text-slate-900">{data.student.name}</p>
-              <p className="text-xs text-slate-500 tabular-nums">
-                Roll No: {data.student.rollNumber}
-                {data.student.registrationNumber ? ` · Reg: ${data.student.registrationNumber}` : ''}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {data.availableSemesters.length > 1 && (
-                <label className="text-xs font-medium text-slate-600">
-                  Results for
-                  <select className="ml-2 min-h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900"
-                    value={data.resultSemester} onChange={(event) => setSelectedSemester(Number(event.target.value))}>
-                    {data.availableSemesters.map((semester) => <option key={semester} value={semester}>Semester {semester}</option>)}
-                  </select>
-                </label>
+        {query.isLoading ? (
+          <LoadingSkeleton rows={3} />
+        ) : query.isError ? (
+          <ErrorBanner
+            message={query.error instanceof ApiError ? query.error.message : 'Failed to load your marks.'}
+            onRetry={() => void query.refetch()}
+          />
+        ) : data ? (
+          <>
+            <div className="rounded-2xl border border-slate-200 bg-white px-3 py-2.5 sm:p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="break-words text-sm font-bold text-slate-900">{data.student.name}</p>
+                  <p className="break-words text-xs text-slate-500 tabular-nums">
+                    Roll No. {data.student.rollNumber}
+                    {data.student.registrationNumber && ` · Reg No. ${data.student.registrationNumber}`}
+                  </p>
+                </div>
+                <Button size="sm" variant="outline" loading={pdfBusy}
+                  className="min-h-10 shrink-0 whitespace-nowrap"
+                  aria-label="Download Marks Card"
+                  leftIcon={<Download className="size-3.5" aria-hidden="true" />}
+                  onClick={() => void handleDownloadPdf()}>
+                  Marks Card
+                </Button>
+              </div>
+              {(data.availableSemesters.length > 1 || showFeePassbook) && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-slate-100 pt-1.5">
+                  {data.availableSemesters.length > 1 && (
+                    <select aria-label="Results semester"
+                      className="min-h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs font-medium text-slate-800"
+                      value={data.resultSemester} onChange={(event) => setSelectedSemester(Number(event.target.value))}>
+                      {data.availableSemesters.map((semester) => <option key={semester} value={semester}>Semester {semester}</option>)}
+                    </select>
+                  )}
+                  {showFeePassbook && <Link to="/student/fee" className="ml-auto inline-flex min-h-9 items-center text-xs font-semibold text-teal-700 hover:underline">
+                    Fee Passbook
+                  </Link>}
+                </div>
               )}
-              <Badge tone="teal">Read Only</Badge>
-              <Button
-                size="sm"
-                variant="outline"
-                loading={pdfBusy}
-                leftIcon={<Download className="h-3.5 w-3.5" />}
-                onClick={() => void handleDownloadPdf()}
-              >
-                Download PDF
-              </Button>
             </div>
-          </div>
-
-          <StudentMarksMatrix subjects={data.subjects} exams={data.exams} marks={data.marks} />
-
-        </div>
-      ) : null}
+            <StudentMarksMatrix subjects={data.subjects} exams={data.exams} marks={data.marks} compact />
+          </>
+        ) : null}
       </div>
     </AppShell>
   );

@@ -40,6 +40,7 @@ interface AppShellProps {
   backTo?: string;
   headerRight?: React.ReactNode;
   compactHeaderActions?: boolean;
+  compactContent?: boolean;
   children: React.ReactNode;
 }
 
@@ -50,6 +51,7 @@ export function AppShell({
   backTo,
   headerRight,
   compactHeaderActions = false,
+  compactContent = false,
   children,
 }: AppShellProps) {
   const { session, logout } = useAuth();
@@ -198,7 +200,7 @@ export function AppShell({
   const primaryNav = role === 'ADMIN' ? adminNav : role === 'TEACHER' ? teacherNav : studentNav;
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+    <div className={`flex bg-slate-50 text-slate-900 ${compactContent ? 'min-h-dvh md:min-h-screen' : 'min-h-screen'}`}>
       {/* Desktop / Tablet Left Sidebar */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-slate-200 bg-white">
         <div className="flex items-center gap-3 border-b border-slate-200 px-5 py-4">
@@ -366,7 +368,9 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-4 pb-24 sm:px-6 md:pb-8">
+        <main className={`mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 md:pb-8 ${compactContent
+          ? 'pt-3 pb-[calc(3.75rem+max(0.5rem,env(safe-area-inset-bottom)))] md:pt-4'
+          : 'py-4 pb-24'}`}>
           {children}
         </main>
       </div>
