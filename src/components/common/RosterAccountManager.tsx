@@ -1,15 +1,19 @@
-import { ArrowRightLeft, Ellipsis, Info, Search, Trash2, UserCog, UserMinus, UserPlus } from 'lucide-react';
+import { ArrowRightLeft, Ellipsis, House, Info, Search, Trash2, UserCog, UserMinus, UserPlus } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { isBillingMonth, type StudentHostelFilter } from '../../../shared/studentHostelStatus';
 import { api } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import type { RosterAccount, RosterAccountAction, RosterSecurityAction, RosterUserType } from '../../types';
+import { getISTDateKey } from '../../utils/date';
 import { refreshRosterSecurity, rosterSecurity } from '../../utils/rosterSecurity';
 import { Button } from '../ui/Button';
-import { Select } from '../ui/Input';
+import { Input, Select } from '../ui/Input';
 import { Modal } from '../ui/Modal';
 import { Pagination } from '../ui/States';
+
+type ManageAction = RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE' | 'HOSTEL_STATUS' | RosterSecurityAction;
 
 export function RosterAccountManager({ userType, onClose }: { userType: RosterUserType; onClose: () => void }) {
   const selectionHintId = useId();
@@ -17,9 +21,12 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const [q, setQ] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [semesterFilter, setSemesterFilter] = useState<number | undefined>();
+  const [hostelFilter, setHostelFilter] = useState<StudentHostelFilter>('ALL');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<RosterAccount[]>([]);
-  const [confirmation, setConfirmation] = useState<{ action: RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE' | RosterSecurityAction; accounts: RosterAccount[]; matchingCount: number } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ action: ManageAction; accounts: RosterAccount[]; matchingCount: number } | null>(null);
+  const [dayScholar, setDayScholar] = useState(true);
+  const [hostelMonth, setHostelMonth] = useState('');
   const [destinationSemester, setDestinationSemester] = useState<number | null>(null);
   const [roleSelection, setRoleSelection] = useState('');
   const [securityOpen, setSecurityOpen] = useState(false);
@@ -47,8 +54,8 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     setSelected([]);
   }, [semesterFilterAvailable]);
   const query = useQuery({
-    queryKey: ['roster-accounts', userType, inactive, searchTerm, selectedSemester, page],
-    queryFn: () => api.getRosterAccounts(userType, inactive, searchTerm, page, selectedSemester),
+    queryKey: ['roster-accounts', userType, inactive, searchTerm, selectedSemester, page, hostelFilter],
+    queryFn: () => api.getRosterAccounts(userType, inactive, searchTerm, page, selectedSemester, false, hostelFilter),
   });
   const securityActions: RosterSecurityAction[] = modules.data?.accountLockControlsEnabled
     ? ['LOCK', 'UNLOCK', 'RESET_PIN'] : ['UNLOCK', 'RESET_PIN'];
@@ -64,11 +71,15 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const disableActions = disableSelection || !chosen.length;
   const plural = userType === 'STUDENT' ? 'students' : 'teachers';
 
-  function confirm(action: RosterAccountAction | 'MOVE_SEMESTER' | 'ASSIGN_ROLE' | RosterSecurityAction, accountsToChange: RosterAccount[]) {
+  function confirm(action: ManageAction, accountsToChange: RosterAccount[]) {
     setError('');
     setDestinationSemester(null);
     setSecurityOpen(false);
     setRoleSelection('');
+    if (action === 'HOSTEL_STATUS') {
+      setDayScholar(!accountsToChange.every((account) => account.dayScholar));
+      setHostelMonth(getISTDateKey(new Date().toISOString()).slice(0, 7));
+    }
     setConfirmation({ action, accounts: accountsToChange, matchingCount });
   }
 
@@ -77,6 +88,23 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     setBusy(true);
     setError('');
     const { action, accounts: targets } = confirmation;
+    if (action === 'HOSTEL_STATUS') {
+      try {
+        const { changed } = await api.updateRosterHostelStatus(targets.map(({ id }) => id),
+          { dayScholar, effectiveMonth: hostelMonth });
+        for (const queryKey of [['roster-accounts', 'STUDENT'], ['students'], ['student'], ['fees', 'passbook-roster'], queryKeys.adminActionLogs]) {
+          void client.invalidateQueries({ queryKey });
+        }
+        showToast(changed ? `Hostel status updated for ${changed} of ${targets.length} students.` : 'The selected students already had that status for this month.');
+        setConfirmation(null);
+        setSelected([]);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not update hostel status.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (action === 'MOVE_SEMESTER') {
       try {
         if (destinationSemester === null) throw new Error('Choose a destination semester.');
@@ -161,7 +189,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
     setBusy(true);
     setError('');
     try {
-      const result = await api.getRosterAccounts(userType, inactive, searchTerm, 1, selectedSemester, true);
+      const result = await api.getRosterAccounts(userType, inactive, searchTerm, 1, selectedSemester, true, hostelFilter);
       setSelected(result.items);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not select the matching accounts.');
@@ -187,17 +215,18 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
 
   const action = confirmation?.action;
   const securityAction = action === 'LOCK' || action === 'UNLOCK' || action === 'RESET_PIN' ? rosterSecurity[action] : null;
-  const label = securityAction ? securityAction.label : action === 'ASSIGN_ROLE' ? 'Assign Role' : action === 'MOVE_SEMESTER' ? 'Move' : action === 'PURGE' ? 'Permanently Delete' : action === 'REACTIVATE' ? 'Reactivate' : 'Deactivate';
+  const label = securityAction ? securityAction.label : action === 'HOSTEL_STATUS' ? 'Save Hostel Status' : action === 'ASSIGN_ROLE' ? 'Assign Role' : action === 'MOVE_SEMESTER' ? 'Move' : action === 'PURGE' ? 'Permanently Delete' : action === 'REACTIVATE' ? 'Reactivate' : 'Deactivate';
   const relatedRecords = userType === 'STUDENT' ? 'marks, fee records, and uploaded receipts' : 'attendance, leave, and teacher profile data';
 
   return (
-    <Modal open onClose={() => { if (!busy) onClose(); }} title={action === 'MOVE_SEMESTER' ? 'Move Students' : action === 'ASSIGN_ROLE' ? 'Assign Teacher Role' : confirmation ? `${label} accounts?` : `Manage ${plural}`} titleAccessory={!confirmation && <RosterHelp userType={userType} canAssignRole={canAssignRole} />} maxWidthClass="max-w-2xl">
+    <Modal open onClose={() => { if (!busy) onClose(); }} title={action === 'HOSTEL_STATUS' ? 'Change Hostel Status' : action === 'MOVE_SEMESTER' ? 'Move Students' : action === 'ASSIGN_ROLE' ? 'Assign Teacher Role' : confirmation ? `${label} accounts?` : `Manage ${plural}`} titleAccessory={!confirmation && <RosterHelp userType={userType} canAssignRole={canAssignRole} />} maxWidthClass="max-w-2xl">
       <div className="space-y-2.5">
         {confirmation ? (
           <>
             <p className="text-sm text-slate-700">
               {securityAction ? securityAction.description : action === 'MOVE_SEMESTER'
                 ? 'Choose a destination semester. Past marks stay in their original semesters.'
+                : action === 'HOSTEL_STATUS' ? 'Choose the hostel status and the first month it applies to. Posted charges stay in the passbook.'
                 : action === 'ASSIGN_ROLE'
                   ? 'Choose one role for the selected teachers.'
                   : action === 'PURGE'
@@ -206,6 +235,17 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                   ? 'Move the selected accounts back to the active list. Their PINs and lock status are kept.'
                   : 'Disable login for the selected accounts and move them to the Inactive list. Their records are kept.'}
             </p>
+            {action === 'HOSTEL_STATUS' && (
+              <div className="grid grid-cols-2 gap-2">
+                <Select label="Hostel status" disabled={busy} value={dayScholar ? 'DAY_SCHOLAR' : 'HOSTEL'}
+                  onChange={(event) => setDayScholar(event.target.value === 'DAY_SCHOLAR')}>
+                  <option value="DAY_SCHOLAR">Day Scholar</option>
+                  <option value="HOSTEL">Hostel Student</option>
+                </Select>
+                <Input label="Effective from" type="month" disabled={busy} value={hostelMonth}
+                  onChange={(event) => setHostelMonth(event.target.value)} />
+              </div>
+            )}
             {action === 'MOVE_SEMESTER' && (
               <>
                 <Select label="Destination semester" value={destinationSemester ?? ''} disabled={busy || !modules.data}
@@ -239,7 +279,8 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="outline" disabled={busy} onClick={() => { setConfirmation(null); setError(''); }}>Back</Button>
               <Button variant={action === 'PURGE' || action === 'DEACTIVATE' || action === 'LOCK' || action === 'RESET_PIN' ? 'danger' : 'primary'} loading={busy}
-                disabled={(action === 'MOVE_SEMESTER' && destinationSemester === null) || (action === 'ASSIGN_ROLE' && (!roleSelection || !canAssignRole))}
+                disabled={(action === 'MOVE_SEMESTER' && destinationSemester === null) || (action === 'ASSIGN_ROLE' && (!roleSelection || !canAssignRole))
+                  || (action === 'HOSTEL_STATUS' && !isBillingMonth(hostelMonth))}
                 onClick={() => void applyAction()}>
                 {label} ({confirmation.accounts.length})
               </Button>
@@ -271,6 +312,11 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                   </>
                 ) : (
                   <>
+                    {userType === 'STUDENT' && <Button size="sm" variant="outline" disabled={disableActions}
+                      aria-label="Change hostel status for selected students" title="Hostel status" className="max-sm:gap-0 max-sm:px-2.5"
+                      leftIcon={<House aria-hidden="true" className="h-4 w-4" />} onClick={() => confirm('HOSTEL_STATUS', chosen)}>
+                      <span className="hidden sm:inline">Hostel</span>
+                    </Button>}
                     {(userType === 'STUDENT' || canAssignRole) && <Button size="sm" variant="outline" disabled={disableActions}
                       aria-label={userType === 'STUDENT' ? 'Move selected students' : 'Assign roles to selected teachers'}
                       title={userType === 'STUDENT' ? 'Move semester' : 'Assign role'}
@@ -340,6 +386,18 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                   ))}
                 </select>
               )}
+              {userType === 'STUDENT' && <select aria-label="Filter students by hostel status" value={hostelFilter} disabled={busy}
+                className="h-9 w-[5rem] shrink-0 rounded-lg border border-slate-300 bg-white px-1 text-xs font-medium text-slate-700 sm:w-28"
+                onChange={(event) => {
+                  setHostelFilter(event.target.value as StudentHostelFilter);
+                  setPage(1);
+                  setSelected([]);
+                  setError('');
+                }}>
+                <option value="ALL">All stays</option>
+                <option value="DAY_SCHOLAR">Day Scholar</option>
+                <option value="HOSTEL">Hostel</option>
+              </select>}
             </div>
             {Boolean(query.data?.pendingFiles) && (
               <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -360,6 +418,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                     <span><span className="font-medium">{account.name}</span><br />
                       <span className="text-xs text-slate-600">
                         {account.rollNumber && `${account.rollNumber} · Semester ${account.semester} · `}{account.phone}
+                        {account.dayScholar && ' · Day Scholar'}
                         {userType === 'TEACHER' && ` · ${account.roleLabelName ?? 'No role assigned'}`}
                       </span>
                     </span>

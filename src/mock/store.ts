@@ -66,6 +66,7 @@ import {
   type RosterUserType,
 } from '../types';
 import { createInitialDatabaseState, mockHashPin, type MockDatabaseState, verifyMockPin } from './seed';
+import { isBillingMonth, type StudentHostelFilter, type StudentHostelStatusChange } from '../../shared/studentHostelStatus';
 import { isValidIndianPhone, normalizeIndianPhone } from '../utils/phone';
 import { parseSpreadsheetFile } from '../utils/excel';
 import { calculateLeaveDays, getISTDateKey } from '../utils/date';
@@ -232,7 +233,30 @@ function isPhoneTaken(db: MockDatabaseState, phone: string, excludeUserId?: stri
   return db.users.some((u) => u.phone === phone && u.id !== excludeUserId);
 }
 
-export async function apiGetRosterAccounts(userType: RosterUserType, inactive: boolean, q: string, page: number, semester?: number, allMatching = false):
+function mockDayScholar(db: MockDatabaseState, studentId: string, month = getISTDateKey(new Date().toISOString()).slice(0, 7)) {
+  const changes = db.hostelStatuses?.[studentId] ?? {};
+  const latest = Object.keys(changes).filter((effective) => effective <= month).sort().at(-1);
+  return latest ? changes[latest] : false;
+}
+
+function saveMockHostelStatus(db: MockDatabaseState, studentId: string, change: StudentHostelStatusChange) {
+  if (mockDayScholar(db, studentId, change.effectiveMonth) === change.dayScholar) return false;
+  const statuses = db.hostelStatuses ??= {};
+  (statuses[studentId] ??= {})[change.effectiveMonth] = change.dayScholar;
+  return true;
+}
+
+export async function apiUpdateRosterHostelStatus(ids: string[], hostelStatus: StudentHostelStatusChange) {
+  const { db } = requireSession(['ADMIN']);
+  if (!isBillingMonth(hostelStatus.effectiveMonth)) throw new ApiError(400, 'Choose a valid effective month.');
+  const students = db.students.filter(({ userId, isActive }) => ids.includes(userId) && isActive);
+  if (students.length !== new Set(ids).size) throw new ApiError(409, 'A selected student is no longer active.');
+  const changed = students.filter(({ id }) => saveMockHostelStatus(db, id, hostelStatus)).length;
+  saveDb(db);
+  return { changed };
+}
+
+export async function apiGetRosterAccounts(userType: RosterUserType, inactive: boolean, q: string, page: number, semester?: number, allMatching = false, hostelStatus: StudentHostelFilter = 'ALL'):
 Promise<PaginatedResult<RosterAccount> & { pendingFiles: number }> {
   const { db } = requireSession(['ADMIN']);
   const term = q.trim().toLowerCase();
@@ -242,11 +266,14 @@ Promise<PaginatedResult<RosterAccount> & { pendingFiles: number }> {
     if (!user || user.userType !== userType || user.isActive === inactive) return [];
     const student = 'rollNumber' in profile ? profile : undefined;
     if (student && semester !== undefined && (student.semester ?? 1) !== semester) return [];
+    const dayScholar = student ? mockDayScholar(db, student.id) : false;
+    if (student && hostelStatus !== 'ALL' && dayScholar !== (hostelStatus === 'DAY_SCHOLAR')) return [];
     if (![profile.name, user.phone, student?.rollNumber ?? ''].some((value) => value.toLowerCase().includes(term))) return [];
     return [{
       id: user.id, name: profile.name, phone: user.phone,
       semester: student ? student.semester ?? 1 : null, rollNumber: student?.rollNumber ?? null,
       roleLabelName: 'roleLabelName' in profile ? profile.roleLabelName : null,
+      dayScholar,
     }];
   }).sort((a, b) => a.name.localeCompare(b.name));
   if (allMatching && rows.length > MAX_ROSTER_SELECTION) {
@@ -381,6 +408,7 @@ Promise<{ changed: number; pendingFiles?: number }> {
 function purgeMockRosterAccount(db: MockDatabaseState, user: UserRecord, profileId: string) {
   if (user.userType === 'STUDENT') {
     db.students = db.students.filter((student) => student.id !== profileId);
+    if (db.hostelStatuses) delete db.hostelStatuses[profileId];
     db.marks = db.marks.filter((mark) => mark.studentId !== profileId);
     db.marksChangeLogs = db.marksChangeLogs.filter((log) => log.studentId !== profileId);
     localStorage.setItem(MOCK_PASSBOOK_KEY, JSON.stringify(loadMockPostings().filter((posting) => posting.studentId !== profileId)));
@@ -1310,7 +1338,7 @@ export async function apiGetStudentById(studentId: string): Promise<{
   if (!student) {
     throw new ApiError(404, 'Student not found.');
   }
-  const [enrichedStudent] = attachMockAdminFeeSummaries(session.userType, [student]);
+  const [enrichedStudent] = attachMockAdminFeeSummaries(session.userType, [{ ...student, dayScholar: mockDayScholar(db, student.id) }]);
   const settings = loadMockModuleSettings();
   if (!settings.marksEnabled || !settings.featureEntitlements.marksEnabled) {
     return { student: enrichedStudent, subjects: [], exams: [], marks: [] };
@@ -1340,8 +1368,11 @@ export async function apiCreateStudent(input: {
   parentPhone?: string;
   semester?: number;
   year?: number;
+  hostelStatus?: StudentHostelStatusChange;
 }): Promise<StudentRecord> {
   const { db, user: actor } = requireSession(['ADMIN', 'TEACHER']);
+  if (input.hostelStatus && actor.userType !== 'ADMIN') throw new ApiError(403, 'Only an administrator can change hostel status.');
+  if (input.hostelStatus && !isBillingMonth(input.hostelStatus.effectiveMonth)) throw new ApiError(400, 'Choose a valid effective month.');
   const semester = input.semester ?? input.year ?? 1;
   validateCurriculumSemester(semester);
   if (!loadMockModuleSettings().activeSemesters.includes(semester)) throw new ApiError(400, `Semester ${semester} is disabled for new students.`);
@@ -1406,8 +1437,9 @@ export async function apiCreateStudent(input: {
     createdBy: actor.id,
   };
   db.students.push(student);
+  if (input.hostelStatus) saveMockHostelStatus(db, student.id, input.hostelStatus);
   saveDb(db);
-  return student;
+  return { ...student, dayScholar: mockDayScholar(db, student.id) };
 }
 
 export async function apiUpdateStudent(
@@ -1419,9 +1451,12 @@ export async function apiUpdateStudent(
     phone?: string;
     parentPhone?: string | null;
     semester?: number;
+    hostelStatus?: StudentHostelStatusChange;
   } & StudentContactPatch
 ): Promise<StudentRecord> {
   const { db, session } = requireSession(['ADMIN', 'TEACHER']);
+  if (input.hostelStatus && session.userType !== 'ADMIN') throw new ApiError(403, 'Only an administrator can change hostel status.');
+  if (input.hostelStatus && !isBillingMonth(input.hostelStatus.effectiveMonth)) throw new ApiError(400, 'Choose a valid effective month.');
   if (hasStudentContactPatch(input) && session.userType !== 'ADMIN') {
     throw new ApiError(403, 'Only an administrator can edit student contact details.');
   }
@@ -1485,9 +1520,10 @@ export async function apiUpdateStudent(
   }
 
   Object.assign(student, contact);
+  if (input.hostelStatus) saveMockHostelStatus(db, student.id, input.hostelStatus);
   if (semester !== previousSemester) loadMockFeeReceipts();
   saveDb(db);
-  return student;
+  return { ...student, dayScholar: mockDayScholar(db, student.id) };
 }
 
 export async function apiDeactivateStudent(studentId: string): Promise<void> {
@@ -4095,14 +4131,15 @@ export async function apiDeleteMyFeeReceipt(id: string): Promise<void> {
   localStorage.setItem(MOCK_FEE_RECEIPTS_KEY, JSON.stringify(list.filter((r) => r.id !== id)));
 }
 
-export async function apiGetPassbookRoster(semester: number | 'ALL' = 'ALL') {
+export async function apiGetPassbookRoster(semester: number | 'ALL' = 'ALL', billingMonth?: string) {
   const { db } = requireMockFeeAccess('ADMIN');
   const activeSemesters = loadMockModuleSettings().activeSemesters;
   if (semester !== 'ALL' && !activeSemesters.includes(semester)) throw new ApiError(400, 'Choose an enabled semester.');
   return db.students.filter((student) => student.isActive && activeSemesters.includes(student.semester ?? 1) &&
     (semester === 'ALL' || (student.semester ?? 1) === semester))
     .map(({ id, name, rollNumber, registrationNumber, semester, userId }) => ({ id, name, rollNumber, registrationNumber,
-      phone: db.users.find((user) => user.id === userId)?.phone ?? null, semester: semester ?? 1 }));
+      phone: db.users.find((user) => user.id === userId)?.phone ?? null, semester: semester ?? 1,
+      dayScholar: mockDayScholar(db, id, billingMonth) }));
 }
 
 export async function apiGetStudentPassbook(studentId: string) {
@@ -4214,7 +4251,11 @@ export async function apiPostPassbookEntries(input: PassbookPosting) {
     throw new ApiError(409, semester === undefined ? 'Select active students in enabled semesters.'
       : 'A selected student became inactive, moved semesters, or is in a disabled semester. Refresh the list and try again.');
   }
-  const targets = selected.filter((studentId) => !postings.some((entry) => entry.studentId === studentId &&
+  const checkHostel = input.account !== 'COLLEGE' && (input.kind === 'BILL' || input.kind === 'CHARGE' && selected.length > 1);
+  const billingMonth = isBillingMonth(period) ? period : input.billingMonth;
+  const billable = checkHostel ? selected.filter((id) => !mockDayScholar(db, id, billingMonth)) : selected;
+  const dayScholarSkipped = selected.length - billable.length;
+  const targets = billable.filter((studentId) => !postings.some((entry) => entry.studentId === studentId &&
     (entry.operationId === input.operationId || (input.kind === 'BILL' && entry.kind === 'BILL' && entry.account === input.account && entry.period === period))));
   if (input.kind === 'REFUND' && targets.some((id) => passbookBalance(mockPassbookEntries(id), input.account) > -amountPaise)) {
     throw new ApiError(409, 'Every selected student needs enough advance credit for the refund.');
@@ -4249,7 +4290,7 @@ export async function apiPostPassbookEntries(input: PassbookPosting) {
     }
   }
   localStorage.setItem(MOCK_PASSBOOK_KEY, JSON.stringify(postings));
-  return { posted: targets.length, selected: selected.length };
+  return { posted: targets.length, selected: selected.length, ...(dayScholarSkipped ? { dayScholarSkipped } : {}) };
 }
 
 export async function apiGetPassbookOverview() {

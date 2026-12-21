@@ -10,7 +10,9 @@ import { noDuePassbookStudents, outstandingPassbookRows, summarizePassbooks } fr
 import { createPassbookReportWorkbook, createPassbookOutstandingWorkbook, createPassbookNoDuesWorkbook, createPaymentIndexExcel } from '../src/utils/feePassbookExcel.ts';
 import { signSessionJwt } from '../worker/crypto.ts';
 import { handleAdminRoutes } from '../worker/routes/admin.ts';
+import { handleAccountRoutes } from '../worker/routes/accounts.ts';
 import { handleFeeRoutes } from '../worker/routes/fees.ts';
+import { handleStudentRoutes } from '../worker/routes/students.ts';
 
 const DATE = '2026-11-15';
 const TIME = `${DATE}T10:00:00.000Z`;
@@ -31,14 +33,17 @@ async function fixture(t) {
     async all() { return { results: sql.prepare(statement).all(...values) }; },
     async first() { return sql.prepare(statement).get(...values) ?? null; },
     async run() { return { meta: { changes: sql.prepare(statement).run(...values).changes } }; },
+    execute() {
+      const results = sql.prepare(statement).all(...values);
+      return { results, meta: sql.prepare('SELECT changes() AS changes').get() };
+    },
   });
   const db = {
     prepare,
     async batch(statements) {
       sql.exec('BEGIN');
       try {
-        const results = [];
-        for (const statement of statements) results.push(await statement.run());
+        const results = statements.map((statement) => statement.execute());
         sql.exec('COMMIT');
         return results;
       } catch (error) {
@@ -74,7 +79,9 @@ async function fixture(t) {
       method, headers: { Authorization: `Bearer ${tokens.get(actor)}`, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const handler = path.startsWith('/api/v1/admin/logs/') ? handleAdminRoutes : handleFeeRoutes;
+    const handler = path.startsWith('/api/v1/admin/logs/') ? handleAdminRoutes
+      : path.startsWith('/api/v1/admin/roster-accounts') ? handleAccountRoutes
+      : path.startsWith('/api/v1/students') ? handleStudentRoutes : handleFeeRoutes;
     const response = await handler(new URL(request.url).pathname, method, request, env);
     assert.ok(response, `Unmatched fee route: ${path}`);
     assert.equal(response.ok, true);
@@ -154,6 +161,58 @@ test('monthly food bills are independent and duplicate billing periods are skipp
   const { entries } = await passbook('student-alice');
   assert.equal(passbookBalance(entries, 'FOOD'), 850000);
   assert.deepEqual(entries.map(({ period }) => period).sort(), ['2026-11', '2026-12']);
+});
+
+test('hostel bills use the status effective in the billed month and keep earlier charges', async (t) => {
+  const { call, post, passbook } = await fixture(t);
+  const roster = '/api/v1/admin/roster-accounts';
+  const update = (ids, dayScholar, effectiveMonth, actor = 'admin') => call(roster, {
+    method: 'POST', actor, body: { userType: 'STUDENT', action: 'HOSTEL_STATUS', ids, hostelStatus: { dayScholar, effectiveMonth } },
+  });
+  assert.equal((await update(['alice', 'bala'], true, '2027-02')).changed, 2);
+  assert.equal((await update(['alice'], false, '2027-04')).changed, 1);
+  assert.equal((await update(['alice'], false, '2027-04')).changed, 0);
+  await assert.rejects(update(['alice'], true, '2027-13'), { status: 400 });
+  await assert.rejects(update(['alice'], true, '2027-06', 'teacher'), { status: 403 });
+  await assert.rejects(update(['alice', 'inactive'], true, '2027-01'), { status: 409 });
+  const rosterFor = (billingMonth) => call(`${PASSBOOKS}?semester=1&billingMonth=${billingMonth}`);
+  assert.deepEqual((await rosterFor('2027-02')).map(({ dayScholar }) => dayScholar), [true, true]);
+  assert.deepEqual((await rosterFor('2027-04')).map(({ dayScholar }) => dayScholar), [false, true]);
+
+  const targets = { studentIds: ['student-alice', 'student-bala'] };
+  const food = (period) => post({ ...targets, account: 'FOOD', kind: 'BILL', period });
+  assert.deepEqual(await food('2027-02'), { posted: 0, selected: 2, dayScholarSkipped: 2 });
+  // A January bill posted after the February status change still applies.
+  assert.deepEqual(await food('2027-01'), { posted: 2, selected: 2 });
+  assert.deepEqual(await food('2027-04'), { posted: 1, selected: 2, dayScholarSkipped: 1 });
+  assert.deepEqual(await post({ ...targets, account: 'ACCOMMODATION', kind: 'BILL', period: '2027-28', billingMonth: '2027-04' }),
+    { posted: 1, selected: 2, dayScholarSkipped: 1 });
+  assert.deepEqual(await post({ ...targets, account: 'ACCOMMODATION', kind: 'CHARGE', billingMonth: '2027-04' }),
+    { posted: 1, selected: 2, dayScholarSkipped: 1 });
+  assert.deepEqual(await post(targets), { posted: 2, selected: 2 });
+  assert.equal((await post({ studentIds: ['student-bala'], account: 'FOOD', kind: 'CHARGE', reason: 'January correction' })).posted, 1);
+  assert.equal(passbookBalance((await passbook('student-bala')).entries, 'FOOD'), 20000);
+  assert.equal((await call('/api/v1/admin/logs/actions')).filter(({ action }) => action === 'STUDENT_HOSTEL_STATUS_CHANGED').length, 3);
+});
+
+test('student forms and Manage Students use the current Day Scholar status', async (t) => {
+  const { call } = await fixture(t);
+  const create = '/api/v1/students';
+  const roster = '/api/v1/admin/roster-accounts?userType=STUDENT&semester=1&hostelStatus=DAY_SCHOLAR';
+  const student = await call(create, { method: 'POST', body: {
+    name: 'Sample Commuter', rollNumber: 'DS-1', phone: '9000000099', semester: 1,
+    hostelStatus: { dayScholar: true, effectiveMonth: '2026-01' },
+  } });
+  assert.equal(student.dayScholar, true);
+  assert.deepEqual((await call(roster)).items.map(({ id }) => id), [student.userId]);
+  await assert.rejects(call(`${create}/${student.id}`, { method: 'PATCH', actor: 'teacher', body: {
+    hostelStatus: { dayScholar: false, effectiveMonth: '2026-02' },
+  } }), { status: 403 });
+  const edited = await call(`${create}/${student.id}`, { method: 'PATCH', body: {
+    hostelStatus: { dayScholar: false, effectiveMonth: '2026-02' },
+  } });
+  assert.equal(edited.dayScholar, false);
+  assert.equal((await call(roster)).total, 0);
 });
 
 test('the default payment queue shows new submissions to both admins, including disabled semesters', async (t) => {

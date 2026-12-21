@@ -18,6 +18,7 @@ export interface MockDatabaseState {
   roleLabels: RoleLabel[];
   teachers: TeacherProfile[];
   students: StudentRecord[];
+  hostelStatuses?: Record<string, Record<string, boolean>>;
   subjects: Subject[];
   exams: Exam[];
   marks: MarkEntry[];

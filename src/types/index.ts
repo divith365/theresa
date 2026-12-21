@@ -12,6 +12,7 @@ export interface RosterAccount {
   semester: number | null;
   rollNumber: string | null;
   roleLabelName?: string | null;
+  dayScholar?: boolean;
 }
 export type AccountStatus = 'PENDING_PIN' | 'ACTIVE' | 'LOCKED';
 
@@ -89,6 +90,7 @@ export interface StudentRecord {
   program: string;
   year: number; // Academic year used for fee settings
   semester?: number;
+  dayScholar?: boolean;
   status: AccountStatus;
   failedAttempts: number;
   isActive: boolean;

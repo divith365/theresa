@@ -1,8 +1,10 @@
 import { FEE_ACCOUNTS, type FeeAccount, type PassbookEntry, type PassbookPostingKind, type PassbookStudent, type StudentPassbook } from '../../shared/feePassbook';
 import { parseFeeAmount } from '../../shared/feeAmounts';
+import { isBillingMonth } from '../../shared/studentHostelStatus';
 import { json, readJson } from '../helpers';
 import { HttpError, uid, type Env } from '../types';
 import { getAppModuleSettings } from '../settings';
+import { currentBillingMonthSql, dayScholarFor } from '../studentHostelStatus';
 
 const STUDENT_FIELDS = 's.id, s.name, s.roll_number AS rollNumber, s.registration_number AS registrationNumber, u.phone AS phone, s.semester';
 const ACTIVE_STUDENTS = 'FROM students s JOIN users u ON u.id = s.user_id AND u.is_active = 1';
@@ -78,6 +80,7 @@ function feePostingAudit(db: D1Database, adminId: string, postedAt: string, post
   reason: string;
   semester: number | null;
   period?: string | null;
+  billingMonth?: string;
 }) {
   // Run directly after the passbook insert in the same batch. A no-op or retry writes no audit row.
   return db.prepare(`INSERT INTO admin_action_logs (id, admin_id, action, created_at, details)
@@ -165,15 +168,19 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
     }
     const semesterParam = url.searchParams.get('semester') ?? 'ALL';
     const semester = semesterParam === 'ALL' ? null : Number(semesterParam);
+    const billingMonth = url.searchParams.get('billingMonth');
+    if (billingMonth !== null && !isBillingMonth(billingMonth)) throw new HttpError(400, 'Choose a valid billing month.');
     const { activeSemesters } = await getAppModuleSettings(db);
     if (semester !== null && (!Number.isInteger(semester) || !activeSemesters.includes(semester))) {
       throw new HttpError(400, 'Choose an enabled semester.');
     }
-    const { results } = await db.prepare(`SELECT ${STUDENT_FIELDS} ${ACTIVE_STUDENTS}
+    const { results } = await db.prepare(`SELECT ${STUDENT_FIELDS},
+      ${dayScholarFor('s.id', `COALESCE(?, ${currentBillingMonthSql})`)} AS dayScholar ${ACTIVE_STUDENTS}
       WHERE s.semester IN (SELECT value FROM json_each(?)) AND (? IS NULL OR s.semester = ?)
       ORDER BY s.semester, s.roll_number`)
-      .bind(JSON.stringify(activeSemesters), semester, semester).all<PassbookStudent>();
-    return json(results, 200, { 'Cache-Control': 'no-store' });
+      .bind(billingMonth, JSON.stringify(activeSemesters), semester, semester)
+      .all<Omit<PassbookStudent, 'dayScholar'> & { dayScholar: number }>();
+    return json(results.map((student) => ({ ...student, dayScholar: student.dayScholar === 1 })), 200, { 'Cache-Control': 'no-store' });
   }
 
   const body = await readJson<Record<string, unknown>>(request);
@@ -206,6 +213,10 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
     throw new HttpError(400, 'Select at least one active student.');
   }
   const studentIds = [...new Set(body.studentIds)];
+  const checksHostelStatus = account !== 'COLLEGE' && (kind === 'BILL' || (kind === 'CHARGE' && studentIds.length > 1));
+  if (checksHostelStatus && body.billingMonth !== undefined && !isBillingMonth(body.billingMonth)) {
+    throw new HttpError(400, 'Choose a valid month for hostel billing.');
+  }
   const { activeSemesters } = await getAppModuleSettings(db);
   if (semester !== null && !activeSemesters.includes(semester)) {
     throw new HttpError(400, `Semester ${semester} is disabled for fee postings.`);
@@ -220,16 +231,23 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
   // A refund requires existing advance credit for the full selection.
   const postedAt = new Date().toISOString();
   const billingPeriod = period?.toUpperCase() ?? null;
-  const [result] = await db.batch([
-    db.prepare(
-    `WITH selected AS (SELECT value AS id FROM json_each(?)),
+  const billingMonth = checksHostelStatus
+    ? isBillingMonth(period) ? period : isBillingMonth(body.billingMonth) ? body.billingMonth
+      : new Date(Date.parse(postedAt) + 330 * 60_000).toISOString().slice(0, 7)
+    : null;
+  const selection = [JSON.stringify(studentIds), JSON.stringify(activeSemesters), semester, billingMonth];
+  const scope = `WITH input AS (SELECT ? AS ids, ? AS semesters, ? AS semester, ? AS billing_month),
+     selected AS (SELECT value AS id FROM json_each((SELECT ids FROM input))),
      eligible AS (
-       SELECT s.id ${ACTIVE_STUDENTS} JOIN selected sel ON sel.id = s.id
-       WHERE s.semester IN (SELECT value FROM json_each(?)) AND (? IS NULL OR s.semester = ?)
-     )
-     INSERT INTO fee_passbook_postings (operation_id, student_id, account, kind, amount_paise, period, reason, posted_at, posted_by)
+       SELECT s.id, CASE WHEN input.billing_month IS NULL THEN 0 ELSE ${dayScholarFor('s.id', 'input.billing_month')} END AS day_scholar
+       ${ACTIVE_STUDENTS} JOIN selected sel ON sel.id = s.id CROSS JOIN input
+       WHERE s.semester IN (SELECT value FROM json_each(input.semesters)) AND (input.semester IS NULL OR s.semester = input.semester)
+     )`;
+  const [result, , skips] = await db.batch<{ count: number }>([
+    db.prepare(`${scope} INSERT INTO fee_passbook_postings (operation_id, student_id, account, kind, amount_paise, period, reason, posted_at, posted_by)
      SELECT ?, e.id, ?, ?, ?, ?, ?, ?, ? FROM eligible e
      WHERE (SELECT COUNT(*) FROM eligible) = (SELECT COUNT(*) FROM selected)
+       AND e.day_scholar = 0
        AND NOT EXISTS (SELECT 1 FROM fee_passbook_postings WHERE operation_id = ?)
        AND (? <> 'REFUND' OR NOT EXISTS (
          SELECT 1 FROM eligible r WHERE COALESCE((
@@ -237,9 +255,11 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
          ), 0) > -?
        ))
      ON CONFLICT DO NOTHING`
-    ).bind(JSON.stringify(studentIds), JSON.stringify(activeSemesters), semester, semester, operationId,
+    ).bind(...selection, operationId,
       account, kind, amountPaise, billingPeriod, reason, postedAt, adminId, operationId, kind, account, amountPaise),
-    feePostingAudit(db, adminId, postedAt, { operationId, kind, account, amountPaise, reason, semester, period: billingPeriod }),
+    feePostingAudit(db, adminId, postedAt, { operationId, kind, account, amountPaise, reason, semester, period: billingPeriod,
+      ...(billingMonth && billingMonth !== billingPeriod ? { billingMonth } : {}) }),
+    ...(checksHostelStatus ? [db.prepare(`${scope} SELECT COUNT(*) AS count FROM eligible WHERE day_scholar = 1`).bind(...selection)] : []),
   ]);
 
   if (!result.meta.changes) {
@@ -257,5 +277,7 @@ export async function handleAdminPassbooks(request: Request, env: Env, adminId: 
       if (kind === 'REFUND') throw new HttpError(409, 'Every selected student needs enough advance credit in this account for the refund.');
     }
   }
-  return json({ posted: result.meta.changes ?? 0, selected: studentIds.length }, 201);
+  const dayScholarSkipped = skips?.results[0]?.count ?? 0;
+  return json({ posted: result.meta.changes ?? 0, selected: studentIds.length,
+    ...(dayScholarSkipped ? { dayScholarSkipped } : {}) }, 201);
 }

@@ -13,6 +13,7 @@ import {
 } from '../helpers';
 import { getAppModuleSettings } from '../settings';
 import { prepareStudentContactSave } from '../studentContact';
+import { currentBillingMonthSql, dayScholarFor, parseStudentHostelStatus, prepareStudentHostelChange } from '../studentHostelStatus';
 import { type AccountStatus, type Env, HttpError, uid } from '../types';
 import { getStudentFeeSummariesMap } from './fees';
 import { handleStudentBulkUpdate } from './studentBulkUpdate';
@@ -39,6 +40,7 @@ interface StudentRow {
   is_active: number;
   created_at: string;
   created_by: string | null;
+  day_scholar?: number;
 }
 
 function mapStudent(r: StudentRow) {
@@ -62,6 +64,7 @@ function mapStudent(r: StudentRow) {
     isActive: r.is_active === 1,
     createdAt: r.created_at,
     createdBy: r.created_by,
+    dayScholar: r.day_scholar === 1,
   };
 }
 
@@ -159,7 +162,7 @@ export async function handleStudentRoutes(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, sc.address, sc.emergency_contact, sc.email,
               s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
-              s.created_at, s.created_by
+              s.created_at, s.created_by, ${dayScholarFor('s.id')} AS day_scholar
        FROM students s
        JOIN users u ON u.id = s.user_id
        LEFT JOIN student_contact_details sc ON sc.student_id = s.id
@@ -207,7 +210,12 @@ export async function handleStudentRoutes(
       parentPhone?: string;
       year?: number;
       semester?: number;
+      hostelStatus?: unknown;
     }>(request);
+    if (body.hostelStatus !== undefined && actor.userType !== 'ADMIN') {
+      throw new HttpError(403, 'Only an administrator can change hostel status.');
+    }
+    const hostelStatus = body.hostelStatus === undefined ? null : parseStudentHostelStatus(body.hostelStatus);
 
     const semester = body.semester ?? body.year ?? 1;
     validateSemester(semester);
@@ -259,6 +267,7 @@ export async function handleStudentRoutes(
       env.DB.prepare(
         "INSERT INTO students (id, user_id, roll_number, registration_number, name, parent_phone, program, year, semester, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, 'BSc Nursing', ?, ?, ?, ?)"
       ).bind(studentId, userId, rollNumber, registrationNumber, name, parentPhone, year, semester, now, actor.id),
+      ...(hostelStatus ? prepareStudentHostelChange(env.DB, [userId], hostelStatus, actor.id, now) : []),
     ]);
 
     await recordStudentActivity(env.DB, {
@@ -296,6 +305,8 @@ export async function handleStudentRoutes(
         isActive: true,
         createdAt: now,
         createdBy: actor.id,
+        dayScholar: hostelStatus?.dayScholar === true &&
+          hostelStatus.effectiveMonth <= new Date(Date.parse(now) + 330 * 60_000).toISOString().slice(0, 7),
       },
       201
     );
@@ -609,7 +620,7 @@ export async function handleStudentRoutes(
         `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
                 s.parent_phone, s.photo_url, sc.address, sc.emergency_contact, sc.email,
                 s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
-                s.created_at, s.created_by
+                s.created_at, s.created_by, ${dayScholarFor('s.id')} AS day_scholar
          FROM students s
          JOIN users u ON u.id = s.user_id
          LEFT JOIN student_contact_details sc ON sc.student_id = s.id
@@ -699,11 +710,16 @@ export async function handleStudentRoutes(
       phone?: string;
       parentPhone?: string | null;
       semester?: number;
+      hostelStatus?: unknown;
     } & StudentContactPatch>(request);
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Invalid student details.');
     if (hasStudentContactPatch(body) && actor.userType !== 'ADMIN') {
       throw new HttpError(403, 'Only an administrator can edit student contact details.');
     }
+    if (body.hostelStatus !== undefined && actor.userType !== 'ADMIN') {
+      throw new HttpError(403, 'Only an administrator can change hostel status.');
+    }
+    const hostelStatus = body.hostelStatus === undefined ? null : parseStudentHostelStatus(body.hostelStatus);
     const { contact, error: contactError } = parseStudentContact(body, normalizeIndianPhone);
     if (!contact) throw new HttpError(400, contactError);
 
@@ -769,6 +785,7 @@ export async function handleStudentRoutes(
         'UPDATE students SET roll_number = ?, registration_number = ?, name = ?, parent_phone = ?, semester = ?, year = ? WHERE id = ?'
       ).bind(nextRoll, nextReg, nextName, nextParent, nextSemester, Math.ceil(nextSemester / 2), stuId),
       ...(hasStudentContactPatch(contact) ? [prepareStudentContactSave(env.DB, stuId, contact)] : []),
+      ...(hostelStatus ? prepareStudentHostelChange(env.DB, [existing.user_id], hostelStatus, actor.id, new Date().toISOString()) : []),
     ]);
 
     const changedFields: string[] = [];
@@ -808,7 +825,7 @@ export async function handleStudentRoutes(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, sc.address, sc.emergency_contact, sc.email,
               s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
-              s.created_at, s.created_by
+              s.created_at, s.created_by, ${dayScholarFor('s.id', currentBillingMonthSql)} AS day_scholar
        FROM students s
        JOIN users u ON u.id = s.user_id
        LEFT JOIN student_contact_details sc ON sc.student_id = s.id

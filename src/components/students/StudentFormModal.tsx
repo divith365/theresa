@@ -1,10 +1,12 @@
 import React, { useEffect, useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { isBillingMonth } from '../../../shared/studentHostelStatus';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import type { StudentRecord } from '../../types';
+import { formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
 import { isValidIndianPhone, normalizeIndianPhone } from '../../utils/phone';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
@@ -28,6 +30,8 @@ export function StudentFormModal({
   const { showToast } = useToast();
   const { session } = useAuth();
   const canEditContact = isEdit && session?.userType === 'ADMIN';
+  const canEditHostel = session?.userType === 'ADMIN';
+  const currentMonth = getISTDateKey(new Date().toISOString()).slice(0, 7);
   const addressId = useId();
   const modules = useModuleSettings();
   const activeSemesters = modules.data?.activeSemesters ?? [1, 2, 3, 4, 5, 6, 7, 8];
@@ -43,6 +47,9 @@ export function StudentFormModal({
   const [email, setEmail] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
   const [address, setAddress] = useState('');
+  const [dayScholar, setDayScholar] = useState(false);
+  const [hostelMonth, setHostelMonth] = useState(currentMonth);
+  const hostelChanged = canEditHostel && dayScholar !== (student?.dayScholar ?? false);
   const [year, setYear] = useState(defaultYear);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -58,12 +65,14 @@ export function StudentFormModal({
       setEmail(student?.email ?? '');
       setEmergencyContact(student?.emergencyContact ?? '');
       setAddress(student?.address ?? '');
+      setDayScholar(student?.dayScholar ?? false);
+      setHostelMonth(currentMonth);
       const preferredSemester = student?.semester ?? defaultYear;
       setYear(student || activeSemesters.includes(preferredSemester) ? preferredSemester : activeSemesters[0] ?? 1);
       setError('');
       setConfirmOpen(false);
     }
-  }, [open, student, defaultYear, modules.data?.activeSemesters]);
+  }, [open, student, defaultYear, currentMonth, modules.data?.activeSemesters]);
 
   const validate = () => {
     if (!rollNumber.trim()) return 'Roll number is required.';
@@ -76,6 +85,7 @@ export function StudentFormModal({
     if (canEditContact && emergencyContact.trim() && !isValidIndianPhone(emergencyContact)) {
       return 'Emergency contact must be a valid 10-digit Indian mobile number.';
     }
+    if (hostelChanged && !isBillingMonth(hostelMonth)) return 'Choose the effective month for the hostel status.';
     return '';
   };
 
@@ -83,6 +93,7 @@ export function StudentFormModal({
     setSubmitting(true);
     setError('');
     try {
+      const hostelStatus = hostelChanged ? { dayScholar, effectiveMonth: hostelMonth } : undefined;
       if (isEdit && student) {
         await api.updateStudent(student.id, {
           rollNumber: rollNumber.trim(),
@@ -91,13 +102,14 @@ export function StudentFormModal({
           phone: normalizeIndianPhone(phone),
           parentPhone: parentPhone.trim() ? normalizeIndianPhone(parentPhone) : null,
           semester: year,
+          hostelStatus,
           ...(canEditContact && {
             email: email.trim() !== (student.email ?? '') ? email.trim() || null : undefined,
             emergencyContact: emergencyContact.trim() !== (student.emergencyContact ?? '') ? emergencyContact.trim() || null : undefined,
             address: address.trim() !== (student.address ?? '') ? address.trim() || null : undefined,
           }),
         });
-        showToast('Student details updated.');
+        showToast(hostelStatus ? `Student updated · ${dayScholar ? 'Day Scholar' : 'Hostel Student'} from ${formatMonthYYYYMM(hostelMonth)}.` : 'Student details updated.');
         void queryClient.invalidateQueries({ queryKey: queryKeys.student(student.id) });
       } else {
         await api.createStudent({
@@ -107,10 +119,16 @@ export function StudentFormModal({
           phone: normalizeIndianPhone(phone),
           parentPhone: parentPhone.trim() ? normalizeIndianPhone(parentPhone) : undefined,
           semester: year,
+          hostelStatus,
         });
         showToast('Student added in Pending PIN state.');
       }
       void queryClient.invalidateQueries({ queryKey: ['students'] });
+      if (hostelChanged) {
+        void queryClient.invalidateQueries({ queryKey: ['roster-accounts', 'STUDENT'] });
+        void queryClient.invalidateQueries({ queryKey: ['fees', 'passbook-roster'] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
+      }
       void queryClient.invalidateQueries({ queryKey: ['marks'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminStats });
       setConfirmOpen(false);
@@ -221,6 +239,17 @@ export function StudentFormModal({
               </div>
             </fieldset>
           )}
+          {canEditHostel && <div className="space-y-2 rounded-xl border border-slate-200 p-3">
+            <label className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <input type="checkbox" checked={dayScholar} onChange={(event) => setDayScholar(event.target.checked)} />
+              Day Scholar
+            </label>
+            {hostelChanged && <>
+              <Input label="Effective from" type="month" required value={hostelMonth}
+                onChange={(event) => setHostelMonth(event.target.value)} />
+              {isEdit && <p className="text-xs text-slate-600">Previously posted charges stay in the passbook.</p>}
+            </>}
+          </div>}
 
           {error && (
             <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>

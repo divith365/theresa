@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Info } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -6,6 +6,7 @@ import { api } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { BILLING_MONTHS, FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, formatPassbookPeriod, passbookBalance, type FeeAccount, type PassbookPosting, type PassbookPostingKind } from '../../../shared/feePassbook';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
+import { isBillingMonth } from '../../../shared/studentHostelStatus';
 import { amountInIndianWords } from '../../../shared/indianCurrencyWords';
 import { FeePassbook } from '../../components/fees/FeePassbook';
 import { FeeRefreshButton } from '../../components/fees/FeeRefreshButton';
@@ -34,8 +35,10 @@ type Tab = 'payments' | 'history' | 'post' | 'passbook' | 'reports';
 
 export function AdminFeesPage() {
   const [params] = useSearchParams();
+  const today = getISTDateKey(new Date().toISOString());
   const [tab, setTab] = useState<Tab>(params.has('studentId') || params.has('q') || params.get('view') === 'passbook' ? 'passbook' : 'payments');
   const [studentId, setStudentId] = useState(params.get('studentId') ?? '');
+  const selectedPassbookRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [paymentSearch, setPaymentSearch] = useState('');
   const [paymentSemester, setPaymentSemester] = useState<number | 'ALL'>('ALL');
@@ -50,6 +53,7 @@ export function AdminFeesPage() {
   const [kind, setKind] = useState<PassbookPostingKind>('BILL');
   const [showEntryTypeHelp, setShowEntryTypeHelp] = useState(false);
   const [period, setPeriod] = useState('');
+  const [hostelMonth, setHostelMonth] = useState(today.slice(0, 7));
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [posting, setPosting] = useState<PassbookPosting | null>(null);
@@ -78,8 +82,12 @@ export function AdminFeesPage() {
     refetchInterval: 15 * 1000, refetchOnWindowFocus: 'always' });
   const showRoster = tab === 'post' || tab === 'passbook';
   const rosterSemester = tab === 'post' ? postingSemester : studentSemesterFilter;
-  const roster = useQuery({ queryKey: ['fees', 'passbook-roster', rosterSemester],
-    queryFn: () => api.getPassbookRoster(rosterSemester === 'CHOOSE' ? 'ALL' : rosterSemester),
+  const hostelPosting = account !== 'COLLEGE' && (kind === 'BILL' || kind === 'CHARGE');
+  const periodIsMonth = kind === 'BILL' && isBillingMonth(period);
+  const eligibilityMonth = hostelPosting ? periodIsMonth ? period : hostelMonth : undefined;
+  const rosterMonth = tab === 'post' && isBillingMonth(eligibilityMonth) ? eligibilityMonth : undefined;
+  const roster = useQuery({ queryKey: ['fees', 'passbook-roster', rosterSemester, rosterMonth],
+    queryFn: () => api.getPassbookRoster(rosterSemester === 'CHOOSE' ? 'ALL' : rosterSemester, rosterMonth),
     enabled: showRoster && rosterSemester !== 'CHOOSE' });
   const passbook = useQuery({ queryKey: ['fees', 'passbook', studentId], queryFn: () => api.getStudentPassbook(studentId),
     enabled: tab === 'passbook' && Boolean(studentId),
@@ -117,6 +125,8 @@ export function AdminFeesPage() {
   const activeSelection = cohort.filter((student) => selectedIds.has(student.id)).map((student) => student.id);
   const postingIds = new Set(posting?.studentIds);
   const selectionNames = students.filter((student) => postingIds.has(student.id));
+  const skipsDayScholars = posting?.billingMonth !== undefined;
+  const dayScholarsInPosting = skipsDayScholars ? selectionNames.filter((student) => student.dayScholar).length : 0;
   const reviewNeedsAccount = payment && !payment.account && !payment.hostelAllocations?.length;
   const defaultReviewNote = useMemo(() => {
     const entries = reviewPassbook.data?.entries;
@@ -144,7 +154,6 @@ export function AdminFeesPage() {
   useEffect(() => {
     if (!reviewNoteTouched && defaultReviewNote) setReviewNote(defaultReviewNote);
   }, [defaultReviewNote, reviewNoteTouched]);
-  const today = getISTDateKey(new Date().toISOString());
   const [billingYear, billingMonth] = period.split('-');
 
   useEffect(() => {
@@ -164,14 +173,20 @@ export function AdminFeesPage() {
     }
   }, [modules.isSuccess, enabledSemesters, paymentSemester]);
 
+  useEffect(() => {
+    if (tab === 'passbook' && studentId) selectedPassbookRef.current?.scrollIntoView({ block: 'start' });
+  }, [tab, studentId]);
+
   async function refreshPayments() {
     const result = await payments.refetch();
     if (result.isSuccess) showToast('Payment submissions refreshed.');
   }
 
   function renderStudentSemesterFilter() {
-    return <Select label="Semester" value={studentSemesterFilter} onChange={(event) =>
-      setStudentSemesterFilter(event.target.value === 'CHOOSE' ? 'CHOOSE' : event.target.value === 'ALL' ? 'ALL' : Number(event.target.value))}>
+    return <Select label="Semester" value={studentSemesterFilter} onChange={(event) => {
+      setStudentSemesterFilter(event.target.value === 'CHOOSE' ? 'CHOOSE' : event.target.value === 'ALL' ? 'ALL' : Number(event.target.value));
+      if (tab === 'passbook') setStudentId('');
+    }}>
       <option value="CHOOSE">Choose semester</option>
       <option value="ALL">All enabled semesters</option>
       {enabledSemesters.map((semester) => <option key={semester} value={semester}>Semester {semester}</option>)}
@@ -181,18 +196,24 @@ export function AdminFeesPage() {
   function changeAccount(next: FeeAccount) {
     setAccount(next);
     if (next === targetAccount) setTargetAccount(FEE_ACCOUNTS.find((value) => value !== next)!);
-    setPeriod(next === 'FOOD' ? today.slice(0, 7) : '');
+    setPeriod(next !== 'COLLEGE' ? today.slice(0, 7) : '');
   }
 
   function preparePosting(event: FormEvent) {
     event.preventDefault();
     if (!activeSelection.length) return;
+    const checkHostelStatus = hostelPosting && (kind === 'BILL' || activeSelection.length > 1);
+    if (checkHostelStatus && !isBillingMonth(eligibilityMonth)) {
+      setError('Choose a valid hostel billing month.');
+      return;
+    }
     setError('');
     setPosting({
       operationId: crypto.randomUUID(), account, kind, amount, reason: reason.trim(), period,
       ...(kind === 'TRANSFER' ? { targetAccount } : {}),
       semester: typeof postingSemester === 'number' ? postingSemester : undefined,
       studentIds: activeSelection,
+      ...(checkHostelStatus ? { billingMonth: eligibilityMonth } : {}),
     });
   }
 
@@ -202,8 +223,9 @@ export function AdminFeesPage() {
     setError('');
     try {
       const result = await api.postPassbookEntries(posting);
-      const skipped = result.selected - result.posted;
-      showToast(`Posted ${result.posted} of ${result.selected} entries.${skipped ? ' Already posted entries were skipped.' : ''}`);
+      const dayScholarSkipped = result.dayScholarSkipped ?? 0;
+      const othersSkipped = result.selected - result.posted - dayScholarSkipped;
+      showToast(`Posted ${result.posted} of ${result.selected} entries.${dayScholarSkipped ? ` ${dayScholarSkipped} day scholar${dayScholarSkipped === 1 ? '' : 's'} skipped.` : ''}${othersSkipped ? ' Already posted entries were skipped.' : ''}`);
       setPosting(null);
       setSelected([]);
       if (result.posted) void client.invalidateQueries({ queryKey: queryKeys.adminActionLogs });
@@ -336,20 +358,32 @@ export function AdminFeesPage() {
         {showRoster && roster.isError && <ErrorBanner message="Could not load the student list." onRetry={() => void roster.refetch()} />}
         {showRoster && roster.isPending && rosterSemester !== 'CHOOSE' && <LoadingSkeleton />}
         {tab === 'passbook' && <div className="grid grid-cols-2 gap-2 sm:gap-3">
-          <Input label="Find students" placeholder="Name, roll no., reg no., or phone" value={search} onChange={(event) => setSearch(event.target.value)} />
+          <Input label="Find students" placeholder="Name, roll no., reg no., or phone" value={search} onChange={(event) => {
+            setSearch(event.target.value);
+            setStudentId('');
+          }} />
           {renderStudentSemesterFilter()}
         </div>}
         {tab === 'reports' && <PassbookReports onOpenStudent={(id) => { setSearch(''); setStudentId(id); setTab('passbook'); }} />}
         {tab === 'passbook' && (
           <section className="space-y-3">
             {studentSemesterFilter === 'CHOOSE' && <p className="text-sm text-slate-600">Choose an enabled semester to load students.</p>}
+            {studentId && <div ref={selectedPassbookRef} className="scroll-mt-24">
+              {passbook.isPending && <LoadingSkeleton />}
+              {passbook.isError && <ErrorBanner message="Could not load this passbook." onRetry={() => void passbook.refetch()} />}
+              {passbook.data && <FeePassbook key={studentId} entries={passbook.data.entries} student={passbook.data.student} admin />}
+            </div>}
             {roster.isSuccess && (q || typeof studentSemesterFilter === 'number') && <div className="overflow-hidden rounded-xl border border-slate-200 bg-white" aria-live="polite">
               <p className="border-b border-slate-100 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
                 {matches.length} matching {matches.length === 1 ? 'student' : 'students'}
               </p>
-              {matches.length ? <ul className="max-h-64 divide-y divide-slate-100 overflow-y-auto">
+              {matches.length ? <ul className="divide-y divide-slate-100">
                 {matches.map((student) => <li key={student.id}>
-                  <button type="button" onClick={() => { setStudentId(student.id); setSearch(''); }}
+                  <button type="button" onClick={() => {
+                    if (student.id === studentId) selectedPassbookRef.current?.scrollIntoView({ block: 'start' });
+                    setStudentId(student.id);
+                    setSearch('');
+                  }}
                     className="flex min-h-14 w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-teal-700">
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-semibold text-slate-900">{student.name}</span>
@@ -360,9 +394,6 @@ export function AdminFeesPage() {
                 </li>)}
               </ul> : <p className="px-3 py-4 text-sm text-slate-600">No students match that search.</p>}
             </div>}
-            {studentId && passbook.isPending && <LoadingSkeleton />}
-            {passbook.isError && <ErrorBanner message="Could not load this passbook." onRetry={() => void passbook.refetch()} />}
-            {passbook.data && <FeePassbook key={studentId} entries={passbook.data.entries} student={passbook.data.student} admin />}
           </section>
         )}
         {tab === 'post' && modules.isSuccess && (
@@ -414,6 +445,10 @@ export function AdminFeesPage() {
                 </fieldset>
               ) : <Input label="Billing cycle" required maxLength={30} placeholder="2026-27"
                 value={period} onChange={(event) => setPeriod(event.target.value)} />)}
+              {hostelPosting && !periodIsMonth && (kind === 'BILL' && account !== 'FOOD' || kind === 'CHARGE' && activeSelection.length > 1) && (
+                <Input label="Hostel eligibility month" type="month" value={hostelMonth} required
+                  onChange={(event) => setHostelMonth(event.target.value)} />
+              )}
               <Input label="Amount per student (₹)" value={amount} type="number" min="0.01" max="100000000" step="0.01" required
                 hint={amountInIndianWords(amount) || undefined}
                 onChange={(event) => setAmount(event.target.value)} />
@@ -449,12 +484,14 @@ export function AdminFeesPage() {
                 <input type="checkbox" checked={selectedIds.has(student.id)} onChange={(event) =>
                   setSelected(event.target.checked ? [...selected, student.id] : selected.filter((id) => id !== student.id))} />
                 {student.rollNumber} · {student.name} · Sem {student.semester}
+                {student.dayScholar && <span className="text-xs font-medium text-slate-600">Day Scholar</span>}
               </label>)}
               {!visibleCohort.length && postingSemester !== 'CHOOSE' && <p className="p-2 text-sm text-slate-600">
                 {postingQuery ? 'No students match your search.' : 'No active students in this selection.'}
               </p>}
             </div>
-            {account !== 'COLLEGE' && <p className="text-sm text-slate-600">Select the students who should receive this hostel entry.</p>}
+            {hostelPosting && <p className="text-sm text-slate-600">Hostel bills and bulk hostel charges skip day scholars for the selected month.</p>}
+            {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
             <Button type="submit" disabled={!activeSelection.length}>Review Posting</Button>
           </form>
         )}
@@ -466,9 +503,15 @@ export function AdminFeesPage() {
             : FEE_ACCOUNT_LABELS[posting.account]} · {formatINR(parseFeeAmount(posting.amount))} per student
             {posting.period && posting.kind === 'BILL' && ` · ${formatPassbookPeriod(posting.account, posting.period)}`}</p>
           <p className="text-sm font-semibold">{posting.kind === 'TRANSFER' ? 'Advance transfer' : posting.kind === 'CREDIT' ? 'Credit' : posting.kind === 'REFUND' ? 'Refund paid' : 'Charge'} · {posting.reason}</p>
-          <p className="text-sm">{posting.semester && `Semester ${posting.semester} · `}{posting.studentIds.length} selected · {formatINR(parseFeeAmount(posting.amount) * posting.studentIds.length)} before skips</p>
+          <p className="text-sm">{posting.semester && `Semester ${posting.semester} · `}{posting.studentIds.length} selected</p>
+          {skipsDayScholars && <p className="text-sm text-slate-700">
+            {formatPassbookPeriod('FOOD', posting.billingMonth)} · {dayScholarsInPosting} day scholar{dayScholarsInPosting === 1 ? '' : 's'} will be skipped.
+          </p>}
+          <p className="text-sm">{formatINR(parseFeeAmount(posting.amount) * (posting.studentIds.length - dayScholarsInPosting))}
+            {posting.kind === 'BILL' ? ' before checking for duplicate bills' : ''}</p>
           <ul className="max-h-40 list-inside list-disc overflow-auto text-sm">
-            {selectionNames.map((student) => <li key={student.id}>{student.rollNumber} · {student.name} · Sem {student.semester}</li>)}
+            {selectionNames.map((student) => <li key={student.id}>{student.rollNumber} · {student.name} · Sem {student.semester}
+              {skipsDayScholars && student.dayScholar && ' · Day Scholar (skip)'}</li>)}
           </ul>
           {posting.kind === 'BILL' && <p className="text-sm text-slate-600">Charges already posted for this account and period will be skipped.</p>}
           {posting.kind === 'CREDIT' && <p className="text-sm text-slate-600">This credit reduces the amount due. Any excess becomes advance credit in this fee account.</p>}

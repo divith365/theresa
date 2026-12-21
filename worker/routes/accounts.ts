@@ -1,6 +1,7 @@
 import { MAX_ROSTER_SELECTION } from '../../shared/roster';
 import { assertTeacherRoleLabelsEnabled, getAppModuleSettings } from '../settings';
 import { json, readJson, requireAuth } from '../helpers';
+import { dayScholarFor, parseStudentHostelStatus, prepareStudentHostelChange } from '../studentHostelStatus';
 import { type Env, HttpError, uid } from '../types';
 
 export async function cleanDeletedAttachments(env: Env, objectPattern = '*'): Promise<number> {
@@ -72,6 +73,10 @@ export async function handleAccountRoutes(path: string, method: string, request:
     const active = url.searchParams.get('inactive') === 'true' ? 0 : 1;
     const rawSemester = userType === 'STUDENT' ? url.searchParams.get('semester') : null;
     const requestedSemester = rawSemester === null ? null : Number(rawSemester);
+    const hostelStatus = userType === 'STUDENT' ? url.searchParams.get('hostelStatus') : null;
+    if (hostelStatus !== null && hostelStatus !== 'DAY_SCHOLAR' && hostelStatus !== 'HOSTEL') {
+      throw new HttpError(400, 'Choose a valid hostel status filter.');
+    }
     if (requestedSemester !== null && (!Number.isInteger(requestedSemester) || requestedSemester < 1 || requestedSemester > 8)) {
       throw new HttpError(400, 'Choose a semester from 1 to 8.');
     }
@@ -82,15 +87,18 @@ export async function handleAccountRoutes(path: string, method: string, request:
     const semester = userType === 'STUDENT' ? 'p.semester' : 'NULL';
     const roll = userType === 'STUDENT' ? 'p.roll_number' : 'NULL';
     const roleName = userType === 'TEACHER' ? '(SELECT name FROM role_labels WHERE id = p.role_label_id)' : 'NULL';
+    const dayScholar = userType === 'STUDENT' ? dayScholarFor('p.id') : '0';
     const filter = `FROM ${table} p JOIN users u ON u.id = p.user_id
       WHERE u.user_type = ? AND u.is_active = ?
         AND (LOWER(p.name) LIKE ? OR u.phone LIKE ? OR LOWER(COALESCE(${roll}, '')) LIKE ?)
-        ${requestedSemester === null ? '' : 'AND p.semester = ?'}`;
+        ${requestedSemester === null ? '' : 'AND p.semester = ?'}
+        ${hostelStatus === null ? '' : `AND ${dayScholar} = ?`}`;
     const bindings = requestedSemester === null ? [userType, active, q, q, q] : [userType, active, q, q, q, requestedSemester];
+    if (hostelStatus !== null) bindings.push(Number(hostelStatus === 'DAY_SCHOLAR'));
     const allMatching = url.searchParams.get('selection') === 'all';
     const pageSize = allMatching ? MAX_ROSTER_SELECTION : 25;
     const list = (pageNumber: number) => env.DB.prepare(
-      `SELECT u.id, p.name, u.phone, ${semester} AS semester, ${roll} AS rollNumber, ${roleName} AS roleLabelName
+      `SELECT u.id, p.name, u.phone, ${semester} AS semester, ${roll} AS rollNumber, ${roleName} AS roleLabelName, ${dayScholar} AS dayScholar
        ${filter} ORDER BY p.name COLLATE NOCASE, p.id LIMIT ? OFFSET ?`
     ).bind(...bindings, pageSize, (pageNumber - 1) * pageSize);
     const [count, pending, requested] = await env.DB.batch<Record<string, unknown>>([
@@ -105,12 +113,13 @@ export async function handleAccountRoutes(path: string, method: string, request:
     }
     const currentPage = allMatching ? 1 : Math.min(totalPages, page);
     const items = allMatching || currentPage === page || total === 0 ? requested.results : (await list(currentPage).all()).results;
-    return json({ items, total, totalPages, page: currentPage, pageSize, pendingFiles: Number(pending.results[0]?.count ?? 0) });
+    return json({ items: items.map((item) => ({ ...item, dayScholar: item.dayScholar === 1 })),
+      total, totalPages, page: currentPage, pageSize, pendingFiles: Number(pending.results[0]?.count ?? 0) });
   }
 
   if (path !== base || method !== 'POST') return null;
-  const { userType, action, ids, roleLabelId, semester } = await readJson<{
-    userType?: string; action?: string; ids?: string[]; roleLabelId?: string | null; semester?: number;
+  const { userType, action, ids, roleLabelId, semester, hostelStatus } = await readJson<{
+    userType?: string; action?: string; ids?: string[]; roleLabelId?: string | null; semester?: number; hostelStatus?: unknown;
   }>(request);
   if ((userType !== 'STUDENT' && userType !== 'TEACHER') ||
       !Array.isArray(ids) || !ids.length || ids.length > MAX_ROSTER_SELECTION ||
@@ -120,6 +129,17 @@ export async function handleAccountRoutes(path: string, method: string, request:
   const uniqueIds = [...new Set(ids)];
   const table = userType === 'STUDENT' ? 'students' : 'teachers';
   const now = new Date().toISOString();
+  if (action === 'HOSTEL_STATUS') {
+    if (userType !== 'STUDENT') throw new HttpError(400, 'Hostel status can only be set for students.');
+    const change = parseStudentHostelStatus(hostelStatus);
+    const [eligible, , updated] = await env.DB.batch<{ count: number }>(
+      [...prepareStudentHostelChange(env.DB, uniqueIds, change, admin.id, now)],
+    );
+    if (eligible.results[0]?.count !== uniqueIds.length) {
+      throw new HttpError(409, 'A selected student is no longer active. Refresh the list and try again.');
+    }
+    return json({ changed: updated.meta.changes });
+  }
   if (action === 'MOVE_SEMESTER') {
     if (userType !== 'STUDENT' || typeof semester !== 'number' || !Number.isInteger(semester) ||
         !(await getAppModuleSettings(env.DB)).activeSemesters.includes(semester)) {

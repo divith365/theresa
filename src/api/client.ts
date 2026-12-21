@@ -1,5 +1,6 @@
 import * as mock from '../mock/store';
 import type { StudentContactPatch } from '../../shared/studentContact';
+import type { StudentHostelFilter, StudentHostelStatusChange } from '../../shared/studentHostelStatus';
 import type { RosterBulkAuditRecord } from '../../shared/studentBulkUpdate';
 import type { BackupOverview, BackupZipStatus } from '../../shared/backups';
 import type { MarksImportMode } from '../../shared/semesterTemplates';
@@ -189,13 +190,20 @@ export const api = {
       method: 'POST', body: JSON.stringify({}),
     }),
   backupZipUrl: (id: string) => `${API_BASE}/api/v1/superadmin/backups/${encodeURIComponent(id)}/zip`,
-  getRosterAccounts: (userType: RosterUserType, inactive: boolean, q: string, page: number, semester?: number, allMatching = false) => {
-    if (USE_MOCK) return runMock(() => mock.apiGetRosterAccounts(userType, inactive, q, page, semester, allMatching));
+  getRosterAccounts: (userType: RosterUserType, inactive: boolean, q: string, page: number, semester?: number, allMatching = false, hostelStatus: StudentHostelFilter = 'ALL') => {
+    if (USE_MOCK) return runMock(() => mock.apiGetRosterAccounts(userType, inactive, q, page, semester, allMatching, hostelStatus));
     const params = new URLSearchParams({ userType, inactive: String(inactive), q, page: String(page) });
     if (semester !== undefined) params.set('semester', String(semester));
     if (allMatching) params.set('selection', 'all');
+    if (userType === 'STUDENT' && hostelStatus !== 'ALL') params.set('hostelStatus', hostelStatus);
     return http<PaginatedResult<RosterAccount> & { pendingFiles: number }>(`/api/v1/admin/roster-accounts?${params}`);
   },
+
+  updateRosterHostelStatus: (ids: string[], hostelStatus: StudentHostelStatusChange) =>
+    USE_MOCK ? runMock(() => mock.apiUpdateRosterHostelStatus(ids, hostelStatus))
+      : http<{ changed: number }>('/api/v1/admin/roster-accounts', {
+        method: 'POST', body: JSON.stringify({ userType: 'STUDENT', action: 'HOSTEL_STATUS', ids, hostelStatus }),
+      }),
 
   updateRosterSecurity: (ids: string[], action: RosterSecurityAction, lockedOnly = false) =>
     USE_MOCK
@@ -457,6 +465,7 @@ export const api = {
     parentPhone?: string;
     semester?: number;
     year?: number;
+    hostelStatus?: StudentHostelStatusChange;
   }): Promise<StudentRecord> =>
     USE_MOCK
       ? runMock(() => mock.apiCreateStudent(input))
@@ -471,6 +480,7 @@ export const api = {
       phone?: string;
       parentPhone?: string | null;
       semester?: number;
+      hostelStatus?: StudentHostelStatusChange;
     } & StudentContactPatch
   ): Promise<StudentRecord> =>
     USE_MOCK
@@ -1245,9 +1255,10 @@ export const api = {
       ? runMock(() => mock.apiDeleteMyFeeReceipt(id))
       : http<void>(`/api/v1/me/fees/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  getPassbookRoster: (semester: number | 'ALL' = 'ALL'): Promise<PassbookStudent[]> => {
+  getPassbookRoster: (semester: number | 'ALL' = 'ALL', billingMonth?: string): Promise<PassbookStudent[]> => {
     const params = new URLSearchParams({ semester: String(semester) });
-    return USE_MOCK ? runMock(() => mock.apiGetPassbookRoster(semester)) : http(`/api/v1/admin/passbooks?${params}`);
+    if (billingMonth) params.set('billingMonth', billingMonth);
+    return USE_MOCK ? runMock(() => mock.apiGetPassbookRoster(semester, billingMonth)) : http(`/api/v1/admin/passbooks?${params}`);
   },
 
   getStudentPassbook: (studentId: string): Promise<StudentPassbook> =>
@@ -1261,7 +1272,7 @@ export const api = {
       method: 'POST', body: JSON.stringify(details),
     }),
 
-  postPassbookEntries: (posting: PassbookPosting): Promise<{ posted: number; selected: number }> =>
+  postPassbookEntries: (posting: PassbookPosting): Promise<{ posted: number; selected: number; dayScholarSkipped?: number }> =>
     USE_MOCK ? runMock(() => mock.apiPostPassbookEntries(posting)) : http('/api/v1/admin/passbooks', { method: 'POST', body: JSON.stringify(posting) }),
 
   getPassbookPayments: (semester: number | 'ALL'): Promise<(StudentFeeReceipt & { studentName: string; rollNumber: string; semester: number; registrationNumber: string | null; phone: string })[]> =>
