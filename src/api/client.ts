@@ -29,6 +29,7 @@ import type {
   RosterSecurityAction,
   RosterUserType,
   MarksBulkPreview,
+  MarksUploadAudit,
   MarksChangeLog,
   MarksGridResponse,
   ModuleSettings,
@@ -646,6 +647,14 @@ export const api = {
     if (filters?.source) qs.set('source', filters.source);
     return http<MarksChangeLog[]>(`/api/v1/admin/logs/marks-changes?${qs.toString()}`);
   },
+
+  getMarksUploadAudit: (id: string) =>
+    http<MarksUploadAudit>(`/api/v1/marks/bulk/audit/${encodeURIComponent(id)}`),
+
+  undoMarksUpload: (id: string) =>
+    http<{ restored: number; undoneAt: string }>(`/api/v1/marks/bulk/audit/${encodeURIComponent(id)}/undo`, {
+      method: 'POST', body: JSON.stringify({ confirm: true }),
+    }),
 
   getLoginLogs: (filters?: { result?: string; phone?: string; date?: string }): Promise<LoginLog[]> => {
     if (USE_MOCK) return runMock(() => mock.apiGetLoginLogs(filters));

@@ -3,6 +3,7 @@ import { json, readJson, requireAuth } from '../helpers';
 import { type Env, HttpError, uid } from '../types';
 import { getAppModuleSettings } from '../settings';
 import { MARKS_STUDENT_ID, marksImportDecision, marksOriginalColumn, marksUpdateHeadersMatch, marksWorkbookValue } from '../../shared/semesterTemplates';
+import { handleMarksUploadAudit } from './marksUploadUndo';
 
 type CurriculumSubject = {
   id: string;
@@ -32,6 +33,9 @@ export async function handleMarksRoutes(
   request: Request,
   env: Env
 ): Promise<Response | null> {
+  const uploadAudit = path.match(/^\/api\/v1\/marks\/bulk\/audit\/([a-z0-9-]+)(\/undo)?$/);
+  if (uploadAudit) return handleMarksUploadAudit(uploadAudit[1], Boolean(uploadAudit[2]), method, request, env);
+
   if (path === '/api/v1/marks' || path.startsWith('/api/v1/marks/')) {
     await requireAuth(request, env, ['ADMIN', 'TEACHER']);
     if (!(await getAppModuleSettings(env.DB)).marksEnabled) {
@@ -670,8 +674,8 @@ export async function handleMarksRoutes(
              ))
          )
          INSERT INTO upload_logs (id, upload_type, uploaded_by, uploaded_at, file_name, year, exam_id,
-                                  rows_total, rows_added, rows_updated, rows_failed, result_summary)
-         SELECT ?, 'MARKS', ?, ?, ?, ?, ?, ?, COUNT(*) - COUNT(existing_id), COUNT(existing_id), ?, ?
+                                  rows_total, rows_added, rows_updated, rows_failed, result_summary, marks_undo_count)
+         SELECT ?, 'MARKS', ?, ?, ?, ?, ?, ?, COUNT(*) - COUNT(existing_id), COUNT(existing_id), ?, ?, COUNT(*)
          FROM checked
          WHERE EXISTS (
            SELECT 1 FROM bulk_previews WHERE id = ? AND kind = 'MARKS' AND created_by = ? AND expires_at >= ?
@@ -686,20 +690,20 @@ export async function handleMarksRoutes(
         body.previewId, actor.id, now, changes.length),
       env.DB.prepare(
         `${candidates}
+         INSERT INTO marks_change_log (id, marks_id, student_id, subject_id, exam_id, old_value, new_value,
+           old_absent, new_absent, changed_by, changed_at, source, upload_log_id, previous_row_exists)
+         SELECT c.audit_id, COALESCE(m.id, c.mark_id), c.student_id, c.subject_id, ?, c.old_value, c.new_value,
+           c.old_absent, c.new_absent, ?, ?, 'UPLOAD', ?, m.id IS NOT NULL
+         FROM candidates c LEFT JOIN marks m ON m.student_id = c.student_id AND m.subject_id = c.subject_id AND m.exam_id = ?
+         WHERE ${approved}`
+      ).bind(payload, preview.examId, actor.id, now, uploadLogId, preview.examId, uploadLogId),
+      env.DB.prepare(
+        `${candidates}
          INSERT INTO marks (id, student_id, subject_id, exam_id, marks_obtained, is_absent, updated_by, updated_at)
          SELECT mark_id, student_id, subject_id, ?, new_value, new_absent, ?, ? FROM candidates WHERE ${approved}
          ON CONFLICT (student_id, subject_id, exam_id) DO UPDATE SET marks_obtained = excluded.marks_obtained,
            is_absent = excluded.is_absent, updated_by = excluded.updated_by, updated_at = excluded.updated_at`
       ).bind(payload, preview.examId, actor.id, now, uploadLogId),
-      env.DB.prepare(
-        `${candidates}
-         INSERT INTO marks_change_log (id, marks_id, student_id, subject_id, exam_id, old_value, new_value,
-           old_absent, new_absent, changed_by, changed_at, source)
-         SELECT c.audit_id, m.id, c.student_id, c.subject_id, m.exam_id, c.old_value, c.new_value,
-           c.old_absent, c.new_absent, ?, ?, 'UPLOAD'
-         FROM candidates c JOIN marks m ON m.student_id = c.student_id AND m.subject_id = c.subject_id AND m.exam_id = ?
-         WHERE ${approved}`
-      ).bind(payload, actor.id, now, preview.examId, uploadLogId),
       env.DB.prepare(
         `${candidates}
          INSERT INTO student_activity_logs (id, student_id, student_user_id, roll_number, student_name, student_year,

@@ -704,9 +704,10 @@ export async function handleAdminRoutes(
 
     const rows = await env.DB.prepare(
       `SELECT u.id, u.upload_type, u.uploaded_by,
-              CASE WHEN usr.user_type = 'ADMIN' THEN 'College Admin' ELSE COALESCE(t.name, s.name, 'User') END AS uploaded_by_name,
+              CASE WHEN usr.is_super_admin = 1 THEN 'Super Admin' WHEN usr.user_type = 'ADMIN' THEN 'College Admin'
+                   ELSE COALESCE(t.name, s.name, 'User') END AS uploaded_by_name,
               u.uploaded_at, u.file_name, u.year, u.exam_id, e.name AS exam_name,
-              u.rows_total, u.rows_added, u.rows_updated, u.rows_failed, u.result_summary
+              u.rows_total, u.rows_added, u.rows_updated, u.rows_failed, u.result_summary, u.marks_undo_count, u.marks_undone_at
        FROM upload_logs u
        LEFT JOIN users usr ON usr.id = u.uploaded_by
        LEFT JOIN teachers t ON t.user_id = u.uploaded_by
@@ -729,6 +730,8 @@ export async function handleAdminRoutes(
       rows_updated: number;
       rows_failed: number;
       result_summary: string;
+      marks_undo_count: number | null;
+      marks_undone_at: string | null;
     }>();
 
     let items = rows.results.map((r) => ({
@@ -746,6 +749,8 @@ export async function handleAdminRoutes(
       rowsUpdated: r.rows_updated,
       rowsFailed: r.rows_failed,
       resultSummary: JSON.parse(r.result_summary || '[]'),
+      marksUndoCount: r.marks_undo_count,
+      marksUndoneAt: r.marks_undone_at,
     }));
 
     if (type !== 'ALL') items = items.filter((i) => i.uploadType === type);
@@ -767,7 +772,7 @@ export async function handleAdminRoutes(
               m.subject_id, sb.name AS subject_name, m.exam_id, ex.name AS exam_name,
               m.old_value, m.new_value, m.old_absent, m.new_absent, m.changed_by,
               CASE WHEN usr.user_type = 'ADMIN' THEN 'College Admin' ELSE COALESCE(t.name, 'User') END AS changed_by_name,
-              m.changed_at, m.source
+              m.changed_at, CASE WHEN m.source = 'MANUAL' AND m.upload_log_id IS NOT NULL THEN 'UNDO' ELSE m.source END AS source
        FROM marks_change_log m
        JOIN students st ON st.id = m.student_id
        JOIN subjects sb ON sb.id = m.subject_id
@@ -1019,15 +1024,18 @@ export async function handleAdminRoutes(
     if (scope === 'logins' || scope === 'actions') {
       if (!admin.isSuperAdmin) throw new HttpError(403, 'Only Super Admin can clear these audit logs.');
       const table = scope === 'logins' ? 'login_logs' : 'admin_action_logs';
-      // Keep the record of each clear even when the Admin Actions log is cleared again.
       const filter = scope === 'actions' ? "WHERE action <> 'LOGS_CLEARED'" : '';
+      // Keep the latest clear record, even when there are no other actions left to clear.
+      const deleteFilter = scope === 'actions' ? `WHERE id NOT IN (
+        SELECT id FROM admin_action_logs WHERE action = 'LOGS_CLEARED' ORDER BY created_at DESC, rowid DESC LIMIT 1
+      )` : '';
       const [, deleted] = await env.DB.batch([
         env.DB.prepare(
           `INSERT INTO admin_action_logs (id, admin_id, action, target_user_id, target_name, created_at, details)
            SELECT ?, ?, 'LOGS_CLEARED', NULL, ?, ?, json_object('scope', ?, 'deletedCount', COUNT(*))
            FROM ${table} ${filter} HAVING COUNT(*) > 0`
         ).bind(uid('aal'), admin.id, `${scope} logs`, new Date().toISOString(), scope),
-        env.DB.prepare(`DELETE FROM ${table} ${filter}`),
+        env.DB.prepare(`DELETE FROM ${table} ${deleteFilter}`),
       ]);
       return json({ ok: true, deletedCount: deleted.meta.changes });
     }
@@ -1047,8 +1055,12 @@ export async function handleAdminRoutes(
       );
     }
 
-    const results = await env.DB.batch(tables.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
-    const deletedCount = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
+    const deletes = tables.map((t) => env.DB.prepare(`DELETE FROM ${t}`));
+    const results = await env.DB.batch(scope === 'marks' ? [
+      ...deletes,
+      env.DB.prepare('UPDATE upload_logs SET marks_undo_count = NULL WHERE marks_undo_count IS NOT NULL'),
+    ] : deletes);
+    const deletedCount = results.slice(0, deletes.length).reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
 
     await recordAdminAction(env.DB, admin.id, 'LOGS_CLEARED', null, `${scope} logs`, {
         scope,

@@ -6,12 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const directory = await mkdtemp(join(tmpdir(), 'theresa-fee-tests-'));
+const suite = process.argv[2];
+const directory = await mkdtemp(join(tmpdir(), 'theresa-tests-'));
 try {
-  const output = join(directory, 'fees.test.mjs');
+  const output = join(directory, 'tests.mjs');
   await build({
     absWorkingDir: root,
-    entryPoints: ['tests/fees.test.mjs'],
+    entryPoints: [`tests/${suite}.test.mjs`],
     outfile: output,
     bundle: true,
     platform: 'node',

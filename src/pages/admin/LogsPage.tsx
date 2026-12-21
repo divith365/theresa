@@ -16,6 +16,7 @@ import { queryKeys, useModuleSettings } from '../../api/hooks';
 import type { StudentActivityCategory, UploadLog } from '../../types';
 import { AppShell } from '../../components/layout/AppShell';
 import { RosterBulkAuditEntry } from '../../components/common/RosterBulkAuditEntry';
+import { MarksUploadAudit } from '../../components/common/MarksUploadAudit';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog, Modal } from '../../components/ui/Modal';
@@ -298,36 +299,40 @@ export function LogsPage() {
                 {uploadsQuery.data.map((u) => (
                   <div
                     key={u.id}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center"
+                    className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4"
                   >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge tone="teal">{u.uploadType}</Badge>
-                        {u.examName && <Badge tone="slate">{u.examName}</Badge>}
-                        <span className="truncate text-sm font-bold text-slate-900">{u.fileName}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge tone="teal">{u.uploadType}</Badge>
+                          {u.uploadType === 'MARKS' && u.year && <Badge tone="slate">Semester {u.year}</Badge>}
+                          {u.examName && <Badge tone="slate">{u.examName}</Badge>}
+                          <span className="truncate text-sm font-bold text-slate-900">{u.fileName}</span>
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          By {u.uploadedByName} · {formatIST(u.uploadedAt)}
+                        </p>
+                        <div className="flex flex-wrap gap-2 text-xs font-medium tabular-nums">
+                          <span className="text-emerald-700">Added: {u.rowsAdded}</span>
+                          <span className="text-teal-700">Updated: {u.rowsUpdated}</span>
+                          <span className={u.rowsFailed > 0 ? 'text-rose-700' : 'text-slate-500'}>
+                            Failed: {u.rowsFailed}
+                          </span>
+                        </div>
                       </div>
-                      <p className="text-xs text-slate-500">
-                        By {u.uploadedByName} · {formatIST(u.uploadedAt)}
-                      </p>
-                      <div className="flex flex-wrap gap-2 text-xs font-medium tabular-nums">
-                        <span className="text-emerald-700">Added: {u.rowsAdded}</span>
-                        <span className="text-teal-700">Updated: {u.rowsUpdated}</span>
-                        <span className={u.rowsFailed > 0 ? 'text-rose-700' : 'text-slate-500'}>
-                          Failed: {u.rowsFailed}
-                        </span>
-                      </div>
-                    </div>
 
-                    {u.resultSummary.length > 0 && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        leftIcon={<Eye className="h-4 w-4" />}
-                        onClick={() => setSelectedUpload(u)}
-                      >
-                        View {u.resultSummary.length} Error{u.resultSummary.length === 1 ? '' : 's'}
-                      </Button>
-                    )}
+                      {u.resultSummary.length > 0 && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          leftIcon={<Eye className="h-4 w-4" />}
+                          onClick={() => setSelectedUpload(u)}
+                        >
+                          View {u.resultSummary.length} Error{u.resultSummary.length === 1 ? '' : 's'}
+                        </Button>
+                      )}
+                    </div>
+                    {marksVisible && u.marksUndoCount ? <MarksUploadAudit upload={u} /> : null}
                   </div>
                 ))}
               </div>
@@ -358,6 +363,7 @@ export function LogsPage() {
                 <option value="ALL">All Sources</option>
                 <option value="MANUAL">Manual Grid Edit</option>
                 <option value="UPLOAD">Excel Upload</option>
+                <option value="UNDO">Upload Undo</option>
               </select>
             </div>
 
@@ -689,14 +695,16 @@ export function LogsPage() {
         title={clearScope === 'all' ? 'Clear Available Logs?' : `Clear ${clearScope ? TAB_LABELS[clearScope] : 'Logs'}?`}
         description={
           clearScope === 'all'
-            ? 'Permanently delete upload logs, marks edit logs, and student activity logs? Login and admin action audit logs are retained.'
+            ? 'Permanently delete upload logs, marks edit logs, and student activity logs? This also removes the ability to undo marks uploads.'
             : clearScope === 'actions'
-              ? 'Permanently delete admin action logs? Records of previous log clears are kept.'
+              ? 'Permanently delete admin action logs? Only the most recent log clear record will be kept.'
               : clearScope === 'logins'
                 ? 'Permanently delete login history? Account locks and failed PIN attempt counts stay in place.'
-                : clearScope
-                  ? `Permanently delete all ${TAB_LABELS[clearScope].toLowerCase()}? This cannot be undone.`
-              : ''
+                : clearScope === 'uploads' || clearScope === 'marks'
+                  ? `Permanently delete ${TAB_LABELS[clearScope].toLowerCase()}? This also removes the ability to undo marks uploads.`
+                  : clearScope
+                    ? `Permanently delete all ${TAB_LABELS[clearScope].toLowerCase()}?`
+                    : ''
         }
         confirmLabel={clearScope === 'all' ? 'Clear All Logs' : 'Clear Logs'}
         loading={clearing}

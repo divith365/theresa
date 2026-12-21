@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { utils, write } from 'xlsx-js-style';
+import { MARKS_STUDENT_ID, marksOriginalColumn, semesterTemplateTitle, SUBJECT_MAXIMUM_ROW } from '../shared/semesterTemplates.ts';
+import { signSessionJwt } from '../worker/crypto.ts';
+import { handleAdminRoutes } from '../worker/routes/admin.ts';
+import { handleMarksRoutes } from '../worker/routes/marks.ts';
+
+const marks = '/api/v1/marks';
+const logs = '/api/v1/admin/logs';
+const exam = 'fixture-exam';
+const examName = 'Fixture Exam';
+const time = '2026-12-21T10:00:00.000Z';
+
+async function fixture(t) {
+  const sql = new DatabaseSync(':memory:');
+  t.after(() => sql.close());
+  sql.exec('PRAGMA foreign_keys = ON');
+  for (const migration of readdirSync('migrations').filter((name) => name.endsWith('.sql')).sort()) {
+    sql.exec(readFileSync(`migrations/${migration}`, 'utf8'));
+  }
+  // Execute D1 batches atomically on the migrated schema, including RETURNING rows.
+  const prepare = (statement, args = []) => ({
+    bind: (...values) => prepare(statement, values),
+    async first() { return sql.prepare(statement).get(...args) ?? null; },
+    async all() { return { results: sql.prepare(statement).all(...args) }; },
+    async run() { return { meta: { changes: sql.prepare(statement).run(...args).changes } }; },
+    execute() {
+      const results = sql.prepare(statement).all(...args);
+      return { results, meta: sql.prepare('SELECT changes() AS changes').get() };
+    },
+  });
+  const DB = {
+    prepare,
+    async batch(statements) {
+      sql.exec('BEGIN');
+      try {
+        const results = statements.map((statement) => statement.execute());
+        sql.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sql.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+  const env = { DB, JWT_SECRET: 'local-marks-test-fixture' };
+  const tokens = new Map();
+  for (const [id, userType] of [['admin', 'ADMIN'], ['super', 'ADMIN'], ['teacher', 'TEACHER'], ['student', 'STUDENT']]) {
+    const phone = String(9100000000 + tokens.size);
+    sql.prepare("INSERT INTO users (id, phone, user_type, status, created_at, is_super_admin) VALUES (?, ?, ?, 'ACTIVE', ?, ?)")
+      .run(id, phone, userType, time, Number(id === 'super'));
+    const { token } = await signSessionJwt({ id, userType, phone }, env.JWT_SECRET);
+    tokens.set(id, token);
+  }
+  sql.exec(`
+    INSERT INTO teachers (id, user_id, name, updated_at, created_at) VALUES ('t1', 'teacher', 'Teacher One', '${time}', '${time}');
+    INSERT INTO students (id, user_id, roll_number, registration_number, name, year, semester, created_at)
+      VALUES ('stu', 'student', '12', 'RGN-12', 'Arun', 1, 1, '${time}');
+    INSERT INTO exams (id, name, max_marks, display_order) VALUES ('${exam}', '${examName}', 50, 99);
+    INSERT INTO subjects (id, name, year, semester, display_order, max_marks) VALUES
+      ('nursing', 'Nursing', 1, 1, 1, 50), ('health', 'Health', 1, 1, 2, 50), ('care', 'Care', 1, 1, 3, 50);
+    INSERT INTO marks (id, student_id, subject_id, exam_id, marks_obtained, is_absent, updated_by, updated_at) VALUES
+      ('m1', 'stu', 'nursing', '${exam}', 32, 0, 'admin', '${time}'),
+      ('m2', 'stu', 'health', '${exam}', NULL, 1, 'admin', '${time}');
+  `);
+
+  async function call(path, method = 'GET', data, actor = 'admin') {
+    const headers = { Authorization: `Bearer ${tokens.get(actor)}` };
+    if (data && !(data instanceof FormData)) headers['Content-Type'] = 'application/json';
+    const request = new Request(`https://marks-test.invalid${path}`, {
+      method, headers, body: data instanceof FormData ? data : JSON.stringify(data),
+    });
+    const handler = path.startsWith(logs) ? handleAdminRoutes : handleMarksRoutes;
+    const response = await handler(new URL(request.url).pathname, method, request, env);
+    assert.ok(response?.ok, `Expected a successful response for ${method} ${path}`);
+    return response.json();
+  }
+
+  async function upload(mode, scores, originals = [], actor = 'teacher') {
+    const update = mode === 'update';
+    const headers = ['Roll Number', 'Name', 'Nursing', 'Health', 'Care'];
+    if (update) headers.push(MARKS_STUDENT_ID, ...['nursing', 'health', 'care'].map(marksOriginalColumn));
+    const row = ['12', 'Arun', ...scores];
+    if (update) row.push('stu', ...originals);
+    const workbook = utils.book_new();
+    utils.book_append_sheet(workbook, utils.aoa_to_sheet([
+      [semesterTemplateTitle(1, update ? 'Marks Update' : 'Marks Upload', examName)],
+      headers, [SUBJECT_MAXIMUM_ROW, '', 50, 50, 50], row,
+    ]), 'Marks');
+    const form = new FormData();
+    form.append('file', new File([write(workbook, { type: 'buffer', bookType: 'xlsx' })], 'marks.xlsx'));
+    form.set('year', '1');
+    form.set('examId', exam);
+    form.set('mode', mode);
+    const preview = await call(`${marks}/bulk/preview`, 'POST', form, actor);
+    assert.deepEqual(preview.errors, []);
+    const result = await call(`${marks}/bulk/confirm`, 'POST', { previewId: preview.previewId }, actor);
+    return `${marks}/bulk/audit/${result.uploadLogId}`;
+  }
+
+  const edit = (subjectId, marksObtained) => call(marks, 'PATCH',
+    { examId: exam, edits: [{ studentId: 'stu', subjectId, marksObtained, isAbsent: false }] }, 'teacher');
+  const undo = (audit, actor) => call(`${audit}/undo`, 'POST', { confirm: true }, actor);
+  const read = (subject) => sql.prepare('SELECT marks_obtained AS score, is_absent AS absent FROM marks WHERE subject_id = ?').get(subject);
+  const mark = (subject) => {
+    const value = read(subject);
+    return value ? [value.score, value.absent] : null;
+  };
+  const setSetting = (key, value) => sql.prepare(
+    'INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run(key, value, time, 'admin');
+  return { sql, call, upload, edit, undo, mark, setSetting };
+}
+
+test('teacher upload is auditable and Admin Undo restores a score and AB while preserving unrelated marks', async (t) => {
+  const { call, upload, edit, undo, mark } = await fixture(t);
+  const audit = await upload('update', [38, 27, ''], [32, 'AB', '']);
+  const { changes } = await call(audit);
+  assert.deepEqual(changes.map((m) => [m.registrationNumber, m.subjectName, m.oldValue, m.oldAbsent, m.newValue]),
+    [['RGN-12', 'Nursing', 32, 0, 38], ['RGN-12', 'Health', null, 1, 27]]);
+  assert.equal((await call(`${logs}/uploads`))[0].marksUndoCount, 2);
+  assert.equal((await call(`${logs}/uploads`))[0].uploadedByName, 'Teacher One');
+  await edit('care', 45);
+  const result = await undo(audit);
+  assert.equal(result.restored, 2);
+  assert.deepEqual(mark('nursing'), [32, 0]);
+  assert.deepEqual(mark('health'), [null, 1]);
+  assert.deepEqual(mark('care'), [45, 0]);
+  assert.equal((await call(audit)).undoneAt, result.undoneAt);
+  assert.equal((await call(`${logs}/marks-changes?source=UNDO`)).length, 2);
+  assert.equal((await call(`${logs}/actions`))[0].action, 'MARKS_UPLOAD_UNDONE');
+  await assert.rejects(undo(audit), /already been undone/);
+});
+
+test('Super Admin can undo a new score to a missing row or an existing empty row', async (t) => {
+  const { sql, upload, undo, mark } = await fixture(t);
+  const fresh = await upload('add', ['', '', 41]);
+  assert.deepEqual(mark('care'), [41, 0]);
+  await undo(fresh, 'super');
+  assert.equal(mark('care'), null);
+
+  sql.exec(`INSERT INTO marks (id, student_id, subject_id, exam_id, marks_obtained, is_absent, updated_by, updated_at)
+    VALUES ('empty-care', 'stu', 'care', '${exam}', NULL, 0, 'admin', '${time}')`);
+  const existingEmpty = await upload('add', ['', '', 'AB']);
+  assert.deepEqual(mark('care'), [null, 1]);
+  await undo(existingEmpty, 'super');
+  assert.deepEqual(mark('care'), [null, 0]);
+  assert.equal(sql.prepare("SELECT id FROM marks WHERE subject_id = 'care'").get().id, 'empty-care');
+});
+
+test('a later edit blocks the whole upload even if the mark was edited back to the uploaded value', async (t) => {
+  const { sql, call, upload, edit, undo, mark } = await fixture(t);
+  const audit = await upload('update', [38, 27, ''], [32, 'AB', '']);
+  await edit('health', 26);
+  await assert.rejects(undo(audit), /Arun · Health: the mark changed/);
+  assert.deepEqual(mark('nursing'), [38, 0]);
+  await edit('health', 27);
+  // Simulate edits recorded within the same timestamp as the upload.
+  sql.exec(`UPDATE marks SET updated_at = (
+    SELECT changed_at FROM marks_change_log WHERE marks_id = 'm2' AND source = 'UPLOAD'
+  ) WHERE id = 'm2'`);
+  await assert.rejects(undo(audit), /Arun · Health: the mark changed/);
+  assert.deepEqual(mark('nursing'), [38, 0]);
+  assert.deepEqual(mark('health'), [27, 0]);
+  assert.equal((await call(audit)).undoneAt, null);
+});
+
+test('a reduced subject maximum blocks the full reversal and leaves no Undo audit', async (t) => {
+  const { call, upload, undo, mark } = await fixture(t);
+  const audit = await upload('update', [20, 27, ''], [32, 'AB', '']);
+  await call('/api/v1/curriculum/nursing', 'PATCH', { subject: 'Nursing', maxMarks: 25 });
+  await assert.rejects(undo(audit), /Arun · Nursing: the previous mark exceeds the current maximum/);
+  assert.deepEqual(mark('nursing'), [20, 0]);
+  assert.deepEqual(mark('health'), [27, 0]);
+  assert.deepEqual(await call(`${logs}/marks-changes?source=UNDO`), []);
+});
+
+test('Undo requires Admin permission and confirmation, honors disabled Marks, and rejects older uploads', async (t) => {
+  const { sql, call, upload, undo, mark, setSetting } = await fixture(t);
+  const audit = await upload('add', ['', '', 41]);
+  await assert.rejects(call(audit, 'GET', undefined, 'teacher'), { status: 403 });
+  await assert.rejects(undo(audit, 'teacher'), { status: 403 });
+  await assert.rejects(undo(audit, 'student'), { status: 403 });
+  await assert.rejects(call(`${audit}/undo`, 'POST', {}), { status: 400 });
+  setSetting('entitlement_marks_enabled', 'false');
+  await assert.rejects(call(audit), { status: 403 });
+  await assert.rejects(undo(audit), { status: 403 });
+  setSetting('entitlement_marks_enabled', 'true');
+  sql.exec(`INSERT INTO upload_logs (id, upload_type, uploaded_by, uploaded_at, file_name, rows_total, rows_added,
+    rows_updated, rows_failed, result_summary) VALUES ('legacy', 'MARKS', 'admin', '${time}', 'old.xlsx', 1, 1, 0, 0, '[]')`);
+  await assert.rejects(undo(`${marks}/bulk/audit/legacy`), { status: 404 });
+  assert.deepEqual(mark('care'), [41, 0]);
+});
+
+test('concurrent Undo attempts restore once and clearing marks history removes Undo eligibility', async (t) => {
+  const { call, upload, undo, mark } = await fixture(t);
+  const audit = await upload('add', ['', '', 41]);
+  const results = await Promise.allSettled([undo(audit), undo(audit, 'super')]);
+  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+  assert.equal(results.find((result) => result.status === 'rejected').reason.status, 409);
+  assert.equal(mark('care'), null);
+  const next = await upload('add', ['', '', 40]);
+  await call(`${logs}/clear`, 'POST', { scope: 'marks' });
+  await assert.rejects(undo(next), { status: 404 });
+  assert.deepEqual(mark('care'), [40, 0]);
+});
+
+test('a write failure rolls back the Undo claim and audit rows so the upload can be retried', async (t) => {
+  const { sql, call, upload, undo, mark } = await fixture(t);
+  const audit = await upload('update', [38, 27, ''], [32, 'AB', '']);
+  sql.exec(`CREATE TRIGGER fixture_undo_failure BEFORE INSERT ON admin_action_logs
+    WHEN NEW.action = 'MARKS_UPLOAD_UNDONE'
+    BEGIN SELECT RAISE(ABORT, 'fixture audit failure'); END`);
+  await assert.rejects(undo(audit), /fixture audit failure/);
+  assert.deepEqual(mark('nursing'), [38, 0]);
+  assert.deepEqual(mark('health'), [27, 0]);
+  assert.equal((await call(audit)).undoneAt, null);
+  assert.deepEqual(await call(`${logs}/marks-changes?source=UNDO`), []);
+  sql.exec('DROP TRIGGER fixture_undo_failure');
+  assert.equal((await undo(audit)).restored, 2);
+});
+
+test('clearing admin actions keeps only the latest clear record and is restricted to Super Admin', async (t) => {
+  const { sql, call } = await fixture(t);
+  sql.exec(`
+    INSERT INTO admin_action_logs (id, admin_id, action, target_name, created_at, details) VALUES
+      ('old-clear', 'super', 'LOGS_CLEARED', 'uploads logs', '2026-01-01', '{}'),
+      ('latest-clear', 'admin', 'LOGS_CLEARED', 'marks logs', '2026-01-02', '{}');
+  `);
+  const clear = (actor) => call(`${logs}/clear`, 'POST', { scope: 'actions' }, actor);
+  const actionIds = () => sql.prepare('SELECT id FROM admin_action_logs ORDER BY id').all().map(({ id }) => id);
+  await assert.rejects(clear('admin'), { status: 403 });
+  assert.deepEqual(actionIds(), ['latest-clear', 'old-clear']);
+  assert.equal((await clear('super')).deletedCount, 1);
+  assert.deepEqual(actionIds(), ['latest-clear']);
+
+  sql.exec(`INSERT INTO admin_action_logs (id, admin_id, action, created_at, details)
+    VALUES ('ordinary-action', 'admin', 'STUDENT_UPDATED', '2026-01-03', '{}')`);
+  assert.equal((await clear('super')).deletedCount, 2);
+  const [event] = await call(`${logs}/actions`);
+  assert.equal(event.action, 'LOGS_CLEARED');
+  assert.equal(event.targetName, 'actions logs');
+  assert.equal(event.adminName, 'Super Admin');
+  assert.deepEqual(actionIds(), [event.id]);
+  assert.equal((await clear('super')).deletedCount, 0);
+  assert.deepEqual(actionIds(), [event.id]);
+});

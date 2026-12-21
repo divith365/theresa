@@ -156,6 +156,23 @@ export interface UploadLog {
   rowsUpdated: number;
   rowsFailed: number;
   resultSummary: UploadRowError[];
+  marksUndoCount?: number | null;
+  marksUndoneAt?: string | null;
+}
+
+export interface MarksUploadAudit {
+  undoneAt: string | null;
+  changes: {
+    id: string;
+    studentName: string;
+    rollNumber: string | null;
+    registrationNumber: string | null;
+    subjectName: string;
+    oldValue: number | null;
+    newValue: number | null;
+    oldAbsent: number;
+    newAbsent: number;
+  }[];
 }
 
 export interface MarksChangeLog {
@@ -175,7 +192,7 @@ export interface MarksChangeLog {
   changedBy: string;
   changedByName: string;
   changedAt: string;
-  source: 'UPLOAD' | 'MANUAL';
+  source: 'UPLOAD' | 'MANUAL' | 'UNDO';
 }
 
 export type LoginResult =
