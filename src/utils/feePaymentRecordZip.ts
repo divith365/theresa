@@ -1,14 +1,9 @@
 import { Zip, ZipPassThrough, strToU8 } from 'fflate';
 import { FEE_ACCOUNT_LABELS } from '../../shared/feePassbook';
 import { api, ApiError } from '../api/client';
-import { formatDateDMY, getISTDateKey } from './date';
+import { getISTDateKey } from './date';
+import { createPaymentIndexExcel } from './feePassbookExcel';
 import { createOfficialFeeReceiptPdf } from './officialFeeReceipt';
-
-function csvCell(value: string | number | null | undefined) {
-  const text = value == null ? '' : String(value);
-  const safe = typeof value === 'string' && /^\s*[=+\-@]/.test(text) ? "'" + text : text;
-  return '"' + safe.replaceAll('"', '""') + '"';
-}
 
 const statusFolder = { RECEIVED: 'Approved', PENDING: 'Pending', REJECTED: 'Declined' };
 const proofExtensions: Record<string, string> = {
@@ -33,11 +28,7 @@ export async function createFeePaymentRecordZip(
     zip.add(file);
     file.push(data, true);
   };
-  const rows: (string | number | null | undefined)[][] = [[
-    'Payment date', 'Submitted', 'Status', 'Fee account', 'Amount submitted', 'Amount approved',
-    'Received date', 'Reviewed', 'Semester at submission', 'Official receipt no.',
-    'Student note', 'Admin note', 'Official receipt file', 'Original proof file',
-  ]];
+  const rows: (string | number | null)[][] = [];
   let missingProofs = 0;
   for (const [index, item] of items.entries()) {
     const folder = statusFolder[item.status];
@@ -67,17 +58,17 @@ export async function createFeePaymentRecordZip(
       ? [...new Set(item.hostelAllocations.map(({ component }) => FEE_ACCOUNT_LABELS[component]))].join(' + ')
       : item.account ? FEE_ACCOUNT_LABELS[item.account] : 'Hostel fee';
     rows.push([
-      formatDateDMY(item.recordDate), formatDateDMY(getISTDateKey(item.createdAt)), folder, account, item.paidAmount,
-      item.status === 'RECEIVED' ? item.receivedAmount : null, item.receivedDate ? formatDateDMY(item.receivedDate) : '',
-      item.reviewedAt ? formatDateDMY(getISTDateKey(item.reviewedAt)) : '', item.semesterAtSubmission, item.officialReceiptNumber,
+      item.recordDate, getISTDateKey(item.createdAt), folder, account, item.paidAmount,
+      item.status === 'RECEIVED' ? item.receivedAmount : null, item.receivedDate,
+      item.reviewedAt ? getISTDateKey(item.reviewedAt) : null, item.semesterAtSubmission, item.officialReceiptNumber ?? null,
       item.studentComment, item.adminComment, officialFile || (item.status === 'RECEIVED' ? 'Unavailable' : ''), proofFile || 'Missing from storage',
     ]);
     onProgress(index + 1, items.length);
   }
-  addFile('Payment-Index.csv', strToU8('\uFEFF' + rows.map((row) => row.map(csvCell).join(',')).join('\r\n')));
+  addFile('Payment-Index.xlsx', await createPaymentIndexExcel(student, rows));
   addFile('Read-Me.txt', strToU8([
     'Student Payment Record', student.name, `Reg No. ${student.registrationNumber ?? '—'} · Roll No. ${student.rollNumber}`,
-    'See Payment-Index.csv for dates, status, submitted and approved amounts, and notes.',
+    'See Payment-Index.xlsx for dates, status, submitted and approved amounts, and notes.',
     'Original proofs are student submissions. Official receipts are listed separately for approved payments.',
     'For current balances and all passbook transactions, use the Passbook PDF or Excel export.',
   ].join('\n')));

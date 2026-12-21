@@ -1,7 +1,7 @@
 import type { WorkBook, WorkSheet } from 'xlsx-js-style';
 import {
   FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, passbookBalance, passbookEntryLabel, formatPassbookPeriod, passbookRows, type FeeAccount,
-  type PassbookEntry, type PassbookOutstandingRow, type PassbookReportScope, type StudentPassbook,
+  type PassbookEntry, type PassbookOutstandingRow, type PassbookReportScope, type PassbookStudent, type StudentPassbook,
 } from '../../shared/feePassbook';
 import { SPREADSHEET_BANNER_ROWS } from '../../shared/spreadsheetBranding';
 import { createOfficialWorksheet } from './workbookStyle';
@@ -57,6 +57,37 @@ function applyTable(utils: typeof import('xlsx-js-style').utils, sheet: WorkShee
       }
     }
   }
+}
+
+export async function createPaymentIndexExcel(student: PassbookStudent, rows: Cell[][]): Promise<Uint8Array> {
+  const { utils, write } = await getXlsx();
+  const headers = [
+    'Payment date', 'Submitted', 'Status', 'Fee account', 'Amount submitted (INR)', 'Amount approved (INR)',
+    'Received date', 'Reviewed', 'Semester at submission', 'Official receipt no.',
+    'Student note', 'Admin note', 'Official receipt file', 'Original proof file',
+  ];
+  const dateColumns = [0, 1, 6, 7];
+  const sheet = createOfficialWorksheet(utils, [
+    ['Student Payment Record'],
+    [student.name, `Roll No. ${student.rollNumber}`, student.registrationNumber ? `Reg No. ${student.registrationNumber}` : ''],
+    headers,
+    ...rows.map((row) => row.map((value, index) => {
+      if (!dateColumns.includes(index) || typeof value !== 'string' || !value) return value;
+      const timestamp = Date.parse(`${value}T00:00:00Z`);
+      return Number.isFinite(timestamp) ? timestamp / 86_400_000 + 25_569 : value;
+    })),
+  ], 2);
+  sheet['!cols'] = [15, 15, 14, 27, 19, 19, 15, 15, 20, 19, 36, 36, 31, 33].map((wch) => ({ wch }));
+  applyTable(utils, sheet, 2, rows.length, [4, 5], headers.length);
+  for (let row = SPREADSHEET_BANNER_ROWS + 3; row < SPREADSHEET_BANNER_ROWS + 3 + rows.length; row++) {
+    for (const column of dateColumns) {
+      const cell = sheet[utils.encode_cell({ r: row, c: column })];
+      if (cell?.t === 'n') cell.z = 'dd-mm-yyyy';
+    }
+  }
+  const book = utils.book_new();
+  utils.book_append_sheet(book, sheet, 'Payments');
+  return new Uint8Array(write(book, { bookType: 'xlsx', type: 'array', compression: true }));
 }
 
 function amounts(totals: AccountTotals): number[] {

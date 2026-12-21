@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { utils } from 'xlsx-js-style';
+import { read, utils } from 'xlsx-js-style';
 import { parseFeeAmount } from '../shared/feeAmounts.ts';
 import { passbookBalance, passbookRows } from '../shared/feePassbook.ts';
 import { noDuePassbookStudents, outstandingPassbookRows, summarizePassbooks } from '../shared/passbookReport.ts';
-import { createPassbookReportWorkbook, createPassbookOutstandingWorkbook, createPassbookNoDuesWorkbook } from '../src/utils/feePassbookExcel.ts';
+import { createPassbookReportWorkbook, createPassbookOutstandingWorkbook, createPassbookNoDuesWorkbook, createPaymentIndexExcel } from '../src/utils/feePassbookExcel.ts';
 import { signSessionJwt } from '../worker/crypto.ts';
 import { handleAdminRoutes } from '../worker/routes/admin.ts';
 import { handleFeeRoutes } from '../worker/routes/fees.ts';
@@ -204,6 +204,24 @@ test('the payment record includes approved, pending, and declined submissions fo
   await assert.rejects(call(record, { actor: 'teacher' }), { status: 403 });
   await assert.rejects(call(record + '&from=2026-02-30&to=2026-11-13'), { status: 400 });
   await assert.rejects(call(record + '&from=2026-11-12'), { status: 400 });
+});
+
+test('payment record Excel keeps sortable dates, numeric amounts, and literal notes', async () => {
+  const bytes = await createPaymentIndexExcel({
+    id: 'student-alice', name: 'Alice', rollNumber: '001', registrationNumber: 'REG-1', semester: 1,
+  }, [[
+    '2026-11-12', '2026-11-12', 'Approved', 'College Fee', 4200.5, 4100, '2026-11-13', '2026-11-13',
+    1, 7, '=1+1', 'Verified', 'Approved/001-Receipt-7.pdf', 'Approved/001-Original-Proof.pdf',
+  ]]);
+  const sheet = read(bytes, { type: 'array', cellNF: true }).Sheets.Payments;
+  assert.equal(sheet['!autofilter'].ref, 'A5:N6');
+  assert.equal(sheet.A6.t, 'n');
+  assert.equal(sheet.A6.w, '12-11-2026');
+  assert.equal(sheet.E6.v, 4200.5);
+  assert.equal(sheet.K6.t, 's');
+  assert.equal(sheet.K6.v, '=1+1');
+  assert.equal(sheet.K6.f, undefined);
+  assert.equal(sheet.N6.v, 'Approved/001-Original-Proof.pdf');
 });
 
 test('fee audit logs record the actual posting count, reason, and transfer accounts once per operation', async (t) => {
