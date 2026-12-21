@@ -308,41 +308,75 @@ export async function handleFeeRoutes(
       rollNumber: row.roll_number, semester: row.student_semester, registrationNumber: row.registration_number, phone: row.phone })),
       200, { 'Cache-Control': 'no-store' });
   }
-  if (path === '/api/v1/admin/passbooks/receipt-history' && method === 'GET') {
+  const paymentHistory = path === '/api/v1/admin/passbooks/payment-history';
+  if ((paymentHistory || path === '/api/v1/admin/passbooks/receipt-history') && method === 'GET') {
     await requireFeeAccess(request, env, ['ADMIN']);
     const url = new URL(request.url);
-    const query = url.searchParams.get('q')?.trim().toLowerCase() ?? '';
+    const query = url.searchParams.get('q')?.trim().toLowerCase().slice(0, 100) ?? '';
+    const receiptQuery = query.replace(/^(?:receipt\s*#?\s*|#\s*)(?=\d)/, '');
     const semesterParam = url.searchParams.get('semester') ?? 'ALL';
     const semester = semesterParam === 'ALL' ? null : Number(semesterParam);
     const { activeSemesters } = await getAppModuleSettings(env.DB);
     if (semester !== null && (!Number.isInteger(semester) || !activeSemesters.includes(semester))) {
       throw new HttpError(400, 'Choose an enabled semester.');
     }
-    const { results } = await env.DB.prepare(
-      `SELECT ${FEE_RECEIPT_R_COLS}, r.semester_at_submission, s.semester AS student_semester, s.name AS student_name,
-          s.roll_number, s.registration_number, u.phone
-       FROM student_fee_receipts r
+    const status = paymentHistory ? url.searchParams.get('status') ?? 'ALL' : 'RECEIVED';
+    if (!['ALL', 'PENDING', 'RECEIVED', 'REJECTED'].includes(status)) throw new HttpError(400, 'Choose a valid payment status.');
+    const conditions: string[] = [];
+    const bindings: Array<string | number> = [];
+    if (status !== 'ALL') {
+      conditions.push('r.status = ?');
+      bindings.push(status);
+    }
+    if (!paymentHistory) {
+      conditions.push('r.official_number IS NOT NULL', 's.semester IN (SELECT value FROM json_each(?))');
+      bindings.push(JSON.stringify(activeSemesters));
+    }
+    if (semester !== null) {
+      conditions.push(`${paymentHistory ? 'COALESCE(r.semester_at_submission, s.semester)' : 's.semester'} = ?`);
+      bindings.push(semester);
+    }
+    if (query) {
+      conditions.push(`(lower(s.name) LIKE ? OR lower(s.roll_number) LIKE ?
+        OR lower(COALESCE(s.registration_number, '')) LIKE ? OR u.phone LIKE ? OR CAST(r.official_number AS TEXT) LIKE ?)`);
+      bindings.push(...Array<string>(4).fill(`%${query}%`), `%${receiptQuery}%`);
+    }
+    const from = `FROM student_fee_receipts r
        JOIN students s ON s.id = r.student_id
        JOIN users u ON u.id = r.user_id
-       WHERE r.status = 'RECEIVED' AND r.official_number IS NOT NULL
-         AND s.semester IN (SELECT value FROM json_each(?)) AND (? IS NULL OR s.semester = ?)
-         AND (? = '' OR lower(s.name) LIKE ? OR lower(s.roll_number) LIKE ?
-           OR lower(COALESCE(s.registration_number, '')) LIKE ? OR lower(u.phone) LIKE ?)
-       ORDER BY COALESCE(r.issued_at, r.reviewed_at, r.created_at) DESC, r.id DESC`
-    ).bind(JSON.stringify(activeSemesters), semester, semester, query,
-      `%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`)
-      .all<FeeReceiptDbRow & {
+       LEFT JOIN users reviewer ON reviewer.id = r.reviewed_by
+       ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}`;
+    const ordered = `SELECT ${FEE_RECEIPT_R_COLS}, r.semester_at_submission, s.semester AS student_semester, s.name AS student_name,
+        s.roll_number, s.registration_number, u.phone,
+        CASE WHEN reviewer.is_super_admin = 1 THEN 'Super Admin'
+          WHEN reviewer.user_type = 'ADMIN' THEN 'College Admin' END AS reviewer_name
+      ${from}
+      ORDER BY COALESCE(r.issued_at, r.reviewed_at, r.created_at) DESC, r.id DESC`;
+    type HistoryRow = FeeReceiptDbRow & {
         semester_at_submission: number | null;
         student_semester: number;
         student_name: string;
         roll_number: string;
         registration_number: string | null;
         phone: string;
-      }>();
-    return json(results.map((row) => ({ ...mapFeeReceipt(row), semester: row.student_semester,
+        reviewer_name: string | null;
+    };
+    const mapHistory = (row: HistoryRow) => ({ ...mapFeeReceipt(row), semester: row.student_semester,
       semesterAtSubmission: row.semester_at_submission,
       studentName: row.student_name, rollNumber: row.roll_number, registrationNumber: row.registration_number,
-      phone: row.phone })), 200, { 'Cache-Control': 'no-store' });
+      phone: row.phone, reviewedByName: row.reviewer_name });
+    if (!paymentHistory) {
+      const { results } = await env.DB.prepare(ordered).bind(...bindings).all<HistoryRow>();
+      return json(results.map(mapHistory), 200, { 'Cache-Control': 'no-store' });
+    }
+    const requestedPage = Number(url.searchParams.get('page') ?? 1);
+    const pageSize = 25;
+    const total = (await env.DB.prepare(`SELECT COUNT(*) AS total ${from}`).bind(...bindings).first<{ total: number }>())?.total ?? 0;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(totalPages, Math.max(1, Number.isSafeInteger(requestedPage) ? requestedPage : 1));
+    const { results } = await env.DB.prepare(`${ordered} LIMIT ? OFFSET ?`)
+      .bind(...bindings, pageSize, (page - 1) * pageSize).all<HistoryRow>();
+    return json({ items: results.map(mapHistory), total, page, pageSize, totalPages }, 200, { 'Cache-Control': 'no-store' });
   }
   if (path === '/api/v1/admin/passbooks/assign-payment' && method === 'POST') {
     const admin = await requireFeeAccess(request, env, ['ADMIN']);

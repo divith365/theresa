@@ -685,6 +685,16 @@ export interface StudentFeeReceipt {
   canRemoveSubmission?: boolean;
 }
 
+export interface PaymentHistoryItem extends StudentFeeReceipt {
+  studentName: string;
+  rollNumber: string;
+  semester: number;
+  registrationNumber: string | null;
+  phone: string;
+  semesterAtSubmission: number | null;
+  reviewedByName: string | null;
+}
+
 export interface StudentFeesResponse {
   student: PassbookStudent & {
     program: string;

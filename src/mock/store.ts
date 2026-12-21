@@ -4175,23 +4175,33 @@ export async function apiGetPassbookPayments(semester: number | 'ALL') {
   }).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
-export async function apiGetApprovedFeeReceipts(query: string, semester: number | 'ALL') {
+export async function apiGetFeePaymentHistory(query: string, semester: number | 'ALL', status: FeeReceiptStatus | 'ALL', requestedPage: number) {
   const { db } = requireMockFeeAccess('ADMIN');
   const term = query.trim().toLowerCase();
+  const receiptTerm = term.replace(/^(?:receipt\s*#?\s*|#\s*)(?=\d)/, '');
   const activeSemesters = loadMockModuleSettings().activeSemesters;
-  return loadMockFeeReceipts().flatMap((receipt) => {
-    if (receipt.status !== 'RECEIVED' || !receipt.officialReceiptNumber) return [];
+  if (semester !== 'ALL' && !activeSemesters.includes(semester)) throw new ApiError(400, 'Choose an enabled semester.');
+  const rows = loadMockFeeReceipts().flatMap((receipt) => {
+    if (status !== 'ALL' && receipt.status !== status) return [];
     const student = db.students.find((item) => item.id === receipt.studentId);
     const user = student && db.users.find((item) => item.id === student.userId);
-    if (!student || !user || !activeSemesters.includes(student.semester ?? 1) ||
-      (semester !== 'ALL' && (student.semester ?? 1) !== semester)) return [];
+    if (!student || !user || (semester !== 'ALL' && (receipt.semesterAtSubmission ?? student.semester ?? 1) !== semester)) return [];
+    const reviewer = db.users.find((item) => item.id === receipt.reviewedBy);
     const row = { ...receipt, studentName: student.name, rollNumber: student.rollNumber,
       registrationNumber: student.registrationNumber ?? null, phone: user.phone,
-      semester: student.semester ?? 1, semesterAtSubmission: receipt.semesterAtSubmission ?? student.semester ?? null };
+      semester: student.semester ?? 1, semesterAtSubmission: receipt.semesterAtSubmission ?? null,
+      reviewedByName: reviewer?.userType === 'ADMIN' ? 'College Admin' : null };
     if (term && ![row.studentName, row.rollNumber, row.registrationNumber ?? '', row.phone]
-      .some((value) => value.toLowerCase().includes(term))) return [];
+      .some((value) => value.toLowerCase().includes(term)) &&
+      !(row.officialReceiptNumber != null && String(row.officialReceiptNumber).includes(receiptTerm))) return [];
     return [row];
-  }).sort((a, b) => (b.issuedAt ?? b.reviewedAt ?? b.createdAt).localeCompare(a.issuedAt ?? a.reviewedAt ?? a.createdAt));
+  }).sort((a, b) => (b.issuedAt ?? b.reviewedAt ?? b.createdAt).localeCompare(a.issuedAt ?? a.reviewedAt ?? a.createdAt) ||
+    b.id.localeCompare(a.id));
+  const pageSize = 25;
+  const total = rows.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(totalPages, Math.max(1, requestedPage));
+  return { items: rows.slice((page - 1) * pageSize, page * pageSize), page, pageSize, total, totalPages };
 }
 
 export async function apiGetStudentPaymentRecord(studentId: string, range?: { from: string; to: string }) {

@@ -10,6 +10,7 @@ import { formatMonthYYYYMM, getISTDateKey } from '../../utils/date';
 import { isValidIndianPhone, normalizeIndianPhone } from '../../utils/phone';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
+import { MonthYearInput } from '../ui/MonthYearInput';
 import { ConfirmDialog, Modal } from '../ui/Modal';
 
 interface StudentFormModalProps {
@@ -245,8 +246,7 @@ export function StudentFormModal({
               Day Scholar
             </label>
             {hostelChanged && <>
-              <Input label="Effective from" type="month" required value={hostelMonth}
-                onChange={(event) => setHostelMonth(event.target.value)} />
+              <MonthYearInput label="Effective from" required value={hostelMonth} onChange={setHostelMonth} />
               {isEdit && <p className="text-xs text-slate-600">Previously posted charges stay in the passbook.</p>}
             </>}
           </div>}

@@ -1,3 +1,5 @@
+import { formatBillingMonth } from '../../shared/studentHostelStatus';
+
 const IST_FORMATTER = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata',
   day: '2-digit',
@@ -140,16 +142,8 @@ export function calculateLeaveDays(
   };
 }
 
-const UTC_MONTH_FORMATTER = new Intl.DateTimeFormat('en-IN', {
-  timeZone: 'UTC',
-  month: 'short',
-});
-
 export function formatMonthYYYYMM(month: string | null | undefined): string {
-  if (!month || !/^\d{4}-\d{2}$/.test(month)) return month || '—';
-  const dt = new Date(`${month}-01T00:00:00Z`);
-  if (Number.isNaN(dt.getTime())) return month;
-  return `${UTC_MONTH_FORMATTER.format(dt)}-${month.slice(0, 4)}`;
+  return month ? formatBillingMonth(month) : '—';
 }
 
 const INR_FORMATTER = new Intl.NumberFormat('en-IN', {

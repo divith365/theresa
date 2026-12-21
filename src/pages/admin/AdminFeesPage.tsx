@@ -4,22 +4,23 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
-import { BILLING_MONTHS, FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, formatPassbookPeriod, passbookBalance, type FeeAccount, type PassbookPosting, type PassbookPostingKind } from '../../../shared/feePassbook';
+import { FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, formatPassbookPeriod, passbookBalance, type FeeAccount, type PassbookPosting, type PassbookPostingKind } from '../../../shared/feePassbook';
 import { parseFeeAmount } from '../../../shared/feeAmounts';
-import { isBillingMonth } from '../../../shared/studentHostelStatus';
+import { formatBillingMonth, isBillingMonth, normalizeBillingPeriod } from '../../../shared/studentHostelStatus';
 import { amountInIndianWords } from '../../../shared/indianCurrencyWords';
 import { FeePassbook } from '../../components/fees/FeePassbook';
 import { FeeRefreshButton } from '../../components/fees/FeeRefreshButton';
 import { PassbookReports } from '../../components/fees/PassbookReports';
+import { PaymentHistory } from '../../components/fees/PaymentHistory';
 import { AppShell } from '../../components/layout/AppShell';
 import { Button } from '../../components/ui/Button';
 import { Input, Select } from '../../components/ui/Input';
+import { MonthYearInput } from '../../components/ui/MonthYearInput';
 import { Modal } from '../../components/ui/Modal';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useToast } from '../../context/ToastContext';
 import { formatDateDMY, formatINR, getISTDateKey } from '../../utils/date';
 import { matchesStudentSearch } from '../../utils/studentSearch';
-import { downloadOfficialFeeReceipt, downloadOfficialReceiptWithProof } from '../../utils/officialFeeReceipt';
 
 type Payment = Awaited<ReturnType<typeof api.getPassbookPayments>>[number];
 const entryTypeHelp: Record<PassbookPostingKind, string> = {
@@ -42,8 +43,6 @@ export function AdminFeesPage() {
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [paymentSearch, setPaymentSearch] = useState('');
   const [paymentSemester, setPaymentSemester] = useState<number | 'ALL'>('ALL');
-  const [historySearch, setHistorySearch] = useState('');
-  const [historyQuery, setHistoryQuery] = useState('');
   const [studentSemesterFilter, setStudentSemesterFilter] = useState<number | 'ALL' | 'CHOOSE'>('CHOOSE');
   const [postingSearch, setPostingSearch] = useState('');
   const [postingSemester, setPostingSemester] = useState<number | 'ALL' | 'CHOOSE'>('CHOOSE');
@@ -76,15 +75,12 @@ export function AdminFeesPage() {
     queryFn: () => api.getPassbookPayments(paymentSemester),
     enabled: tab === 'payments',
     refetchInterval: 10 * 1000, refetchOnWindowFocus: 'always' });
-  const receiptHistory = useQuery({ queryKey: ['fees', 'approved-receipt-history', historyQuery, studentSemesterFilter],
-    queryFn: () => api.getApprovedFeeReceipts(historyQuery, studentSemesterFilter === 'CHOOSE' ? 'ALL' : studentSemesterFilter),
-    enabled: tab === 'history' && studentSemesterFilter !== 'CHOOSE',
-    refetchInterval: 15 * 1000, refetchOnWindowFocus: 'always' });
   const showRoster = tab === 'post' || tab === 'passbook';
   const rosterSemester = tab === 'post' ? postingSemester : studentSemesterFilter;
   const hostelPosting = account !== 'COLLEGE' && (kind === 'BILL' || kind === 'CHARGE');
-  const periodIsMonth = kind === 'BILL' && isBillingMonth(period);
-  const eligibilityMonth = hostelPosting ? periodIsMonth ? period : hostelMonth : undefined;
+  const billingPeriod = account === 'ACCOMMODATION' ? normalizeBillingPeriod(period) : period;
+  const periodIsMonth = kind === 'BILL' && isBillingMonth(billingPeriod);
+  const eligibilityMonth = hostelPosting ? periodIsMonth ? billingPeriod : hostelMonth : undefined;
   const rosterMonth = tab === 'post' && isBillingMonth(eligibilityMonth) ? eligibilityMonth : undefined;
   const roster = useQuery({ queryKey: ['fees', 'passbook-roster', rosterSemester, rosterMonth],
     queryFn: () => api.getPassbookRoster(rosterSemester === 'CHOOSE' ? 'ALL' : rosterSemester, rosterMonth),
@@ -154,12 +150,6 @@ export function AdminFeesPage() {
   useEffect(() => {
     if (!reviewNoteTouched && defaultReviewNote) setReviewNote(defaultReviewNote);
   }, [defaultReviewNote, reviewNoteTouched]);
-  const [billingYear, billingMonth] = period.split('-');
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setHistoryQuery(historySearch.trim()), 250);
-    return () => window.clearTimeout(timer);
-  }, [historySearch]);
 
   useEffect(() => {
     if (modules.isSuccess && typeof studentSemesterFilter === 'number' && !enabledSemesters.includes(studentSemesterFilter)) {
@@ -196,7 +186,8 @@ export function AdminFeesPage() {
   function changeAccount(next: FeeAccount) {
     setAccount(next);
     if (next === targetAccount) setTargetAccount(FEE_ACCOUNTS.find((value) => value !== next)!);
-    setPeriod(next !== 'COLLEGE' ? today.slice(0, 7) : '');
+    const month = today.slice(0, 7);
+    setPeriod(next === 'ACCOMMODATION' ? formatBillingMonth(month) : next === 'FOOD' ? month : '');
   }
 
   function preparePosting(event: FormEvent) {
@@ -209,7 +200,7 @@ export function AdminFeesPage() {
     }
     setError('');
     setPosting({
-      operationId: crypto.randomUUID(), account, kind, amount, reason: reason.trim(), period,
+      operationId: crypto.randomUUID(), account, kind, amount, reason: reason.trim(), period: billingPeriod,
       ...(kind === 'TRANSFER' ? { targetAccount } : {}),
       semester: typeof postingSemester === 'number' ? postingSemester : undefined,
       studentIds: activeSelection,
@@ -282,7 +273,7 @@ export function AdminFeesPage() {
         fetching={payments.isFetching} onRefresh={() => void refreshPayments()} />}>
       <div className="space-y-4">
         <div className="flex flex-wrap gap-2">
-          {([['post', 'Post Charges or Credits'], ['payments', 'Review Payments'], ['history', 'Approved History'], ['passbook', 'Student Passbooks'], ['reports', 'Reports']] as const).map(([value, label]) =>
+          {([['post', 'Post Charges or Credits'], ['payments', 'Review Payments'], ['history', 'Payment History'], ['passbook', 'Student Passbooks'], ['reports', 'Reports']] as const).map(([value, label]) =>
             <Button key={value} size="sm" aria-pressed={tab === value} variant={tab === value ? 'primary' : 'outline'}
               onClick={() => setTab(value)}>{label}</Button>)}
         </div>
@@ -315,46 +306,7 @@ export function AdminFeesPage() {
             ))}
           </section>
         )}
-        {tab === 'history' && (
-          <section className="space-y-3">
-            <div className="grid grid-cols-2 gap-2 sm:gap-3">
-              <Input label="Find approved receipts" placeholder="Name, roll no., reg no., or phone"
-                value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} />
-              {renderStudentSemesterFilter()}
-            </div>
-            {studentSemesterFilter === 'CHOOSE' && <p className="text-sm text-slate-600">Choose an enabled semester to load approved receipts.</p>}
-            {receiptHistory.isPending && studentSemesterFilter !== 'CHOOSE' && <LoadingSkeleton />}
-            {receiptHistory.isError && <ErrorBanner message="Could not load approved receipt history." onRetry={() => void receiptHistory.refetch()} />}
-            {receiptHistory.isSuccess && !receiptHistory.data.length && <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
-              {historyQuery ? 'No approved receipts match this student search.' : 'No approved receipts yet.'}
-            </p>}
-            {receiptHistory.data?.map((item) => (
-              <article key={item.id} className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 text-sm">
-                    <p className="font-semibold">{item.studentName} · {item.rollNumber}</p>
-                    <p className="text-xs text-slate-600">{item.registrationNumber ? `Reg ${item.registrationNumber} · ` : ''}Sem {item.semesterAtSubmission ?? '—'}{item.phone ? ` · ${item.phone}` : ''}</p>
-                    <p className="mt-1 text-slate-700">Receipt #{item.officialReceiptNumber} · {FEE_ACCOUNT_LABELS[item.account ?? 'COLLEGE']} · {formatINR(item.receivedAmount ?? 0)}</p>
-                    <p className="text-xs text-slate-600">Received {formatDateDMY(item.receivedDate ?? item.issuedAt ?? item.createdAt)} · Issued {formatDateDMY(item.issuedAt ?? item.receivedDate ?? item.createdAt)}</p>
-                    {item.adminComment && <p className="mt-1 break-words text-xs text-slate-600">Admin note: {item.adminComment}</p>}
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" onClick={() => void downloadOfficialFeeReceipt(item.id)
-                    .catch((cause) => showToast(cause instanceof Error ? cause.message : 'Could not create receipt PDF.', 'error'))}>
-                    Official Receipt PDF
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => void downloadOfficialReceiptWithProof(item.id)
-                    .catch((cause) => showToast(cause instanceof Error ? cause.message : 'Could not create receipt with proof.', 'error'))}>
-                    Receipt + Verified Proof PDF
-                  </Button>
-                  <a className="inline-flex min-h-9 items-center rounded-lg px-3 text-sm font-medium text-teal-700 underline"
-                    href={item.receiptUrl} target="_blank" rel="noreferrer">View Original Proof</a>
-                </div>
-              </article>
-            ))}
-          </section>
-        )}
+        <PaymentHistory enabledSemesters={enabledSemesters} active={tab === 'history'} />
         {showRoster && roster.isError && <ErrorBanner message="Could not load the student list." onRetry={() => void roster.refetch()} />}
         {showRoster && roster.isPending && rosterSemester !== 'CHOOSE' && <LoadingSkeleton />}
         {tab === 'passbook' && <div className="grid grid-cols-2 gap-2 sm:gap-3">
@@ -428,26 +380,12 @@ export function AdminFeesPage() {
                   <option key={value} value={value}>{FEE_ACCOUNT_LABELS[value]}</option>)}
               </Select>}
               {kind === 'BILL' && (account === 'FOOD' ? (
-                <fieldset>
-                  <legend className="mb-1.5 text-sm font-medium text-slate-700">Billing month</legend>
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
-                    <Select aria-label="Billing month" required value={billingMonth}
-                      onChange={(event) => setPeriod(`${billingYear}-${event.target.value}`)}>
-                      {BILLING_MONTHS.map((label, index) => {
-                        const value = String(index + 1).padStart(2, '0');
-                        return <option key={value} value={value}>{label}</option>;
-                      })}
-                    </Select>
-                    <span aria-hidden="true">-</span>
-                    <Input aria-label="Billing year" type="text" inputMode="numeric" pattern="[0-9]{4}" maxLength={4}
-                      required value={billingYear} onChange={(event) => setPeriod(`${event.target.value}-${billingMonth}`)} />
-                  </div>
-                </fieldset>
-              ) : <Input label="Billing cycle" required maxLength={30} placeholder="2026-27"
-                value={period} onChange={(event) => setPeriod(event.target.value)} />)}
+                <MonthYearInput label="Billing month" required value={period} onChange={setPeriod} />
+              ) : <Input label="Billing cycle" required maxLength={30} placeholder={account === 'ACCOMMODATION' ? 'Dec-2026 or 2026-27' : '2026-27'}
+                value={period} onChange={(event) => setPeriod(event.target.value)}
+                onBlur={() => { if (account === 'ACCOMMODATION') setPeriod(formatBillingMonth(billingPeriod)); }} />)}
               {hostelPosting && !periodIsMonth && (kind === 'BILL' && account !== 'FOOD' || kind === 'CHARGE' && activeSelection.length > 1) && (
-                <Input label="Hostel eligibility month" type="month" value={hostelMonth} required
-                  onChange={(event) => setHostelMonth(event.target.value)} />
+                <MonthYearInput label="Hostel eligibility month" required value={hostelMonth} onChange={setHostelMonth} />
               )}
               <Input label="Amount per student (₹)" value={amount} type="number" min="0.01" max="100000000" step="0.01" required
                 hint={amountInIndianWords(amount) || undefined}

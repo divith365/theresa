@@ -1,3 +1,5 @@
+import { formatBillingMonth } from './studentHostelStatus';
+
 export const FEE_ACCOUNTS = ['COLLEGE', 'ACCOMMODATION', 'FOOD'] as const;
 export type FeeAccount = typeof FEE_ACCOUNTS[number];
 export const FEE_ACCOUNT_LABELS: Record<FeeAccount, string> = {
@@ -56,12 +58,9 @@ export interface PassbookOutstandingRow {
 
 export type PassbookReportScope = number | 'ALL';
 
-export const BILLING_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-
 export function formatPassbookPeriod(account: FeeAccount, period: string | null | undefined) {
   if (account === 'COLLEGE' || !period) return period;
-  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(period);
-  return match ? `${BILLING_MONTHS[Number(match[2]) - 1]} - ${match[1]}` : period;
+  return formatBillingMonth(period);
 }
 
 export interface PassbookPosting {

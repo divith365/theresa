@@ -42,6 +42,7 @@ import type {
   NoticeReadsResponse,
   NoticeRecord,
   PaginatedResult,
+  PaymentHistoryItem,
   RoleLabel,
   StudentActivityLog,
   StudentBulkPreview,
@@ -1292,13 +1293,10 @@ export const api = {
           `/api/v1/admin/passbooks/payment-record?${params}`);
   },
 
-  getApprovedFeeReceipts: (query: string, semester: number | 'ALL'): Promise<Array<StudentFeeReceipt & {
-    studentName: string; rollNumber: string; semester: number; registrationNumber: string | null; phone: string;
-    semesterAtSubmission: number | null;
-  }>> => {
-    const params = new URLSearchParams({ q: query, semester: String(semester) });
-    return USE_MOCK ? runMock(() => mock.apiGetApprovedFeeReceipts(query, semester))
-      : http(`/api/v1/admin/passbooks/receipt-history?${params}`);
+  getFeePaymentHistory: (query: string, semester: number | 'ALL', status: FeeReceiptStatus | 'ALL', page: number) => {
+    const params = new URLSearchParams({ q: query, semester: String(semester), status, page: String(page) });
+    return USE_MOCK ? runMock(() => mock.apiGetFeePaymentHistory(query, semester, status, page))
+      : http<PaginatedResult<PaymentHistoryItem>>(`/api/v1/admin/passbooks/payment-history?${params}`);
   },
 
   getFeeReceiptProof: (id: string): Promise<Blob> => USE_MOCK

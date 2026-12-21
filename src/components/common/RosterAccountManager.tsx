@@ -9,7 +9,8 @@ import type { RosterAccount, RosterAccountAction, RosterSecurityAction, RosterUs
 import { getISTDateKey } from '../../utils/date';
 import { refreshRosterSecurity, rosterSecurity } from '../../utils/rosterSecurity';
 import { Button } from '../ui/Button';
-import { Input, Select } from '../ui/Input';
+import { Select } from '../ui/Input';
+import { MonthYearInput } from '../ui/MonthYearInput';
 import { Modal } from '../ui/Modal';
 import { Pagination } from '../ui/States';
 
@@ -242,8 +243,7 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                   <option value="DAY_SCHOLAR">Day Scholar</option>
                   <option value="HOSTEL">Hostel Student</option>
                 </Select>
-                <Input label="Effective from" type="month" disabled={busy} value={hostelMonth}
-                  onChange={(event) => setHostelMonth(event.target.value)} />
+                <MonthYearInput label="Effective from" disabled={busy} value={hostelMonth} onChange={setHostelMonth} />
               </div>
             )}
             {action === 'MOVE_SEMESTER' && (

@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { read, utils } from 'xlsx-js-style';
 import { parseFeeAmount } from '../shared/feeAmounts.ts';
-import { passbookBalance, passbookRows } from '../shared/feePassbook.ts';
+import { formatPassbookPeriod, passbookBalance, passbookRows } from '../shared/feePassbook.ts';
+import { normalizeBillingPeriod } from '../shared/studentHostelStatus.ts';
 import { noDuePassbookStudents, outstandingPassbookRows, summarizePassbooks } from '../shared/passbookReport.ts';
 import { createPassbookReportWorkbook, createPassbookOutstandingWorkbook, createPassbookNoDuesWorkbook, createPaymentIndexExcel } from '../src/utils/feePassbookExcel.ts';
 import { signSessionJwt } from '../worker/crypto.ts';
@@ -163,6 +164,14 @@ test('monthly food bills are independent and duplicate billing periods are skipp
   assert.deepEqual(entries.map(({ period }) => period).sort(), ['2026-11', '2026-12']);
 });
 
+test('monthly hostel periods display as short dates and convert back to their stored billing month', () => {
+  assert.equal(formatPassbookPeriod('FOOD', '2026-12'), 'Dec-2026');
+  assert.equal(formatPassbookPeriod('ACCOMMODATION', '2027-01'), 'Jan-2027');
+  assert.equal(formatPassbookPeriod('ACCOMMODATION', '2026-27'), '2026-27');
+  assert.equal(normalizeBillingPeriod('dec-2026'), '2026-12');
+  assert.equal(normalizeBillingPeriod('2026-27'), '2026-27');
+});
+
 test('hostel bills use the status effective in the billed month and keep earlier charges', async (t) => {
   const { call, post, passbook } = await fixture(t);
   const roster = '/api/v1/admin/roster-accounts';
@@ -263,6 +272,49 @@ test('the payment record includes approved, pending, and declined submissions fo
   await assert.rejects(call(record, { actor: 'teacher' }), { status: 403 });
   await assert.rejects(call(record + '&from=2026-02-30&to=2026-11-13'), { status: 400 });
   await assert.rejects(call(record + '&from=2026-11-12'), { status: 400 });
+});
+
+test('payment history filters statuses, preserves submission semesters, and searches receipt numbers', async (t) => {
+  const { sql, call, submit, review, setSetting } = await fixture(t);
+  const history = `${PASSBOOKS}/payment-history`;
+  const approved = await review(await submit('alice'));
+  const pending = await submit('bala');
+  const declined = await review(await submit('alice'), { status: 'REJECTED', adminComment: 'Proof does not match' });
+  sql.exec("UPDATE students SET semester = 2 WHERE id = 'student-alice'");
+  const rows = await call(history, { actor: 'superadmin' });
+  assert.equal(rows.total, 3);
+  assert.deepEqual(new Set(rows.items.map(({ status }) => status)), new Set(['RECEIVED', 'PENDING', 'REJECTED']));
+  const rejected = (await call(history + '?status=REJECTED')).items[0];
+  assert.equal(rejected.id, declined.id);
+  assert.equal(rejected.adminComment, 'Proof does not match');
+  assert.equal(rejected.reviewedByName, 'College Admin');
+  assert.ok(rejected.receiptUrl);
+  assert.deepEqual((await call(history + '?status=PENDING')).items.map(({ id }) => id), [pending.id]);
+  const found = await call(history + '?semester=1&status=RECEIVED&q=' + encodeURIComponent(`Receipt #${approved.officialReceiptNumber}`));
+  assert.deepEqual(found.items.map(({ id }) => id), [approved.id]);
+  assert.equal(found.items[0].semesterAtSubmission, 1);
+  assert.equal(found.items[0].semester, 2);
+  assert.equal((await call(history + '?semester=2')).total, 0);
+  setSetting('active_semesters', '[2]');
+  assert.equal((await call(history + '?semester=ALL')).total, 3);
+  await assert.rejects(call(history + '?semester=1'), { status: 400 });
+  await assert.rejects(call(history + '?status=INVALID'), { status: 400 });
+  await assert.rejects(call(history, { actor: 'teacher' }), { status: 403 });
+  await assert.rejects(call(history, { actor: 'alice' }), { status: 403 });
+});
+
+test('payment history uses bounded pages and keeps the legacy approved endpoint compatible', async (t) => {
+  const { call, submit, review } = await fixture(t);
+  const approved = await review(await submit('alice'));
+  for (let index = 0; index < 26; index++) await submit('alice');
+  const history = `${PASSBOOKS}/payment-history`;
+  const [first, second] = await Promise.all([call(history), call(history + '?page=999')]);
+  assert.equal(first.total, 27);
+  assert.equal(first.items.length, 25);
+  assert.equal(second.page, 2);
+  assert.equal(second.items.length, 2);
+  assert.equal(new Set([...first.items, ...second.items].map(({ id }) => id)).size, 27);
+  assert.deepEqual((await call(`${PASSBOOKS}/receipt-history`)).map(({ id }) => id), [approved.id]);
 });
 
 test('payment record Excel keeps sortable dates, numeric amounts, and literal notes', async () => {
