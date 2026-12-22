@@ -202,7 +202,7 @@ export function TeachersPage() {
                     <th scope="col" aria-sort={rosterSortDirection(sort, 'status')} className="px-4 py-3">
                       <RosterSortButton field="status" label="Status" sort={sort} onSort={toggleSort} />
                     </th>
-                    <th className="px-4 py-3 text-right">Actions</th>
+                    <th scope="col" className="w-px px-4 py-3"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -238,11 +238,11 @@ export function TeachersPage() {
                         <StatusBadge status={t.status} compact />
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <Button variant="outline" size="sm" aria-label={`Edit ${t.name}`} onClick={(event) => {
+                        <Button variant="outline" size="sm" className="!w-9 !px-0" aria-label={`Edit ${t.name}`} title={`Edit ${t.name}`} onClick={(event) => {
                           event.stopPropagation();
                           setEditingTeacher(t);
                         }}>
-                          Edit
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
                         </Button>
                       </td>
                     </tr>

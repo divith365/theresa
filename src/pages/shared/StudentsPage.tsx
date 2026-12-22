@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { StudentSort, StudentSortField } from '../../../shared/rosterSort';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, GraduationCap, Plus, Search, UserCog } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
@@ -289,17 +289,16 @@ export function StudentsPage() {
                     </th>
                     <th className="px-4 py-3">Student Phone</th>
                     <th className="px-4 py-3">Parent Phone</th>
-                    {showFeeSummaries && <th className="px-4 py-3">College Fee</th>}
+                    {showFeeSummaries && <th scope="col" className="whitespace-nowrap px-3 py-3">College Fee</th>}
                     {showFeeSummaries && (
-                      <th scope="col" className="whitespace-nowrap px-4 py-3">
+                      <th scope="col" className="whitespace-nowrap px-3 py-3">
                         Hostel Fees
                         <span className="block text-[11px] font-normal normal-case tracking-normal">Received / Pending</span>
                       </th>
                     )}
-                    <th scope="col" aria-sort={rosterSortDirection(sort, 'status')} className="px-4 py-3">
+                    <th scope="col" aria-sort={rosterSortDirection(sort, 'status')} className="w-px py-3 pl-2 pr-4 text-right">
                       <RosterSortButton field="status" label="Status" sort={sort} onSort={toggleSort} />
                     </th>
-                    <th className="px-4 py-3 text-right">Details</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -313,7 +312,10 @@ export function StudentsPage() {
                         {s.rollNumber}
                       </td>
                       <td className="px-4 py-3">
-                        <p className="font-semibold text-slate-900">{s.name}</p>
+                        <Link to={`/students/${s.id}`} onClick={(event) => event.stopPropagation()}
+                          className="font-semibold text-slate-900 hover:underline">
+                          {s.name}
+                        </Link>
                       </td>
                       <td className="px-4 py-3 tabular-nums">{s.registrationNumber ?? '–'}</td>
                       <td className="px-4 py-3 tabular-nums text-slate-700">
@@ -323,7 +325,7 @@ export function StudentsPage() {
                         {s.parentPhone ? formatPhoneDisplay(s.parentPhone) : '—'}
                       </td>
                       {showFeeSummaries && (
-                        <td className="px-4 py-3 text-xs tabular-nums">
+                        <td className="whitespace-nowrap px-3 py-3 text-xs tabular-nums">
                           {s.feeSummary ? (
                             <div className="space-y-0.5 font-semibold">
                               <p className="text-emerald-700">
@@ -348,15 +350,12 @@ export function StudentsPage() {
                         </td>
                       )}
                       {showFeeSummaries && (
-                        <td className="px-4 py-3">
+                        <td className="whitespace-nowrap px-3 py-3">
                           <HostelFeeLines accounts={s.feeSummary?.hostelAccounts} />
                         </td>
                       )}
-                      <td className="px-4 py-3">
+                      <td className="py-3 pl-2 pr-4 text-right">
                         <StatusBadge status={s.status} compact />
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <ChevronRight className="ml-auto h-4 w-4 text-slate-400" />
                       </td>
                     </tr>
                   ))}
