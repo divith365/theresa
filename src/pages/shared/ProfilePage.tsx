@@ -243,11 +243,18 @@ export function ProfilePage() {
 
                 <Input label="Designation" value={designation} maxLength={TEACHER_DESIGNATION_MAX_LENGTH}
                   placeholder="e.g. Assistant Professor" onChange={(e) => setDesignation(e.target.value)} />
+                <Input
+                  label="Qualification"
+                  maxLength={160}
+                  value={qualification}
+                  onChange={(e) => setQualification(e.target.value)}
+                  placeholder="e.g. M.Sc. Nursing (Medical-Surgical)"
+                />
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <Input label="Date of Joining" value={joiningDate} placeholder="DD-MM-YYYY" maxLength={10}
-                    onChange={(e) => setJoiningDate(e.target.value)} />
                   <Input label="Birthday (DOB)" value={birthday} hint="DD-MM or DD-MM-YYYY" maxLength={10}
                     onChange={(e) => setBirthday(e.target.value)} />
+                  <Input label="Date of Joining" value={joiningDate} placeholder="DD-MM-YYYY" maxLength={10}
+                    onChange={(e) => setJoiningDate(e.target.value)} />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -268,14 +275,6 @@ export function ProfilePage() {
                     placeholder="10-digit number"
                   />
                 </div>
-
-                <Input
-                  label="Qualification"
-                  maxLength={160}
-                  value={qualification}
-                  onChange={(e) => setQualification(e.target.value)}
-                  placeholder="e.g. M.Sc. Nursing (Medical-Surgical)"
-                />
 
                 <Input
                   label="Email Address"
