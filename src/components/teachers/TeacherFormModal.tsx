@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
+import { TEACHER_DESIGNATION_MAX_LENGTH } from '../../../shared/teacherEmployment';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
@@ -25,6 +26,8 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [qualification, setQualification] = useState('');
+  const [designation, setDesignation] = useState('');
+  const [joiningDate, setJoiningDate] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
   const [roleLabelId, setRoleLabelId] = useState<string>('');
   const [addingRole, setAddingRole] = useState(false);
@@ -47,6 +50,8 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
       setPhone(teacher?.phone ?? '');
       setEmail(teacher?.email ?? '');
       setQualification(teacher?.qualification ?? '');
+      setDesignation(teacher?.designation ?? '');
+      setJoiningDate(teacher?.joiningDate ?? '');
       setEmergencyContact(teacher?.emergencyContact ?? '');
       setRoleLabelId(teacher?.roleLabelId ?? '');
       setAddingRole(false);
@@ -75,6 +80,8 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
     setSubmitting(true);
     setError('');
     try {
+      const nextDesignation = designation.trim() || null;
+      const nextJoiningDate = joiningDate || null;
       if (isEdit && teacher) {
         const nextQualification = qualification.trim();
         const nextEmergencyContact = normalizeIndianPhone(emergencyContact) || null;
@@ -84,6 +91,8 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
           roleLabelId: rolesEnabled ? roleLabelId || null : undefined,
           email: email.trim() !== (teacher.email ?? '').trim() ? email.trim() || null : undefined,
           qualification: nextQualification !== (teacher.qualification ?? '').trim() ? nextQualification : undefined,
+          designation: nextDesignation !== (teacher.designation ?? null) ? nextDesignation : undefined,
+          joiningDate: nextJoiningDate !== (teacher.joiningDate ?? null) ? nextJoiningDate : undefined,
           emergencyContact: nextEmergencyContact !== (teacher.emergencyContact ?? null) ? nextEmergencyContact : undefined,
         });
         showToast('Teacher details updated.');
@@ -95,6 +104,8 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
           roleLabelId: rolesEnabled ? roleLabelId || null : undefined,
           email: email.trim() || null,
           qualification: qualification.trim(),
+          designation: nextDesignation,
+          joiningDate: nextJoiningDate,
           emergencyContact: emergencyContact.trim() ? normalizeIndianPhone(emergencyContact) : null,
         });
         showToast('Teacher created in Pending PIN state.');
@@ -196,6 +207,22 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
             placeholder="e.g. M.Sc. Nursing"
             maxLength={160}
           />
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Input
+              label="Designation (optional)"
+              value={designation}
+              onChange={(e) => setDesignation(e.target.value)}
+              placeholder="e.g. Assistant Professor"
+              maxLength={TEACHER_DESIGNATION_MAX_LENGTH}
+            />
+            <Input
+              label="Date of Joining (optional)"
+              type="date"
+              value={joiningDate}
+              onChange={(e) => setJoiningDate(e.target.value)}
+            />
+          </div>
 
           {rolesEnabled && <div className="space-y-2">
             <div className="flex items-end gap-2">

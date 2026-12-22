@@ -71,6 +71,7 @@ import { isValidIndianPhone, normalizeIndianPhone } from '../utils/phone';
 import { parseSpreadsheetFile } from '../utils/excel';
 import { calculateLeaveDays, getISTDateKey } from '../utils/date';
 import { parseFeeAmount } from '../../shared/feeAmounts';
+import { parseTeacherEmployment, type TeacherEmploymentPatch } from '../../shared/teacherEmployment';
 import {
   DEFAULT_RECEIPT_START, MAX_RECEIPT_NUMBER,
   parseHostelAllocations, parseReceiptNumber,
@@ -925,7 +926,7 @@ export async function apiGetTeacherById(teacherId: string): Promise<TeacherProfi
   return teacher;
 }
 
-export async function apiCreateTeacher(input: {
+export async function apiCreateTeacher(input: TeacherEmploymentPatch & {
   name: string;
   phone: string;
   roleLabelId?: string | null;
@@ -934,6 +935,8 @@ export async function apiCreateTeacher(input: {
   email?: string | null;
 }): Promise<TeacherProfile> {
   const { db, user: admin } = requireSession(['ADMIN']);
+  const employment = parseTeacherEmployment(input);
+  if (employment.error) throw new ApiError(400, employment.error);
   const name = input.name.trim();
   const phone = normalizeIndianPhone(input.phone);
 
@@ -984,6 +987,8 @@ export async function apiCreateTeacher(input: {
     roleLabelName: role?.name ?? null,
     photoUrl: null,
     qualification: qualification || null,
+    designation: employment.designation ?? null,
+    joiningDate: employment.joiningDate ?? null,
     emergencyContact,
     email,
     updatedAt: now,
@@ -999,11 +1004,13 @@ export async function apiCreateTeacher(input: {
 
 export async function apiUpdateTeacher(
   teacherId: string,
-  input: { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null; email?: string | null }
+  input: TeacherEmploymentPatch & { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null; email?: string | null }
 ): Promise<TeacherProfile> {
   const { db, user: admin } = requireSession(['ADMIN']);
   const teacher = db.teachers.find((t) => t.id === teacherId && t.isActive);
   if (!teacher) throw new ApiError(404, 'Teacher not found.');
+  const employment = parseTeacherEmployment(input);
+  if (employment.error) throw new ApiError(400, employment.error);
   const user = db.users.find((u) => u.id === teacher.userId);
   if (!user) throw new ApiError(404, 'Associated user record not found.');
   const previousRoleId = teacher.roleLabelId;
@@ -1048,6 +1055,8 @@ export async function apiUpdateTeacher(
     if (qualification.length > 160) throw new ApiError(400, 'Qualification must be 160 characters or fewer.');
     teacher.qualification = qualification || null;
   }
+  if (employment.designation !== undefined) teacher.designation = employment.designation;
+  if (employment.joiningDate !== undefined) teacher.joiningDate = employment.joiningDate;
   if (input.emergencyContact !== undefined) {
     const raw = (input.emergencyContact ?? '').trim();
     const emergencyContact = raw ? normalizeIndianPhone(raw) : null;
@@ -1192,6 +1201,8 @@ export async function apiConfirmTeachersBulk(previewId: string): Promise<BulkCon
       roleLabelName: null,
       photoUrl: null,
       qualification: null,
+      designation: null,
+      joiningDate: null,
       emergencyContact: null,
       email: null,
       updatedAt: now,

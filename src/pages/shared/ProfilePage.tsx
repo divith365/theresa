@@ -15,6 +15,7 @@ import { Input } from '../../components/ui/Input';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { processProfilePhoto } from '../../utils/image';
 import { formatPhoneDisplay } from '../../utils/phone';
+import { formatDateDMY } from '../../utils/date';
 
 export function ProfilePage() {
   const { session, logout } = useAuth();
@@ -214,6 +215,17 @@ export function ProfilePage() {
                     </div>
                   </div>
                 </div>
+
+                <dl className="grid grid-cols-2 gap-2.5 text-sm">
+                  <div className="min-w-0">
+                    <dt className="text-xs font-medium text-slate-500">Designation</dt>
+                    <dd className="break-words text-slate-900">{teacherQuery.data.designation || '—'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-medium text-slate-500">Date of Joining</dt>
+                    <dd className="text-slate-900 tabular-nums">{formatDateDMY(teacherQuery.data.joiningDate)}</dd>
+                  </div>
+                </dl>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <Input

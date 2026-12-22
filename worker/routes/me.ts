@@ -40,7 +40,7 @@ export async function handleMeRoutes(
     const row = await env.DB.prepare(
       `SELECT t.id, t.user_id, t.name, u.phone, u.status, u.failed_attempts, u.is_active,
               t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification, t.emergency_contact,
-              t.email, t.updated_at, t.created_at
+              t.email, t.designation, t.joining_date, t.updated_at, t.created_at
        FROM teachers t
        JOIN users u ON u.id = t.user_id
        LEFT JOIN role_labels r ON r.id = t.role_label_id
@@ -59,6 +59,8 @@ export async function handleMeRoutes(
         role_label_name: string | null;
         photo_url: string | null;
         qualification: string | null;
+        designation: string | null;
+        joining_date: string | null;
         emergency_contact: string | null;
         email: string | null;
         updated_at: string;
@@ -79,6 +81,8 @@ export async function handleMeRoutes(
       roleLabelName: row.role_label_name,
       photoUrl: row.photo_url,
       qualification: row.qualification,
+      designation: row.designation,
+      joiningDate: row.joining_date,
       emergencyContact: row.emergency_contact,
       email: row.email,
       updatedAt: row.updated_at,

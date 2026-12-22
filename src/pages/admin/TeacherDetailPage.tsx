@@ -12,7 +12,7 @@ import { Badge, StatusBadge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/Modal';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
-import { formatIST } from '../../utils/date';
+import { formatDateDMY, formatIST } from '../../utils/date';
 import { formatPhoneDisplay } from '../../utils/phone';
 
 export function TeacherDetailPage() {
@@ -127,6 +127,14 @@ export function TeacherDetailPage() {
                   </p>
                 )}
                 <dl className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-2 text-xs sm:gap-4 sm:text-sm">
+                  <div>
+                    <dt className="text-xs font-medium text-slate-500">Designation</dt>
+                    <dd className="mt-0.5 break-words font-medium text-slate-900">{teacher.designation || '—'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-medium text-slate-500">Date of Joining</dt>
+                    <dd className="mt-0.5 font-medium text-slate-900 tabular-nums">{formatDateDMY(teacher.joiningDate)}</dd>
+                  </div>
                   <div>
                     <dt className="text-xs font-medium text-slate-500">Qualification</dt>
                     <dd className="mt-0.5 break-words font-medium text-slate-900">

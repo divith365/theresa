@@ -1,3 +1,4 @@
+import { parseTeacherEmployment, type TeacherEmploymentPatch } from '../../shared/teacherEmployment';
 import { hashPin } from '../crypto';
 import { handleTeacherBulkUpdate } from './teacherBulkUpdate';
 import { parseUploadedSpreadsheet } from '../excel';
@@ -14,6 +15,15 @@ import {
 } from '../helpers';
 import { assertTeacherRoleLabelsEnabled, getAppModuleSettings } from '../settings';
 import { type AccountStatus, type Env, HttpError, uid, type UserType } from '../types';
+
+type TeacherUpdate = TeacherEmploymentPatch & {
+  name?: string;
+  phone?: string;
+  roleLabelId?: string | null;
+  qualification?: string;
+  emergencyContact?: string | null;
+  email?: string | null;
+};
 
 export async function handleAdminRoutes(
   path: string,
@@ -389,7 +399,7 @@ export async function handleAdminRoutes(
 
     const listSql = `SELECT t.id, t.user_id, t.name, u.phone, u.status, u.failed_attempts, u.is_active,
               t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification, t.emergency_contact,
-              t.email, t.updated_at, t.created_at
+              t.email, t.designation, t.joining_date, t.updated_at, t.created_at
        FROM teachers t
        JOIN users u ON u.id = t.user_id
        LEFT JOIN role_labels r ON r.id = t.role_label_id
@@ -423,14 +433,10 @@ export async function handleAdminRoutes(
 
   if (path === '/api/v1/teachers' && method === 'POST') {
     const admin = await requireAuth(request, env, ['ADMIN']);
-    const body = await readJson<{
-      name?: string;
-      phone?: string;
-      roleLabelId?: string | null;
-      qualification?: string;
-      emergencyContact?: string | null;
-      email?: string | null;
-    }>(request);
+    const body = await readJson<TeacherUpdate>(request);
+    const employment = parseTeacherEmployment(body);
+    if (employment.error) throw new HttpError(400, employment.error);
+    const { designation = null, joiningDate = null } = employment;
     const name = (body.name ?? '').trim();
     const rawPhone = body.phone ?? '';
     const phone = normalizeIndianPhone(rawPhone);
@@ -472,8 +478,9 @@ export async function handleAdminRoutes(
         "INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by) VALUES (?, ?, 'TEACHER', NULL, 'PENDING_PIN', 0, 1, ?, ?)"
       ).bind(userId, phone, now, admin.id),
       env.DB.prepare(
-        'INSERT INTO teachers (id, user_id, name, role_label_id, qualification, emergency_contact, email, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      ).bind(teacherId, userId, name, role?.id ?? null, qualification || null, emergencyContact, email, now, now),
+        `INSERT INTO teachers (id, user_id, name, role_label_id, qualification, emergency_contact,
+          email, designation, joining_date, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(teacherId, userId, name, role?.id ?? null, qualification || null, emergencyContact, email, designation, joiningDate, now, now),
     ]);
 
     await recordAdminAction(env.DB, admin.id, 'TEACHER_CREATED', userId, name, {
@@ -494,6 +501,8 @@ export async function handleAdminRoutes(
         roleLabelName: role?.name ?? null,
         photoUrl: null,
         qualification: qualification || null,
+        designation,
+        joiningDate,
         emergencyContact,
         email,
         updatedAt: now,
@@ -671,14 +680,7 @@ export async function handleAdminRoutes(
   if (tchMatch && method === 'PATCH') {
     const admin = await requireAuth(request, env, ['ADMIN']);
     const teacherId = decodeURIComponent(tchMatch[1]);
-    const body = await readJson<{
-      name?: string;
-      phone?: string;
-      roleLabelId?: string | null;
-      qualification?: string;
-      emergencyContact?: string | null;
-      email?: string | null;
-    }>(request);
+    const body = await readJson<TeacherUpdate>(request);
     return updateTeacherInternal(env, admin.id, teacherId, body);
   }
 
@@ -1104,6 +1106,8 @@ function mapTeacherRow(r: {
   role_label_name: string | null;
   photo_url: string | null;
   qualification: string | null;
+  designation: string | null;
+  joining_date: string | null;
   emergency_contact: string | null;
   email: string | null;
   updated_at: string;
@@ -1121,6 +1125,8 @@ function mapTeacherRow(r: {
     roleLabelName: r.role_label_name,
     photoUrl: r.photo_url,
     qualification: r.qualification,
+    designation: r.designation,
+    joiningDate: r.joining_date,
     emergencyContact: r.emergency_contact,
     email: r.email,
     updatedAt: r.updated_at,
@@ -1133,7 +1139,7 @@ async function getTeacherById(db: D1Database, teacherId: string) {
     .prepare(
       `SELECT t.id, t.user_id, t.name, u.phone, u.status, u.failed_attempts, u.is_active,
               t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification, t.emergency_contact,
-              t.email, t.updated_at, t.created_at
+              t.email, t.designation, t.joining_date, t.updated_at, t.created_at
        FROM teachers t
        JOIN users u ON u.id = t.user_id
        LEFT JOIN role_labels r ON r.id = t.role_label_id
@@ -1157,10 +1163,12 @@ async function updateTeacherInternal(
   env: Env,
   adminId: string,
   teacherId: string,
-  input: { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null; email?: string | null }
+  input: TeacherUpdate
 ) {
   const existing = await getTeacherById(env.DB, teacherId);
   if (!existing) throw new HttpError(404, 'Teacher not found.');
+  const employment = parseTeacherEmployment(input);
+  if (employment.error) throw new HttpError(400, employment.error);
 
   let nextName = existing.name;
   if (input.name !== undefined) {
@@ -1225,9 +1233,13 @@ async function updateTeacherInternal(
          qualification = CASE WHEN ? THEN ? ELSE qualification END,
          emergency_contact = CASE WHEN ? THEN ? ELSE emergency_contact END,
          email = CASE WHEN ? THEN ? ELSE email END,
+         designation = CASE WHEN ? THEN ? ELSE designation END,
+         joining_date = CASE WHEN ? THEN ? ELSE joining_date END,
          updated_at = ? WHERE id = ?`
     ).bind(nextName, nextRoleId, Number(input.qualification !== undefined), nextQualification,
-      Number(input.emergencyContact !== undefined), nextEmergencyContact, Number(input.email !== undefined), email, now, teacherId),
+      Number(input.emergencyContact !== undefined), nextEmergencyContact, Number(input.email !== undefined), email,
+      Number(employment.designation !== undefined), employment.designation ?? null,
+      Number(employment.joiningDate !== undefined), employment.joiningDate ?? null, now, teacherId),
   ]);
 
   if (input.roleLabelId !== undefined && nextRoleId !== existing.roleLabelId) {

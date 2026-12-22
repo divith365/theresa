@@ -205,6 +205,8 @@ export function createInitialDatabaseState(): MockDatabaseState {
       roleLabelName: t.roleLabelName,
       photoUrl: null,
       qualification: t.qualification,
+      designation: null,
+      joiningDate: null,
       emergencyContact: null,
       email: t.email,
       updatedAt: daysAgo(3),
