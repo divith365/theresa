@@ -16,6 +16,25 @@
   100% { transform: translateY(-9rem); opacity: 0; }
 }
 
+.welcome-greeting {
+  color: #fef3c7;
+  text-shadow: 0 1px 2px rgb(15 23 42 / 75%);
+  animation: welcome-shine 1.6s ease-in-out 2;
+}
+
+.welcome-greeting p {
+  width: fit-content;
+  border-radius: 0.5rem;
+  background: rgb(4 47 46 / 72%);
+  padding: 0.25rem 0.55rem;
+}
+
+@keyframes welcome-shine {
+  0%, 100% { text-shadow: 0 1px 2px rgb(15 23 42 / 75%); }
+  50% { text-shadow: 0 1px 2px rgb(15 23 42 / 75%), 0 0 0.55rem rgb(253 230 138 / 75%); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .welcome-celebration { display: none; }
+  .welcome-greeting { animation: none; }
 }

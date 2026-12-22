@@ -18,7 +18,7 @@ export function WelcomeGreeting({ birthday, joiningDate, greetings = [] }: {
       {(personalCelebration || greetings.some((greeting) => greeting.animate)) && <div aria-hidden="true" className="welcome-celebration pointer-events-none absolute inset-0 overflow-hidden">
         <span>🎈</span><span>🎊</span><span>🎈</span><span>🎉</span><span>🎈</span>
       </div>}
-      <div className="relative text-sm font-semibold text-teal-50">
+      <div className="welcome-greeting relative space-y-1 text-sm font-bold leading-snug sm:text-base">
         {celebrations.birthday && <p>Happy Birthday! 🎉</p>}
         {celebrations.anniversaryYears > 0 && (
           <p>Happy Work Anniversary! · {celebrations.anniversaryYears} {celebrations.anniversaryYears === 1 ? 'year' : 'years'}</p>
