@@ -481,22 +481,22 @@ export async function exportTeachersToExcel(
   }>
 ) {
   const XLSX = await getXlsx();
-  const headers = ['Name', 'Phone', 'Emergency Contact', 'Role Label', 'Qualification', 'Designation', 'Date of Joining',
-    'Email', 'Status', 'Teacher ID', ...TEACHER_ORIGINAL_COLUMNS];
+  const headers = ['Name', 'Phone', 'Qualification', 'Designation', 'Date of Joining', 'Email',
+    'Emergency Contact', 'Role Label', 'Status', 'Teacher ID', ...TEACHER_ORIGINAL_COLUMNS];
   const rows = teachers.map((t) => [
     t.name,
     t.phone,
-    t.emergencyContact ?? '',
-    t.roleLabelName ?? '',
     t.qualification ?? '',
     t.designation ?? '',
     t.joiningDate ? formatDateDMY(t.joiningDate) : '',
     t.email ?? '',
+    t.emergencyContact ?? '',
+    t.roleLabelName ?? '',
     t.status,
     t.id, ...TEACHER_BULK_FIELDS.map(({ key }) => t[key] ?? ''),
   ]);
   const ws = createOfficialWorksheet(XLSX.utils, [headers, ...rows], 0);
-  ws['!cols'] = [26, 14, 18, 20, 30, 26, 18, 28, 14].map((wch) => ({ wch }));
+  ws['!cols'] = [26, 14, 30, 26, 18, 28, 18, 20, 14].map((wch) => ({ wch }));
   ws['!cols'].push({ hidden: true }, ...TEACHER_ORIGINAL_COLUMNS.map(() => ({ hidden: true })));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Teachers');
