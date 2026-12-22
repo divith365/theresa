@@ -639,6 +639,9 @@ export const api = {
 
   updateMyTeacherProfile: (input: {
     qualification?: string;
+    designation?: string | null;
+    joiningDate?: string | null;
+    birthday?: string | null;
     email?: string;
     emergencyContact?: string;
     photoUrl?: string | null;

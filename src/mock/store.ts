@@ -2303,8 +2303,9 @@ export async function apiGetMyTeacherProfile(): Promise<TeacherProfile> {
   return teacher;
 }
 
-export async function apiUpdateMyTeacherProfile(input: {
+export async function apiUpdateMyTeacherProfile(input: TeacherEmploymentPatch & {
   qualification?: string;
+  birthday?: string | null;
   email?: string;
   emergencyContact?: string;
   photoUrl?: string | null;
@@ -2313,6 +2314,13 @@ export async function apiUpdateMyTeacherProfile(input: {
   const teacher = db.teachers.find((t) => t.userId === user.id && t.isActive);
   if (!teacher) throw new ApiError(404, 'Teacher profile not found.');
 
+  const employment = parseTeacherEmployment(input);
+  if (employment.error) throw new ApiError(400, employment.error);
+  const birthday = normalizeBirthday(input.birthday);
+  if (input.birthday != null && !birthday) throw new ApiError(400, BIRTHDAY_FORMAT_ERROR);
+  if (input.qualification !== undefined && input.qualification.trim().length > 160) {
+    throw new ApiError(400, 'Qualification must be 160 characters or fewer.');
+  }
   const emergencyContact = input.emergencyContact?.trim();
   if (emergencyContact && !/^[6-9]\d{9}$/.test(emergencyContact)) {
     throw new ApiError(400, 'Enter a valid 10-digit Indian emergency contact number.');
@@ -2330,6 +2338,9 @@ export async function apiUpdateMyTeacherProfile(input: {
   if (input.qualification !== undefined) {
     teacher.qualification = input.qualification.trim() || null;
   }
+  if (employment.designation !== undefined) teacher.designation = employment.designation;
+  if (employment.joiningDate !== undefined) teacher.joiningDate = employment.joiningDate;
+  if (input.birthday !== undefined) teacher.birthday = birthday;
   if (input.photoUrl !== undefined) {
     teacher.photoUrl = input.photoUrl;
   }

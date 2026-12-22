@@ -2,6 +2,8 @@ import { ProfilePhotoUpload } from '../../components/common/ProfilePhotoUpload';
 import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, KeyRound, LogOut, Mail, Phone, Save, Trash2 } from 'lucide-react';
+import { BIRTHDAY_FORMAT_ERROR, isValidBirthday } from '../../../shared/birthday';
+import { parseTeacherEmployment, TEACHER_DESIGNATION_MAX_LENGTH } from '../../../shared/teacherEmployment';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useAuth } from '../../context/AuthContext';
@@ -27,6 +29,9 @@ export function ProfilePage() {
 
   // Teacher editable state
   const [qualification, setQualification] = useState('');
+  const [designation, setDesignation] = useState('');
+  const [joiningDate, setJoiningDate] = useState('');
+  const [birthday, setBirthday] = useState('');
   const [email, setEmail] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
@@ -54,6 +59,9 @@ export function ProfilePage() {
   useEffect(() => {
     if (teacherQuery.data) {
       setQualification(teacherQuery.data.qualification ?? '');
+      setDesignation(teacherQuery.data.designation ?? '');
+      setJoiningDate(teacherQuery.data.joiningDate ? formatDateDMY(teacherQuery.data.joiningDate) : '');
+      setBirthday(teacherQuery.data.birthday ?? '');
       setEmail(teacherQuery.data.email ?? '');
       setEmergencyContact(teacherQuery.data.emergencyContact ?? '');
       setPhotoUrl(teacherQuery.data.photoUrl ?? null);
@@ -84,13 +92,30 @@ export function ProfilePage() {
 
   const handleSaveTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
+    const current = teacherQuery.data;
+    if (!current || savingTeacher) return;
+    const nextBirthday = birthday.trim() || null;
+    const nextDesignation = designation.trim() || null;
+    const dateInput = joiningDate.trim() || null;
+    const employment = parseTeacherEmployment({ designation: nextDesignation, joiningDate: dateInput });
+    if ((dateInput && !/^\d{2}-\d{2}-\d{4}$/.test(dateInput)) || employment.error) {
+      showToast(employment.error ?? 'Enter Date of Joining in DD-MM-YYYY format.', 'error');
+      return;
+    }
+    if (nextBirthday && !isValidBirthday(nextBirthday)) {
+      showToast(BIRTHDAY_FORMAT_ERROR, 'error');
+      return;
+    }
     setSavingTeacher(true);
     try {
       const updated = await api.updateMyTeacherProfile({
-        qualification,
-        email,
-        photoUrl,
-        emergencyContact: emergencyContact === (teacherQuery.data?.emergencyContact ?? '') ? undefined : emergencyContact,
+        qualification: qualification.trim() === (current.qualification ?? '') ? undefined : qualification.trim(),
+        designation: nextDesignation === current.designation ? undefined : nextDesignation,
+        joiningDate: employment.joiningDate === current.joiningDate ? undefined : employment.joiningDate,
+        birthday: nextBirthday === (current.birthday ?? null) ? undefined : nextBirthday,
+        email: email === (current.email ?? '') ? undefined : email,
+        photoUrl: photoUrl === current.photoUrl ? undefined : photoUrl,
+        emergencyContact: emergencyContact === (current.emergencyContact ?? '') ? undefined : emergencyContact,
       });
       queryClient.setQueryData(queryKeys.myTeacherProfile, updated);
       void queryClient.invalidateQueries({ queryKey: ['teachers'] });
@@ -216,16 +241,14 @@ export function ProfilePage() {
                   </div>
                 </div>
 
-                <dl className="grid grid-cols-2 gap-2.5 text-sm">
-                  <div className="min-w-0">
-                    <dt className="text-xs font-medium text-slate-500">Designation</dt>
-                    <dd className="break-words text-slate-900">{teacherQuery.data.designation || '—'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs font-medium text-slate-500">Date of Joining</dt>
-                    <dd className="text-slate-900 tabular-nums">{formatDateDMY(teacherQuery.data.joiningDate)}</dd>
-                  </div>
-                </dl>
+                <Input label="Designation" value={designation} maxLength={TEACHER_DESIGNATION_MAX_LENGTH}
+                  placeholder="e.g. Assistant Professor" onChange={(e) => setDesignation(e.target.value)} />
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <Input label="Date of Joining" value={joiningDate} placeholder="DD-MM-YYYY" maxLength={10}
+                    onChange={(e) => setJoiningDate(e.target.value)} />
+                  <Input label="Birthday (DOB)" value={birthday} placeholder="DD-MM or DD-MM-YYYY" maxLength={10}
+                    onChange={(e) => setBirthday(e.target.value)} />
+                </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <Input
@@ -248,6 +271,7 @@ export function ProfilePage() {
 
                 <Input
                   label="Qualification"
+                  maxLength={160}
                   value={qualification}
                   onChange={(e) => setQualification(e.target.value)}
                   placeholder="e.g. M.Sc. Nursing (Medical-Surgical)"

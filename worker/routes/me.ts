@@ -1,3 +1,5 @@
+import { BIRTHDAY_FORMAT_ERROR, normalizeBirthday } from '../../shared/birthday';
+import { parseTeacherEmployment, type TeacherEmploymentPatch } from '../../shared/teacherEmployment';
 import { hasStudentContactPatch, parseStudentContact, type StudentContactPatch } from '../../shared/studentContact';
 import { isValidIndianPhone, json, normalizeIndianPhone, readJson, recordStudentActivity, requireAuth } from '../helpers';
 import { prepareStudentContactSave } from '../studentContact';
@@ -101,10 +103,19 @@ export async function handleMeRoutes(
 
     const body = await readJson<{
       qualification?: string;
+      birthday?: string | null;
       email?: string;
       emergencyContact?: string;
       photoUrl?: string | null;
-    }>(request);
+    } & TeacherEmploymentPatch>(request);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Invalid teacher profile details.');
+    const employment = parseTeacherEmployment(body);
+    if (employment.error) throw new HttpError(400, employment.error);
+    const birthday = normalizeBirthday(body.birthday);
+    if (body.birthday != null && !birthday) throw new HttpError(400, BIRTHDAY_FORMAT_ERROR);
+    if (body.qualification !== undefined && (typeof body.qualification !== 'string' || body.qualification.trim().length > 160)) {
+      throw new HttpError(400, 'Qualification must be 160 characters or fewer.');
+    }
 
     let emergencyContact: string | null | undefined;
     if (body.emergencyContact !== undefined) {
@@ -117,6 +128,7 @@ export async function handleMeRoutes(
 
     let emailVal: string | null | undefined;
     if (body.email !== undefined) {
+      if (typeof body.email !== 'string') throw new HttpError(400, 'Please enter a valid email address.');
       const trimmed = body.email.trim();
       if (trimmed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
         throw new HttpError(400, 'Please enter a valid email address.');
@@ -127,9 +139,10 @@ export async function handleMeRoutes(
     const now = new Date().toISOString();
 
     // Handle base64 data URL photo upload or removal
-    let nextPhotoUrl: string | null | undefined = undefined;
+    let nextPhotoUrl: string | null | undefined;
+    const statements: D1PreparedStatement[] = [];
     if (body.photoUrl === null) {
-      await env.DB.prepare('DELETE FROM teacher_photos WHERE teacher_id = ?').bind(teacher.id).run();
+      statements.push(env.DB.prepare('DELETE FROM teacher_photos WHERE teacher_id = ?').bind(teacher.id));
       nextPhotoUrl = null;
     } else if (typeof body.photoUrl === 'string' && body.photoUrl.startsWith('data:image/')) {
       const match = body.photoUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,(.+)$/i);
@@ -142,35 +155,36 @@ export async function handleMeRoutes(
       if (base64.length * 0.75 > 2 * 1024 * 1024) {
         throw new HttpError(400, 'Photo exceeds 2 MB limit.');
       }
-      await env.DB.prepare(
+      statements.push(env.DB.prepare(
         'INSERT INTO teacher_photos (teacher_id, content_type, data_base64, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(teacher_id) DO UPDATE SET content_type = excluded.content_type, data_base64 = excluded.data_base64, updated_at = excluded.updated_at'
       )
-        .bind(teacher.id, contentType, base64, now)
-        .run();
+        .bind(teacher.id, contentType, base64, now));
       nextPhotoUrl = `/api/v1/photos/${teacher.id}?v=${Date.now()}`;
     }
 
-    const current = await env.DB.prepare(
-      'SELECT qualification, email, photo_url FROM teachers WHERE id = ?'
-    )
-      .bind(teacher.id)
-      .first<{ qualification: string | null; email: string | null; photo_url: string | null }>();
-
-    await env.DB.prepare(
-      `UPDATE teachers SET qualification = ?, email = ?, photo_url = ?,
+    statements.push(env.DB.prepare(
+      `UPDATE teachers SET
+       qualification = CASE WHEN ? THEN ? ELSE qualification END,
+       designation = CASE WHEN ? THEN ? ELSE designation END,
+       joining_date = CASE WHEN ? THEN ? ELSE joining_date END,
+       birthday = CASE WHEN ? THEN ? ELSE birthday END,
+       email = CASE WHEN ? THEN ? ELSE email END,
+       photo_url = CASE WHEN ? THEN ? ELSE photo_url END,
        emergency_contact = CASE WHEN ? THEN ? ELSE emergency_contact END,
        updated_at = ? WHERE id = ?`
     )
       .bind(
-        body.qualification !== undefined ? body.qualification.trim() || null : current?.qualification ?? null,
-        emailVal !== undefined ? emailVal : current?.email ?? null,
-        nextPhotoUrl !== undefined ? nextPhotoUrl : current?.photo_url ?? null,
-        emergencyContact !== undefined ? 1 : 0,
-        emergencyContact ?? null,
+        Number(body.qualification !== undefined), body.qualification?.trim() || null,
+        Number(employment.designation !== undefined), employment.designation ?? null,
+        Number(employment.joiningDate !== undefined), employment.joiningDate ?? null,
+        Number(body.birthday !== undefined), birthday,
+        Number(emailVal !== undefined), emailVal ?? null,
+        Number(nextPhotoUrl !== undefined), nextPhotoUrl ?? null,
+        Number(emergencyContact !== undefined), emergencyContact ?? null,
         now,
         teacher.id
-      )
-      .run();
+      ));
+    await env.DB.batch(statements);
 
     // Return updated projection
     const res = await handleMeRoutes('/api/v1/me/teacher-profile', 'GET', request, env);
