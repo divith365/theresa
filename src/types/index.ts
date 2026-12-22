@@ -74,6 +74,7 @@ export interface StudentFeeSummaryBrief {
   hostelMonthlyFee: number | null;
   hostelRates?: Record<HostelComponent, number | null>;
   hostelReceived: number;
+  hostelAccounts?: Record<HostelComponent, { received: number; pending: number }>;
   pendingReceiptCount: number;
 }
 

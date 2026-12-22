@@ -1,4 +1,5 @@
 import React from 'react';
+import { Check, KeyRound, Lock } from 'lucide-react';
 import type { AccountStatus } from '../../types';
 
 type BadgeTone = 'emerald' | 'amber' | 'rose' | 'slate' | 'teal' | 'sky';
@@ -30,8 +31,21 @@ export function Badge({
   );
 }
 
-export function StatusBadge({ status }: { status: AccountStatus }) {
-  if (status === 'ACTIVE') return <Badge tone="emerald">Active</Badge>;
-  if (status === 'PENDING_PIN') return <Badge tone="amber">Pending PIN</Badge>;
-  return <Badge tone="rose">Locked</Badge>;
+const accountStatus = {
+  ACTIVE: { title: 'Active', tone: 'emerald', Icon: Check },
+  PENDING_PIN: { title: 'Pending PIN', tone: 'amber', Icon: KeyRound },
+  LOCKED: { title: 'Locked', tone: 'rose', Icon: Lock },
+} as const;
+
+export function StatusBadge({ status, compact = false }: { status: AccountStatus; compact?: boolean }) {
+  const { title, tone, Icon } = accountStatus[status];
+  if (!compact) return <Badge tone={tone}>{title}</Badge>;
+  return (
+    <span title={title}>
+      <Badge tone={tone} className="size-6 justify-center !p-0 align-middle">
+        <Icon className="size-3.5" aria-hidden="true" />
+        <span className="sr-only">{title}</span>
+      </Badge>
+    </span>
+  );
 }

@@ -1260,6 +1260,10 @@ function attachMockAdminFeeSummaries(
       collegeReceived: received(college), collegePending: Math.max(0, passbookBalance(entries, 'COLLEGE')) / 100,
       hostelMonthlyFee: null, hostelRates: { FOOD: null, ACCOMMODATION: null },
       hostelReceived: received(entries.filter((entry) => entry.account !== 'COLLEGE')),
+      hostelAccounts: {
+        ACCOMMODATION: { received: received(entries.filter((entry) => entry.account === 'ACCOMMODATION')), pending: Math.max(0, passbookBalance(entries, 'ACCOMMODATION')) / 100 },
+        FOOD: { received: received(entries.filter((entry) => entry.account === 'FOOD')), pending: Math.max(0, passbookBalance(entries, 'FOOD')) / 100 },
+      },
       pendingReceiptCount: receipts.filter((receipt) => receipt.status === 'PENDING').length,
     } };
   });

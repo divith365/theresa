@@ -145,6 +145,7 @@ export interface StudentFeeSummaryBrief {
   hostelMonthlyFee: number | null;
   hostelRates: Record<HostelComponent, number | null>;
   hostelReceived: number;
+  hostelAccounts: Record<HostelComponent, { received: number; pending: number }>;
   pendingReceiptCount: number;
 }
 
@@ -180,6 +181,10 @@ export async function getStudentFeeSummariesMap(
       hostelMonthlyFee: null,
       hostelRates: { ACCOMMODATION: null, FOOD: null },
       hostelReceived: ((accommodation?.received ?? 0) + (food?.received ?? 0)) / 100,
+      hostelAccounts: {
+        ACCOMMODATION: { received: (accommodation?.received ?? 0) / 100, pending: Math.max(0, accommodation?.balance ?? 0) / 100 },
+        FOOD: { received: (food?.received ?? 0) / 100, pending: Math.max(0, food?.balance ?? 0) / 100 },
+      },
       pendingReceiptCount: pendingByStudent.get(student.id) ?? 0,
     });
   }

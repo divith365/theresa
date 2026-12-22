@@ -171,9 +171,10 @@ export function TeachersPage() {
                       <TeacherAvatar name={t.name} photoUrl={t.photoUrl} />
                       <div className="min-w-0">
                         <p className="truncate text-sm font-bold text-slate-900">{t.name}</p>
+                        {t.designation && <p className="break-words text-xs font-medium text-slate-700">{t.designation}</p>}
                         <p className="text-xs text-slate-500 tabular-nums">{formatPhoneDisplay(t.phone)}</p>
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                          <StatusBadge status={t.status} />
+                          <StatusBadge status={t.status} compact />
                           {t.roleLabelName && <Badge tone="teal">{t.roleLabelName}</Badge>}
                         </div>
                       </div>
@@ -196,6 +197,7 @@ export function TeachersPage() {
                       <RosterSortButton field="name" label="Name" sort={sort} onSort={toggleSort} />
                     </th>
                     <th className="px-4 py-3">Phone</th>
+                    <th scope="col" className="px-4 py-3">Designation</th>
                     <th className="px-4 py-3">Role Label</th>
                     <th scope="col" aria-sort={rosterSortDirection(sort, 'status')} className="px-4 py-3">
                       <RosterSortButton field="status" label="Status" sort={sort} onSort={toggleSort} />
@@ -224,6 +226,7 @@ export function TeachersPage() {
                       <td className="px-4 py-3 tabular-nums text-slate-700">
                         {formatPhoneDisplay(t.phone)}
                       </td>
+                      <td className="break-words px-4 py-3 text-xs text-slate-700">{t.designation || '—'}</td>
                       <td className="px-4 py-3">
                         {t.roleLabelName ? (
                           <Badge tone="teal">{t.roleLabelName}</Badge>
@@ -232,7 +235,7 @@ export function TeachersPage() {
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <StatusBadge status={t.status} />
+                        <StatusBadge status={t.status} compact />
                       </td>
                       <td className="px-4 py-3 text-right">
                         <Button variant="outline" size="sm" aria-label={`Edit ${t.name}`} onClick={(event) => {

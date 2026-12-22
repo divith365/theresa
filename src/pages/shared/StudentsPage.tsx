@@ -20,6 +20,30 @@ import { EmptyState, ErrorBanner, LoadingSkeleton, Pagination } from '../../comp
 import { formatINR } from '../../utils/date';
 import { exportStudentsToExcel } from '../../utils/excel';
 import { formatPhoneDisplay } from '../../utils/phone';
+import type { StudentFeeSummaryBrief } from '../../types';
+
+function HostelFeeLines({ accounts }: { accounts: StudentFeeSummaryBrief['hostelAccounts'] }) {
+  if (!accounts) return <span className="text-slate-500">—</span>;
+
+  return (
+    <div className="space-y-0.5 text-[11px] font-semibold tabular-nums">
+      {(['ACCOMMODATION', 'FOOD'] as const).map((account) => (
+        <p key={account}>
+          <span className="text-slate-600">{account === 'ACCOMMODATION' ? 'Hostel Acc.' : 'Food'} </span>
+          <span className="inline-block whitespace-nowrap">
+            <span className="sr-only">Received </span>
+            <span className="text-emerald-700">{formatINR(accounts[account].received)}</span>
+            <span aria-hidden="true" className="text-slate-400"> / </span>
+            <span className="sr-only">, Pending </span>
+            <span className={accounts[account].pending > 0 ? 'text-amber-700' : 'text-slate-500'}>
+              {formatINR(accounts[account].pending)}
+            </span>
+          </span>
+        </p>
+      ))}
+    </div>
+  );
+}
 
 export function StudentsPage() {
   const navigate = useNavigate();
@@ -210,7 +234,7 @@ export function StudentsPage() {
                       <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700 tabular-nums">
                         {s.rollNumber}
                       </span>
-                      <StatusBadge status={s.status} />
+                      <StatusBadge status={s.status} compact />
                     </div>
                     <p className="truncate text-sm font-bold text-slate-900">{s.name}</p>
                     <p className="text-xs text-slate-600">Reg No. {s.registrationNumber ?? '–'}</p>
@@ -237,6 +261,12 @@ export function StudentsPage() {
                         </span>
                       </div>
                     )}
+                    {showFeeSummaries && s.feeSummary?.hostelAccounts && (
+                      <div className="pt-0.5">
+                        <p aria-hidden="true" className="text-[11px] text-slate-500">Received / Pending</p>
+                        <HostelFeeLines accounts={s.feeSummary.hostelAccounts} />
+                      </div>
+                    )}
                   </div>
                   <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
                 </button>
@@ -244,7 +274,7 @@ export function StudentsPage() {
             </div>
 
             {/* Desktop Table */}
-            <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white md:block">
+            <div className="hidden overflow-x-auto rounded-2xl border border-slate-200 bg-white md:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <tr>
@@ -260,6 +290,12 @@ export function StudentsPage() {
                     <th className="px-4 py-3">Student Phone</th>
                     <th className="px-4 py-3">Parent Phone</th>
                     {showFeeSummaries && <th className="px-4 py-3">College Fee</th>}
+                    {showFeeSummaries && (
+                      <th scope="col" className="whitespace-nowrap px-4 py-3">
+                        Hostel Fees
+                        <span className="block text-[11px] font-normal normal-case tracking-normal">Received / Pending</span>
+                      </th>
+                    )}
                     <th scope="col" aria-sort={rosterSortDirection(sort, 'status')} className="px-4 py-3">
                       <RosterSortButton field="status" label="Status" sort={sort} onSort={toggleSort} />
                     </th>
@@ -311,8 +347,13 @@ export function StudentsPage() {
                           )}
                         </td>
                       )}
+                      {showFeeSummaries && (
+                        <td className="px-4 py-3">
+                          <HostelFeeLines accounts={s.feeSummary?.hostelAccounts} />
+                        </td>
+                      )}
                       <td className="px-4 py-3">
-                        <StatusBadge status={s.status} />
+                        <StatusBadge status={s.status} compact />
                       </td>
                       <td className="px-4 py-3 text-right">
                         <ChevronRight className="ml-auto h-4 w-4 text-slate-400" />
