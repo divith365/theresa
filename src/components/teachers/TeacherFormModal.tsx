@@ -240,7 +240,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
             />
           </div>
 
-          <Input label="Birthday (optional)" placeholder="DD-MM or DD-MM-YYYY" value={birthday} maxLength={10}
+          <Input label="Birthday (optional)" hint="DD-MM or DD-MM-YYYY" value={birthday} maxLength={10}
             onChange={(e) => setBirthday(e.target.value)} />
 
           {rolesEnabled && <div className="space-y-2">

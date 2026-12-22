@@ -246,7 +246,7 @@ export function ProfilePage() {
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <Input label="Date of Joining" value={joiningDate} placeholder="DD-MM-YYYY" maxLength={10}
                     onChange={(e) => setJoiningDate(e.target.value)} />
-                  <Input label="Birthday (DOB)" value={birthday} placeholder="DD-MM or DD-MM-YYYY" maxLength={10}
+                  <Input label="Birthday (DOB)" value={birthday} hint="DD-MM or DD-MM-YYYY" maxLength={10}
                     onChange={(e) => setBirthday(e.target.value)} />
                 </div>
 

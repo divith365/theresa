@@ -207,7 +207,7 @@ export function StudentFormModal({
             placeholder="e.g. Kavya Subramanian"
           />
 
-          {canEditHostel && <Input label="Birthday (optional)" placeholder="DD-MM or DD-MM-YYYY" value={birthday} maxLength={10}
+          {canEditHostel && <Input label="Birthday (optional)" hint="DD-MM or DD-MM-YYYY" value={birthday} maxLength={10}
             onChange={(e) => setBirthday(e.target.value)} />}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

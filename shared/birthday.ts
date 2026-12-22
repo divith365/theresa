@@ -7,7 +7,7 @@ export function normalizeBirthday(value: unknown): string | null {
   const [, day, month, year = '2000'] = match;
   const iso = `${year}-${month}-${day}`;
   const date = new Date(`${iso}T00:00:00Z`);
-  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso ? null : `${day}-${month}`;
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso ? null : value;
 }
 
 export function isValidBirthday(value: unknown): boolean {
@@ -25,7 +25,7 @@ export function getWelcomeCelebrations(birthday?: string | null, joiningDate?: s
   const year = Number(parts.find((part) => part.type === 'year')?.value);
   const joined = /^(\d{4})-(\d{2})-(\d{2})$/.exec(joiningDate ?? '');
   return {
-    birthday: birthday === `${day}-${month}`,
+    birthday: birthday?.slice(0, 5) === `${day}-${month}`,
     anniversaryYears: joined && joined[2] === month && joined[3] === day && year > Number(joined[1])
       ? year - Number(joined[1]) : 0,
   };
