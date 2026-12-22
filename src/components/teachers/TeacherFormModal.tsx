@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { TEACHER_DESIGNATION_MAX_LENGTH } from '../../../shared/teacherEmployment';
+import { BIRTHDAY_FORMAT_ERROR, isValidBirthday } from '../../../shared/birthday';
+import { normalizeTeacherJoiningDate, parseTeacherEmployment, TEACHER_DESIGNATION_MAX_LENGTH } from '../../../shared/teacherEmployment';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import type { TeacherProfile } from '../../types';
 import { isValidIndianPhone, normalizeIndianPhone } from '../../utils/phone';
+import { formatDateDMY } from '../../utils/date';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
 import { ConfirmDialog, Modal } from '../ui/Modal';
@@ -28,6 +30,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
   const [qualification, setQualification] = useState('');
   const [designation, setDesignation] = useState('');
   const [joiningDate, setJoiningDate] = useState('');
+  const [birthday, setBirthday] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
   const [roleLabelId, setRoleLabelId] = useState<string>('');
   const [addingRole, setAddingRole] = useState(false);
@@ -51,7 +54,8 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
       setEmail(teacher?.email ?? '');
       setQualification(teacher?.qualification ?? '');
       setDesignation(teacher?.designation ?? '');
-      setJoiningDate(teacher?.joiningDate ?? '');
+      setJoiningDate(teacher?.joiningDate ? formatDateDMY(teacher.joiningDate) : '');
+      setBirthday(teacher?.birthday ?? '');
       setEmergencyContact(teacher?.emergencyContact ?? '');
       setRoleLabelId(teacher?.roleLabelId ?? '');
       setAddingRole(false);
@@ -81,7 +85,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
     setError('');
     try {
       const nextDesignation = designation.trim() || null;
-      const nextJoiningDate = joiningDate || null;
+      const nextJoiningDate = normalizeTeacherJoiningDate(joiningDate.trim()) || null;
       if (isEdit && teacher) {
         const nextQualification = qualification.trim();
         const nextEmergencyContact = normalizeIndianPhone(emergencyContact) || null;
@@ -93,6 +97,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
           qualification: nextQualification !== (teacher.qualification ?? '').trim() ? nextQualification : undefined,
           designation: nextDesignation !== (teacher.designation ?? null) ? nextDesignation : undefined,
           joiningDate: nextJoiningDate !== (teacher.joiningDate ?? null) ? nextJoiningDate : undefined,
+          birthday: birthday !== (teacher.birthday ?? '') ? birthday || null : undefined,
           emergencyContact: nextEmergencyContact !== (teacher.emergencyContact ?? null) ? nextEmergencyContact : undefined,
         });
         showToast('Teacher details updated.');
@@ -106,6 +111,7 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
           qualification: qualification.trim(),
           designation: nextDesignation,
           joiningDate: nextJoiningDate,
+          birthday: birthday || null,
           emergencyContact: emergencyContact.trim() ? normalizeIndianPhone(emergencyContact) : null,
         });
         showToast('Teacher created in Pending PIN state.');
@@ -143,6 +149,15 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
     }
     if (emergencyContact.trim() && !isValidIndianPhone(emergencyContact)) {
       setError('Enter a valid 10-digit Indian emergency contact number.');
+      return;
+    }
+    const employment = parseTeacherEmployment({ joiningDate: joiningDate.trim() });
+    if (joiningDate.trim() && (!/^\d{2}-\d{2}-\d{4}$/.test(joiningDate.trim()) || employment.error)) {
+      setError('Enter a valid date of joining in DD-MM-YYYY format.');
+      return;
+    }
+    if (birthday && !isValidBirthday(birthday)) {
+      setError(BIRTHDAY_FORMAT_ERROR);
       return;
     }
     if (isEdit) {
@@ -218,11 +233,15 @@ export function TeacherFormModal({ open, onClose, teacher }: TeacherFormModalPro
             />
             <Input
               label="Date of Joining (optional)"
-              type="date"
+              placeholder="DD-MM-YYYY"
+              maxLength={10}
               value={joiningDate}
               onChange={(e) => setJoiningDate(e.target.value)}
             />
           </div>
+
+          <Input label="Birthday (optional)" placeholder="DD-MM or DD-MM-YYYY" value={birthday} maxLength={10}
+            onChange={(e) => setBirthday(e.target.value)} />
 
           {rolesEnabled && <div className="space-y-2">
             <div className="flex items-end gap-2">

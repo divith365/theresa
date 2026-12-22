@@ -1,3 +1,4 @@
+import { BIRTHDAY_FORMAT_ERROR, normalizeBirthday } from '../../shared/birthday';
 import { sortStudents } from '../../shared/rosterSort';
 import { hasStudentContactPatch, parseStudentContact, type StudentContactPatch } from '../../shared/studentContact';
 import { parseUploadedSpreadsheet } from '../excel';
@@ -41,6 +42,7 @@ interface StudentRow {
   created_at: string;
   created_by: string | null;
   day_scholar?: number;
+  birthday?: string | null;
 }
 
 function mapStudent(r: StudentRow) {
@@ -211,7 +213,10 @@ export async function handleStudentRoutes(
       year?: number;
       semester?: number;
       hostelStatus?: unknown;
+      birthday?: string | null;
     }>(request);
+    const birthday = normalizeBirthday(body.birthday);
+    if (body.birthday != null && !birthday) throw new HttpError(400, BIRTHDAY_FORMAT_ERROR);
     if (body.hostelStatus !== undefined && actor.userType !== 'ADMIN') {
       throw new HttpError(403, 'Only an administrator can change hostel status.');
     }
@@ -265,8 +270,8 @@ export async function handleStudentRoutes(
         "INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by) VALUES (?, ?, 'STUDENT', NULL, 'PENDING_PIN', 0, 1, ?, ?)"
       ).bind(userId, phone, now, actor.id),
       env.DB.prepare(
-        "INSERT INTO students (id, user_id, roll_number, registration_number, name, parent_phone, program, year, semester, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, 'BSc Nursing', ?, ?, ?, ?)"
-      ).bind(studentId, userId, rollNumber, registrationNumber, name, parentPhone, year, semester, now, actor.id),
+        "INSERT INTO students (id, user_id, roll_number, registration_number, name, parent_phone, program, year, semester, created_at, created_by, birthday) VALUES (?, ?, ?, ?, ?, ?, 'BSc Nursing', ?, ?, ?, ?, ?)"
+      ).bind(studentId, userId, rollNumber, registrationNumber, name, parentPhone, year, semester, now, actor.id, birthday),
       ...(hostelStatus ? prepareStudentHostelChange(env.DB, [userId], hostelStatus, actor.id, now) : []),
     ]);
 
@@ -294,6 +299,7 @@ export async function handleStudentRoutes(
         name,
         phone,
         parentPhone,
+        birthday,
         address: null,
         emergencyContact: null,
         email: null,
@@ -620,7 +626,7 @@ export async function handleStudentRoutes(
         `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
                 s.parent_phone, s.photo_url, sc.address, sc.emergency_contact, sc.email,
                 s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
-                s.created_at, s.created_by, ${dayScholarFor('s.id')} AS day_scholar
+                s.created_at, s.created_by, s.birthday, ${dayScholarFor('s.id')} AS day_scholar
          FROM students s
          JOIN users u ON u.id = s.user_id
          LEFT JOIN student_contact_details sc ON sc.student_id = s.id
@@ -632,7 +638,7 @@ export async function handleStudentRoutes(
 
     if (!row) throw new HttpError(404, 'Student not found.');
 
-    const student = mapStudent(row);
+    const student = { ...mapStudent(row), birthday: actor.userType === 'ADMIN' ? row.birthday : undefined };
     const feeSummary = withAdminFeeSummaries(env.DB, actor.userType, [student], settings);
     if (!settings.marksEnabled) {
       const [enrichedStudent] = await feeSummary;
@@ -693,7 +699,7 @@ export async function handleStudentRoutes(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, sc.address, sc.emergency_contact, sc.email,
               s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
-              s.created_at, s.created_by
+              s.created_at, s.created_by, s.birthday
        FROM students s
        JOIN users u ON u.id = s.user_id
        LEFT JOIN student_contact_details sc ON sc.student_id = s.id
@@ -711,8 +717,14 @@ export async function handleStudentRoutes(
       parentPhone?: string | null;
       semester?: number;
       hostelStatus?: unknown;
+      birthday?: string | null;
     } & StudentContactPatch>(request);
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Invalid student details.');
+    if (body.birthday !== undefined && actor.userType !== 'ADMIN') {
+      throw new HttpError(403, 'Only an administrator can edit student birthdays.');
+    }
+    const birthday = normalizeBirthday(body.birthday);
+    if (body.birthday != null && !birthday) throw new HttpError(400, BIRTHDAY_FORMAT_ERROR);
     if (hasStudentContactPatch(body) && actor.userType !== 'ADMIN') {
       throw new HttpError(403, 'Only an administrator can edit student contact details.');
     }
@@ -782,8 +794,10 @@ export async function handleStudentRoutes(
     await env.DB.batch([
       env.DB.prepare('UPDATE users SET phone = ? WHERE id = ?').bind(nextPhone, existing.user_id),
       env.DB.prepare(
-        'UPDATE students SET roll_number = ?, registration_number = ?, name = ?, parent_phone = ?, semester = ?, year = ? WHERE id = ?'
-      ).bind(nextRoll, nextReg, nextName, nextParent, nextSemester, Math.ceil(nextSemester / 2), stuId),
+        `UPDATE students SET roll_number = ?, registration_number = ?, name = ?, parent_phone = ?, semester = ?, year = ?,
+          birthday = CASE WHEN ? THEN ? ELSE birthday END WHERE id = ?`
+      ).bind(nextRoll, nextReg, nextName, nextParent, nextSemester, Math.ceil(nextSemester / 2),
+        Number(body.birthday !== undefined), birthday, stuId),
       ...(hasStudentContactPatch(contact) ? [prepareStudentContactSave(env.DB, stuId, contact)] : []),
       ...(hostelStatus ? prepareStudentHostelChange(env.DB, [existing.user_id], hostelStatus, actor.id, new Date().toISOString()) : []),
     ]);
@@ -794,6 +808,7 @@ export async function handleStudentRoutes(
     if (nextPhone !== existing.phone) changedFields.push('phone');
     if (nextParent !== existing.parent_phone) changedFields.push('parent phone');
     if (nextReg !== existing.registration_number) changedFields.push('registration number');
+    if (body.birthday !== undefined && birthday !== existing.birthday) changedFields.push('birthday');
     if (nextSemester !== existing.semester) changedFields.push('semester');
     if (contact.email !== undefined && contact.email !== existing.email) changedFields.push('email ID');
     if (contact.emergencyContact !== undefined && contact.emergencyContact !== existing.emergency_contact) changedFields.push('emergency contact');
@@ -825,7 +840,7 @@ export async function handleStudentRoutes(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, sc.address, sc.emergency_contact, sc.email,
               s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
-              s.created_at, s.created_by, ${dayScholarFor('s.id', currentBillingMonthSql)} AS day_scholar
+              s.created_at, s.created_by, s.birthday, ${dayScholarFor('s.id', currentBillingMonthSql)} AS day_scholar
        FROM students s
        JOIN users u ON u.id = s.user_id
        LEFT JOIN student_contact_details sc ON sc.student_id = s.id
@@ -834,7 +849,7 @@ export async function handleStudentRoutes(
       .bind(stuId)
       .first<StudentRow>();
 
-    return json(updated ? mapStudent(updated) : null);
+    return json(updated ? { ...mapStudent(updated), birthday: actor.userType === 'ADMIN' ? updated.birthday : undefined } : null);
   }
 
   if (stuMatch && method === 'DELETE') {

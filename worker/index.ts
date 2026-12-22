@@ -11,6 +11,7 @@ import { handleMeRoutes } from './routes/me';
 import { handleNoticeRoutes } from './routes/notices';
 import { handleProfilePhotos } from './routes/profilePhotos';
 import { handlePushRoutes } from './routes/push';
+import { handleScheduledGreetingRoutes } from './routes/scheduledGreetings';
 import { handleStudentRoutes } from './routes/students';
 import { ensureSeeded } from './seed';
 import { type Env, HttpError, type WaitUntilContext } from './types';
@@ -77,6 +78,7 @@ export async function handleApiRequest(
       (await handleAuthRoutes(path, request.method, request, env)) ??
       (await handleBackupRoutes(path, request.method, request, env)) ??
       (await handleAccountRoutes(path, request.method, request, env)) ??
+      (await handleScheduledGreetingRoutes(path, request.method, request, env)) ??
       (await handleAdminRoutes(path, request.method, request, env)) ??
       (await handleStudentRoutes(path, request.method, request, env)) ??
       (await handleMarksRoutes(path, request.method, request, env)) ??

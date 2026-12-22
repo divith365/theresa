@@ -40,7 +40,7 @@ export async function handleMeRoutes(
     const row = await env.DB.prepare(
       `SELECT t.id, t.user_id, t.name, u.phone, u.status, u.failed_attempts, u.is_active,
               t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification, t.emergency_contact,
-              t.email, t.designation, t.joining_date, t.updated_at, t.created_at
+              t.email, t.designation, t.joining_date, t.birthday, t.updated_at, t.created_at
        FROM teachers t
        JOIN users u ON u.id = t.user_id
        LEFT JOIN role_labels r ON r.id = t.role_label_id
@@ -61,6 +61,7 @@ export async function handleMeRoutes(
         qualification: string | null;
         designation: string | null;
         joining_date: string | null;
+        birthday: string | null;
         emergency_contact: string | null;
         email: string | null;
         updated_at: string;
@@ -83,6 +84,7 @@ export async function handleMeRoutes(
       qualification: row.qualification,
       designation: row.designation,
       joiningDate: row.joining_date,
+      birthday: row.birthday,
       emergencyContact: row.emergency_contact,
       email: row.email,
       updatedAt: row.updated_at,
@@ -182,7 +184,7 @@ export async function handleMeRoutes(
       `SELECT s.id, s.user_id, s.roll_number, s.registration_number, s.name, u.phone,
               s.parent_phone, s.photo_url, sc.address, sc.emergency_contact, sc.email,
               s.program, s.year, s.semester, u.status, u.failed_attempts, u.is_active,
-              s.created_at, s.created_by
+              s.created_at, s.created_by, s.birthday
        FROM students s
        JOIN users u ON u.id = s.user_id
        LEFT JOIN student_contact_details sc ON sc.student_id = s.id
@@ -209,6 +211,7 @@ export async function handleMeRoutes(
         is_active: number;
         created_at: string;
         created_by: string | null;
+        birthday: string | null;
       }>();
 
     if (!row) throw new HttpError(404, 'Student profile not found.');
@@ -233,6 +236,7 @@ export async function handleMeRoutes(
       isActive: row.is_active === 1,
       createdAt: row.created_at,
       createdBy: row.created_by,
+      birthday: row.birthday,
     });
   }
 

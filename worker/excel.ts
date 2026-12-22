@@ -11,7 +11,7 @@ export interface ParsedSpreadsheet {
   templateSemester?: number;
 }
 
-export async function parseUploadedSpreadsheet(file: File, marksUpload?: MarksUploadSelection): Promise<ParsedSpreadsheet> {
+export async function parseUploadedSpreadsheet(file: File, marksUpload?: MarksUploadSelection, dateColumns?: readonly string[]): Promise<ParsedSpreadsheet> {
   const lower = file.name.toLowerCase();
   if (!lower.endsWith('.xlsx') && !lower.endsWith('.csv') && !lower.endsWith('.xls')) {
     throw new HttpError(400, 'Unsupported file format. Please choose an .xlsx, .xls, or .csv file.');
@@ -21,7 +21,7 @@ export async function parseUploadedSpreadsheet(file: File, marksUpload?: MarksUp
   }
 
   const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(buffer, { type: 'array' });
+  const workbook = XLSX.read(buffer, { type: 'array', cellNF: Boolean(dateColumns) });
   const firstSheetName = workbook.SheetNames[0];
   if (!firstSheetName) {
     throw new HttpError(400, 'The uploaded file has no sheets.');
@@ -50,6 +50,8 @@ export async function parseUploadedSpreadsheet(file: File, marksUpload?: MarksUp
     throw new HttpError(400, 'Header row is missing or empty.');
   }
 
+  const start = XLSX.utils.decode_range(sheet['!ref'] ?? 'A1').s;
+
   const rows: ParsedSpreadsheet['rows'] = [];
   for (let i = firstDataIndex; i < matrix.length; i++) {
     const rawRow = matrix[i] ?? [];
@@ -59,7 +61,13 @@ export async function parseUploadedSpreadsheet(file: File, marksUpload?: MarksUp
     for (let c = 0; c < normalizedHeaders.length; c++) {
       const key = normalizedHeaders[c];
       if (!key) continue;
-      const cellStr = String(rawRow[c] ?? '').trim();
+      let cellStr = String(rawRow[c] ?? '').trim();
+      if (dateColumns?.includes(key)) {
+        const cell = sheet[XLSX.utils.encode_cell({ r: start.r + i, c: start.c + c })];
+        if (typeof cell?.v === 'number' && cell.z && XLSX.SSF.is_date(cell.z)) {
+          cellStr = XLSX.SSF.format('yyyy-mm-dd', cell.v, { date1904: workbook.Workbook?.WBProps?.date1904 });
+        }
+      }
       if (cellStr !== '') hasAnyValue = true;
       values[key] = cellStr;
     }

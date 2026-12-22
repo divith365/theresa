@@ -1,4 +1,5 @@
 import { parseTeacherEmployment, type TeacherEmploymentPatch } from '../../shared/teacherEmployment';
+import { BIRTHDAY_FORMAT_ERROR, normalizeBirthday } from '../../shared/birthday';
 import { hashPin } from '../crypto';
 import { handleTeacherBulkUpdate } from './teacherBulkUpdate';
 import { parseUploadedSpreadsheet } from '../excel';
@@ -17,6 +18,7 @@ import { assertTeacherRoleLabelsEnabled, getAppModuleSettings } from '../setting
 import { type AccountStatus, type Env, HttpError, uid, type UserType } from '../types';
 
 type TeacherUpdate = TeacherEmploymentPatch & {
+  birthday?: string | null;
   name?: string;
   phone?: string;
   roleLabelId?: string | null;
@@ -399,7 +401,7 @@ export async function handleAdminRoutes(
 
     const listSql = `SELECT t.id, t.user_id, t.name, u.phone, u.status, u.failed_attempts, u.is_active,
               t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification, t.emergency_contact,
-              t.email, t.designation, t.joining_date, t.updated_at, t.created_at
+              t.email, t.designation, t.joining_date, t.birthday, t.updated_at, t.created_at
        FROM teachers t
        JOIN users u ON u.id = t.user_id
        LEFT JOIN role_labels r ON r.id = t.role_label_id
@@ -434,6 +436,8 @@ export async function handleAdminRoutes(
   if (path === '/api/v1/teachers' && method === 'POST') {
     const admin = await requireAuth(request, env, ['ADMIN']);
     const body = await readJson<TeacherUpdate>(request);
+    const birthday = normalizeBirthday(body.birthday);
+    if (body.birthday != null && !birthday) throw new HttpError(400, BIRTHDAY_FORMAT_ERROR);
     const employment = parseTeacherEmployment(body);
     if (employment.error) throw new HttpError(400, employment.error);
     const { designation = null, joiningDate = null } = employment;
@@ -479,8 +483,8 @@ export async function handleAdminRoutes(
       ).bind(userId, phone, now, admin.id),
       env.DB.prepare(
         `INSERT INTO teachers (id, user_id, name, role_label_id, qualification, emergency_contact,
-          email, designation, joining_date, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(teacherId, userId, name, role?.id ?? null, qualification || null, emergencyContact, email, designation, joiningDate, now, now),
+          email, designation, joining_date, birthday, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(teacherId, userId, name, role?.id ?? null, qualification || null, emergencyContact, email, designation, joiningDate, birthday, now, now),
     ]);
 
     await recordAdminAction(env.DB, admin.id, 'TEACHER_CREATED', userId, name, {
@@ -503,6 +507,7 @@ export async function handleAdminRoutes(
         qualification: qualification || null,
         designation,
         joiningDate,
+        birthday,
         emergencyContact,
         email,
         updatedAt: now,
@@ -1108,6 +1113,7 @@ function mapTeacherRow(r: {
   qualification: string | null;
   designation: string | null;
   joining_date: string | null;
+  birthday: string | null;
   emergency_contact: string | null;
   email: string | null;
   updated_at: string;
@@ -1127,6 +1133,7 @@ function mapTeacherRow(r: {
     qualification: r.qualification,
     designation: r.designation,
     joiningDate: r.joining_date,
+    birthday: r.birthday,
     emergencyContact: r.emergency_contact,
     email: r.email,
     updatedAt: r.updated_at,
@@ -1139,7 +1146,7 @@ async function getTeacherById(db: D1Database, teacherId: string) {
     .prepare(
       `SELECT t.id, t.user_id, t.name, u.phone, u.status, u.failed_attempts, u.is_active,
               t.role_label_id, r.name AS role_label_name, t.photo_url, t.qualification, t.emergency_contact,
-              t.email, t.designation, t.joining_date, t.updated_at, t.created_at
+              t.email, t.designation, t.joining_date, t.birthday, t.updated_at, t.created_at
        FROM teachers t
        JOIN users u ON u.id = t.user_id
        LEFT JOIN role_labels r ON r.id = t.role_label_id
@@ -1167,6 +1174,8 @@ async function updateTeacherInternal(
 ) {
   const existing = await getTeacherById(env.DB, teacherId);
   if (!existing) throw new HttpError(404, 'Teacher not found.');
+  const birthday = normalizeBirthday(input.birthday);
+  if (input.birthday != null && !birthday) throw new HttpError(400, BIRTHDAY_FORMAT_ERROR);
   const employment = parseTeacherEmployment(input);
   if (employment.error) throw new HttpError(400, employment.error);
 
@@ -1235,11 +1244,13 @@ async function updateTeacherInternal(
          email = CASE WHEN ? THEN ? ELSE email END,
          designation = CASE WHEN ? THEN ? ELSE designation END,
          joining_date = CASE WHEN ? THEN ? ELSE joining_date END,
+         birthday = CASE WHEN ? THEN ? ELSE birthday END,
          updated_at = ? WHERE id = ?`
     ).bind(nextName, nextRoleId, Number(input.qualification !== undefined), nextQualification,
       Number(input.emergencyContact !== undefined), nextEmergencyContact, Number(input.email !== undefined), email,
       Number(employment.designation !== undefined), employment.designation ?? null,
-      Number(employment.joiningDate !== undefined), employment.joiningDate ?? null, now, teacherId),
+      Number(employment.joiningDate !== undefined), employment.joiningDate ?? null,
+      Number(input.birthday !== undefined), birthday, now, teacherId),
   ]);
 
   if (input.roleLabelId !== undefined && nextRoleId !== existing.roleLabelId) {

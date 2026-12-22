@@ -1,0 +1,21 @@
+.welcome-celebration span {
+  position: absolute;
+  bottom: -1.5rem;
+  left: 55%;
+  animation: welcome-float 3s ease-out both;
+}
+
+.welcome-celebration span:nth-child(2) { left: 65%; animation-delay: 0.2s; }
+.welcome-celebration span:nth-child(3) { left: 73%; animation-delay: 0.5s; }
+.welcome-celebration span:nth-child(4) { left: 82%; animation-delay: 0.1s; }
+.welcome-celebration span:nth-child(5) { left: 91%; animation-delay: 0.4s; }
+
+@keyframes welcome-float {
+  0% { transform: translateY(0); opacity: 0; }
+  22% { opacity: 0.85; }
+  100% { transform: translateY(-9rem); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-celebration { display: none; }
+}

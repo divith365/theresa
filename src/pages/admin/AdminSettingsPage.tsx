@@ -19,12 +19,14 @@ import {
   Tags,
   Users,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
 import { CurriculumSettingsCard } from '../../components/settings/CurriculumSettingsCard';
 import { FeeSettingsCard } from '../../components/settings/FeeSettingsCard';
+import { ScheduledGreetingsCard } from '../../components/settings/ScheduledGreetingsCard';
 import { TeacherRolesCard } from '../../components/settings/TeacherRolesCard';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -560,6 +562,9 @@ export function AdminSettingsPage() {
             {renderSection('Student Portal Modules', GraduationCap, STUDENT_MODULES)}
             {renderSection('Account Security Settings', ShieldCheck, ACCOUNT_MODULES)}
             {renderSection('Academic Portal Modules', BookOpen, ACADEMIC_MODULES)}
+            <SettingsSection title="Scheduled Greetings" icon={Sparkles}>
+              <ScheduledGreetingsCard />
+            </SettingsSection>
             {session?.isSuperAdmin && <SettingsSection title="College Admin Accounts" icon={Users}>
               <SuperAdminAccountPanel />
             </SettingsSection>}

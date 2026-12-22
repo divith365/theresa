@@ -1,5 +1,6 @@
 import type { RosterBulkAuditRecord, RosterUpdatePreview, RosterUpdateRow } from '../../shared/studentBulkUpdate';
-import { TEACHER_BULK_FIELDS, TEACHER_UPDATE_COLUMNS, type TeacherUpdateValues } from '../../shared/teacherBulkUpdate';
+import { LEGACY_TEACHER_UPDATE_COLUMNS, TEACHER_BULK_FIELDS, TEACHER_ORIGINAL_COLUMNS, type TeacherUpdateValues } from '../../shared/teacherBulkUpdate';
+import { normalizeTeacherJoiningDate, parseTeacherEmployment } from '../../shared/teacherEmployment';
 import { parseUploadedSpreadsheet } from '../excel';
 import { isValidIndianPhone, json, normalizeIndianPhone, readJson, requireAuth } from '../helpers';
 import { type Env, HttpError, uid } from '../types';
@@ -7,7 +8,7 @@ import { type Env, HttpError, uid } from '../types';
 type Change = RosterUpdateRow<TeacherUpdateValues> & { id: string };
 const previewFilter = "id = ? AND kind = 'TEACHERS' AND created_by = ? AND expires_at > ? AND json_extract(payload, '$.workflow') = 'UPDATE'";
 const auditFilter = "id = ? AND action = 'TEACHERS_BULK_UPDATED' AND json_extract(details, '$.auditVersion') = 1";
-const teacherSelect = `SELECT t.id, t.name, t.qualification, u.phone
+const teacherSelect = `SELECT t.id, t.name, t.qualification, t.designation, t.joining_date AS joiningDate, u.phone
   FROM teachers t JOIN users u ON u.id = t.user_id AND u.is_active = 1
   WHERE t.id IN (SELECT value FROM json_each(?))`;
 type StoredTeacher = TeacherUpdateValues & { id: string };
@@ -17,9 +18,13 @@ const candidates = `WITH changes AS (
          json_extract(value, '$.before.name') AS old_name,
          json_extract(value, '$.before.phone') AS old_phone,
          json_extract(value, '$.before.qualification') AS old_qualification,
+         json_extract(value, '$.before.designation') AS old_designation,
+         json_extract(value, '$.before.joiningDate') AS old_joining_date,
          json_extract(value, '$.after.name') AS name,
          json_extract(value, '$.after.phone') AS phone,
-         json_extract(value, '$.after.qualification') AS qualification
+         json_extract(value, '$.after.qualification') AS qualification,
+         json_extract(value, '$.after.designation') AS designation,
+         json_extract(value, '$.after.joiningDate') AS joining_date
   FROM json_each(?)
 )`;
 
@@ -43,11 +48,13 @@ async function applyBatch(
         SELECT 1 FROM changes c LEFT JOIN teachers t ON t.id = c.id LEFT JOIN users u ON u.id = t.user_id
         WHERE t.id IS NULL OR u.is_active IS NOT 1 OR t.name IS NOT c.old_name
           OR t.qualification IS NOT c.old_qualification OR u.phone IS NOT c.old_phone
+          OR t.designation IS NOT c.old_designation OR t.joining_date IS NOT c.old_joining_date
           OR (c.phone != c.old_phone AND EXISTS (SELECT 1 FROM users WHERE phone = c.phone))
       ) THEN json('teacher bulk update conflict') ELSE NULL END AS checked`).bind(payload, ...claim.values),
       db.prepare(`${candidates} UPDATE users SET phone = c.phone
         FROM changes c JOIN teachers t ON t.id = c.id WHERE users.id = t.user_id AND c.phone != c.old_phone`).bind(payload),
-      db.prepare(`${candidates} UPDATE teachers SET name = c.name, qualification = c.qualification, updated_at = ?
+      db.prepare(`${candidates} UPDATE teachers SET name = c.name, qualification = c.qualification,
+        designation = c.designation, joining_date = c.joining_date, updated_at = ?
         FROM changes c WHERE teachers.id = c.id`).bind(payload, now),
       ...auditStatements,
     ]);
@@ -104,42 +111,62 @@ export async function handleTeacherBulkUpdate(path: string, method: string, requ
   if (path === '/api/v1/teachers/bulk-update/preview') {
     const file = (await request.formData()).get('file');
     if (!(file instanceof File)) throw new HttpError(400, 'Choose an Excel file from Teachers → Export.');
-    const { rows, headers } = await parseUploadedSpreadsheet(file);
-    if (!TEACHER_UPDATE_COLUMNS.every((column) => headers.includes(column.toLowerCase()))) {
-      throw new HttpError(400, 'Download a fresh file from Teachers → Export and fill in the New columns.');
-    }
-    const edited = rows.filter(({ values }) => values['new name'] || values['new phone'] || values['new qualification']);
-    const ids = edited.map(({ values }) => values['teacher id']);
-    const phones = edited.map(({ values }) => normalizeIndianPhone(values['new phone'] ?? ''));
+    const { rows, headers } = await parseUploadedSpreadsheet(file, undefined, ['date of joining', 'original date of joining']);
+    const direct = ['Teacher ID', ...TEACHER_ORIGINAL_COLUMNS, ...TEACHER_BULK_FIELDS.map(({ column }) => column)]
+      .every((column) => headers.includes(column.toLowerCase()));
+    const legacy = LEGACY_TEACHER_UPDATE_COLUMNS.every((column) => headers.includes(column.toLowerCase()));
+    if (!direct && !legacy) throw new HttpError(400, 'Download a fresh file from Teachers → Export and edit the supported columns.');
+
+    const edited = rows.flatMap(({ rowNumber, values }) => {
+      const original: Partial<Record<keyof TeacherUpdateValues, string>> = {};
+      const edit: Partial<Record<keyof TeacherUpdateValues, string>> = {};
+      for (const { key, column } of TEACHER_BULK_FIELDS) {
+        const header = column.toLowerCase();
+        const originalValue = values[direct ? `original ${header}` : header] ?? '';
+        const inputValue = values[direct ? header : `new ${header}`] ?? '';
+        const previous = key === 'joiningDate' ? normalizeTeacherJoiningDate(originalValue) : originalValue;
+        const value = key === 'joiningDate' ? normalizeTeacherJoiningDate(inputValue) : inputValue;
+        if (!value || (direct ? value === previous : key === 'designation' || key === 'joiningDate')) continue;
+        original[key] = previous;
+        edit[key] = value;
+      }
+      return Object.keys(edit).length ? [{ rowNumber, id: values['teacher id'], original, edit }] : [];
+    });
+    if (!edited.length) return json({ previewId: null, changes: [], errors: [] });
+    const ids = edited.map(({ id }) => id);
+    const phones = edited.map(({ edit }) => normalizeIndianPhone(edit.phone ?? ''));
     const [roster, usedPhones] = await db.batch<StoredTeacher>([
       db.prepare(teacherSelect).bind(JSON.stringify(ids)),
       db.prepare('SELECT phone FROM users WHERE phone IN (SELECT value FROM json_each(?))').bind(JSON.stringify(phones)),
     ]);
-    const teachers = new Map(roster.results.map((teacher) => [teacher.id, teacher]));
+    const teachers = new Map(roster.results.map(({ id, ...teacher }) => [id, teacher]));
     const occupiedPhones = new Set(usedPhones.results.map(({ phone }) => phone));
     const seenIds = new Set<string>();
     const changes: Change[] = [];
     const errors: RosterUpdatePreview<TeacherUpdateValues>['errors'] = [];
-    for (const { rowNumber, values } of edited) {
-      const id = values['teacher id'];
-      const teacher = teachers.get(id);
-      if (!teacher || seenIds.has(id)) {
+    for (const { rowNumber, id, original, edit } of edited) {
+      const before = teachers.get(id);
+      if (!before || seenIds.has(id)) {
         errors.push({ rowNumber, message: 'Teacher ID is missing, repeated, or no longer belongs to an active teacher.' });
         continue;
       }
       seenIds.add(id);
-      const newName = values['new name'];
-      const newPhone = values['new phone'];
-      const newQualification = values['new qualification'];
-      const before = { name: teacher.name, phone: teacher.phone, qualification: teacher.qualification };
+      const { name: newName, phone: newPhone, qualification: newQualification } = edit;
+      const optionalValue = (value: string | undefined) => value?.toUpperCase() === 'CLEAR' ? null : value;
+      const employment = parseTeacherEmployment({ designation: optionalValue(edit.designation), joiningDate: optionalValue(edit.joiningDate) });
+      if (employment.error) {
+        errors.push({ rowNumber, message: employment.error });
+        continue;
+      }
       const after = {
         name: newName || before.name,
         phone: newPhone ? normalizeIndianPhone(newPhone) : before.phone,
         qualification: newQualification ? (newQualification.toUpperCase() === 'CLEAR' ? null : newQualification) : before.qualification,
+        designation: employment.designation === undefined ? before.designation : employment.designation,
+        joiningDate: employment.joiningDate === undefined ? before.joiningDate : employment.joiningDate,
       };
-      if ((newName && values.name !== before.name) ||
-          (newPhone && normalizeIndianPhone(values.phone ?? '') !== before.phone) ||
-          (newQualification && (values.qualification || null) !== before.qualification)) {
+      if (TEACHER_BULK_FIELDS.some(({ key }) => edit[key] !== undefined &&
+        (key === 'phone' ? normalizeIndianPhone(original[key] ?? '') : original[key] ?? '') !== (before[key] ?? ''))) {
         errors.push({ rowNumber, message: 'This teacher has changed since export. Download a fresh export and reapply the edit.' });
         continue;
       }
@@ -161,7 +188,7 @@ export async function handleTeacherBulkUpdate(path: string, method: string, requ
         continue;
       }
       if (phoneChanged) occupiedPhones.add(after.phone);
-      if (before.name !== after.name || phoneChanged || before.qualification !== after.qualification) {
+      if (TEACHER_BULK_FIELDS.some(({ key }) => before[key] !== after[key])) {
         changes.push({ id, rowNumber, name: before.name, before, after });
       }
     }
@@ -186,6 +213,9 @@ export async function handleTeacherBulkUpdate(path: string, method: string, requ
     .bind(...claim).first<{ payload: string }>();
   if (!stored) throw new HttpError(409, 'This preview expired or was already applied. Upload the export again.');
   const { changes } = JSON.parse(stored.payload) as { changes: Change[] };
+  if (changes.some(({ before }) => before.joiningDate === undefined || before.designation === undefined)) {
+    throw new HttpError(409, 'This preview was created before the update. Upload the export again.');
+  }
   const auditChanges = changes.map(({ id, name, before, after }) => ({
     id, name,
     fields: TEACHER_BULK_FIELDS.filter(({ key }) => before[key] !== after[key])

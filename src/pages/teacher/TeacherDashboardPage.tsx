@@ -3,8 +3,9 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { CalendarOff, ChevronRight, ClipboardCheck, GraduationCap, MapPin } from 'lucide-react';
 import { api } from '../../api/client';
-import { queryKeys, useModuleSettings } from '../../api/hooks';
+import { queryKeys, useDashboardGreetings, useModuleSettings } from '../../api/hooks';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
+import { WelcomeGreeting } from '../../components/common/WelcomeGreeting';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { AppShell } from '../../components/layout/AppShell';
 import { LatestNoticesWidget, NoticeBellButton } from '../../components/notices/LatestNoticesWidget';
@@ -14,6 +15,7 @@ import { formatISTShort } from '../../utils/date';
 
 export function TeacherDashboardPage() {
   const { session } = useAuth();
+  const greetings = useDashboardGreetings(session?.userId);
   const navigate = useNavigate();
 
   const [noticesOpen, setNoticesOpen] = useState(false);
@@ -69,9 +71,9 @@ export function TeacherDashboardPage() {
 
         <CollegeBanner compact />
 
-        <section className="flex items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-teal-800 to-teal-600 p-5 text-white shadow-sm">
+        <section className="relative flex items-center justify-between gap-3 overflow-hidden rounded-2xl bg-gradient-to-r from-teal-800 to-teal-600 p-5 text-white shadow-sm">
           <div className="min-w-0 break-words">
-            <p className="text-sm text-teal-100">Welcome back</p>
+            <WelcomeGreeting birthday={teacher?.birthday} joiningDate={teacher?.joiningDate} greetings={greetings.data} />
             <h2 className="mt-1 text-xl font-bold">{teacher?.name ?? session?.name ?? 'Faculty'}</h2>
             <p className="mt-1 text-sm text-teal-100">{teacher?.roleLabelName || 'Faculty'} · BSc Nursing</p>
           </div>

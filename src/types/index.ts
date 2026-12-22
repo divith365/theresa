@@ -48,6 +48,7 @@ export interface RoleLabel {
 }
 
 export interface TeacherProfile {
+  birthday?: string | null;
   id: string;
   userId: string;
   name: string;
@@ -79,6 +80,7 @@ export interface StudentFeeSummaryBrief {
 }
 
 export interface StudentRecord {
+  birthday?: string | null;
   photoUrl?: string | null;
   id: string;
   userId: string;

@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { BIRTHDAY_FORMAT_ERROR, isValidBirthday } from '../../../shared/birthday';
 import { isBillingMonth } from '../../../shared/studentHostelStatus';
 import { api, ApiError } from '../../api/client';
 import { queryKeys, useModuleSettings } from '../../api/hooks';
@@ -43,6 +44,7 @@ export function StudentFormModal({
   const [rollNumber, setRollNumber] = useState('');
   const [registrationNumber, setRegistrationNumber] = useState('');
   const [name, setName] = useState('');
+  const [birthday, setBirthday] = useState('');
   const [phone, setPhone] = useState('');
   const [parentPhone, setParentPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -61,6 +63,7 @@ export function StudentFormModal({
       setRollNumber(student?.rollNumber ?? '');
       setRegistrationNumber(student?.registrationNumber ?? '');
       setName(student?.name ?? '');
+      setBirthday(student?.birthday ?? '');
       setPhone(student?.phone ?? '');
       setParentPhone(student?.parentPhone ?? '');
       setEmail(student?.email ?? '');
@@ -79,6 +82,7 @@ export function StudentFormModal({
     if (!rollNumber.trim()) return 'Roll number is required.';
     if (!name.trim()) return 'Student name is required.';
     if (name.trim().length > 100) return 'Student name must be 100 characters or fewer.';
+    if (canEditHostel && birthday && !isValidBirthday(birthday)) return BIRTHDAY_FORMAT_ERROR;
     if (!isValidIndianPhone(phone)) return 'Student phone must be a valid 10-digit Indian mobile number.';
     if (parentPhone.trim() && !isValidIndianPhone(parentPhone)) {
       return 'Parent phone must be a valid 10-digit Indian mobile number.';
@@ -104,6 +108,7 @@ export function StudentFormModal({
           parentPhone: parentPhone.trim() ? normalizeIndianPhone(parentPhone) : null,
           semester: year,
           hostelStatus,
+          birthday: canEditContact && birthday !== (student.birthday ?? '') ? birthday || null : undefined,
           ...(canEditContact && {
             email: email.trim() !== (student.email ?? '') ? email.trim() || null : undefined,
             emergencyContact: emergencyContact.trim() !== (student.emergencyContact ?? '') ? emergencyContact.trim() || null : undefined,
@@ -121,6 +126,7 @@ export function StudentFormModal({
           parentPhone: parentPhone.trim() ? normalizeIndianPhone(parentPhone) : undefined,
           semester: year,
           hostelStatus,
+          birthday: birthday || null,
         });
         showToast('Student added in Pending PIN state.');
       }
@@ -200,6 +206,9 @@ export function StudentFormModal({
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Kavya Subramanian"
           />
+
+          {canEditHostel && <Input label="Birthday (optional)" placeholder="DD-MM or DD-MM-YYYY" value={birthday} maxLength={10}
+            onChange={(e) => setBirthday(e.target.value)} />}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Input

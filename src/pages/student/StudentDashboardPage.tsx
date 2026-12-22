@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Award, Eye, EyeOff, IndianRupee } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { queryKeys, useModuleSettings } from '../../api/hooks';
+import { queryKeys, useDashboardGreetings, useModuleSettings } from '../../api/hooks';
 import { AppShell } from '../../components/layout/AppShell';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
+import { WelcomeGreeting } from '../../components/common/WelcomeGreeting';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useAuth } from '../../context/AuthContext';
 import { FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, type FeeAccount } from '../../../shared/feePassbook';
@@ -19,6 +20,7 @@ const accountTone: Record<FeeAccount, string> = {
 
 export function StudentDashboardPage() {
   const { session } = useAuth();
+  const greetings = useDashboardGreetings(session?.userId);
   const [hiddenFeeAmounts, setHiddenFeeAmounts] = useState<Record<FeeAccount, boolean>>({
     COLLEGE: false, ACCOMMODATION: false, FOOD: false,
   });
@@ -45,9 +47,9 @@ export function StudentDashboardPage() {
   return <AppShell title="Student Dashboard" subtitle="Your college account at a glance">
     <div className="space-y-5">
       <CollegeBanner compact />
-      <section className="flex items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-teal-800 to-teal-600 p-5 text-white shadow-sm">
+      <section className="relative flex items-center justify-between gap-3 overflow-hidden rounded-2xl bg-gradient-to-r from-teal-800 to-teal-600 p-5 text-white shadow-sm">
         <div className="min-w-0 break-words">
-          <p className="text-sm text-teal-100">Welcome back</p>
+          <WelcomeGreeting birthday={profile.data?.birthday} greetings={greetings.data} />
           <h2 className="mt-1 text-xl font-bold">{studentName}</h2>
           <p className="mt-1 text-sm text-teal-100">{profile.data?.rollNumber ? `Roll No. ${profile.data.rollNumber}` : 'Your results and account summary'}</p>
         </div>

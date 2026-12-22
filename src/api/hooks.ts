@@ -1,9 +1,11 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { greetingDateInIST } from '../../shared/scheduledGreetings';
 import { api } from './client';
 import type { ModuleSettings, UserType } from '../types';
 
 export const queryKeys = {
+  scheduledGreetings: ['scheduled-greetings'] as const,
   adminStats: ['admin', 'stats'] as const,
   lockedUsers: ['admin', 'locked'] as const,
   roles: ['admin', 'roles'] as const,
@@ -46,6 +48,22 @@ export function useExamsAndSubjects(year = 1, enabled = true) {
     queryFn: () => api.getExamsAndSubjects(year),
     enabled,
     staleTime: 5 * 60 * 1000,
+  });
+}
+
+export function useDashboardGreetings(userId?: string) {
+  const [day, setDay] = useState(greetingDateInIST);
+
+  useEffect(() => {
+    const midnight = Date.parse(`${day}T00:00:00+05:30`) + 86_400_000;
+    const timer = window.setTimeout(() => setDay(greetingDateInIST()), Math.max(100, midnight - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [day]);
+
+  return useQuery({
+    queryKey: [...queryKeys.scheduledGreetings, 'dashboard', userId, day],
+    queryFn: api.getDashboardGreetings,
+    enabled: Boolean(userId),
   });
 }
 

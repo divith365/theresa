@@ -4,6 +4,7 @@ import type { StudentHostelFilter, StudentHostelStatusChange } from '../../share
 import type { RosterBulkAuditRecord } from '../../shared/studentBulkUpdate';
 import type { BackupOverview, BackupZipStatus } from '../../shared/backups';
 import type { MarksImportMode } from '../../shared/semesterTemplates';
+import type { DashboardGreeting, ScheduledGreeting, ScheduledGreetingInput } from '../../shared/scheduledGreetings';
 import type { MarksVersion, MarksVersionPreview } from '../../shared/marksVersions';
 import type { StudentSort, TeacherSort } from '../../shared/rosterSort';
 import type { FeeAccount, PassbookEntry, PassbookPosting, PassbookReportScope, PassbookStudent, StudentPassbook } from '../../shared/feePassbook';
@@ -296,6 +297,22 @@ export const api = {
   },
 
   // Admin stats & lock/reset
+  getScheduledGreetings: (): Promise<ScheduledGreeting[]> => USE_MOCK
+    ? runMock(() => mock.apiGetScheduledGreetings()) : http('/api/v1/admin/scheduled-greetings'),
+
+  getDashboardGreetings: (): Promise<DashboardGreeting[]> => USE_MOCK
+    ? runMock(() => mock.apiGetDashboardGreetings()) : http('/api/v1/me/scheduled-greetings'),
+
+  saveScheduledGreeting: (input: ScheduledGreetingInput, id?: string): Promise<ScheduledGreeting> => USE_MOCK
+    ? runMock(() => mock.apiSaveScheduledGreeting(input, id))
+    : http(id ? `/api/v1/admin/scheduled-greetings/${encodeURIComponent(id)}` : '/api/v1/admin/scheduled-greetings', {
+      method: id ? 'PUT' : 'POST', body: JSON.stringify(input),
+    }),
+
+  deleteScheduledGreeting: (id: string): Promise<{ deleted: boolean }> => USE_MOCK
+    ? runMock(() => mock.apiDeleteScheduledGreeting(id))
+    : http(`/api/v1/admin/scheduled-greetings/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
   getAdminStats: (): Promise<AdminStats> =>
     USE_MOCK ? runMock(() => mock.apiGetAdminStats()) : http<AdminStats>('/api/v1/admin/stats'),
 
@@ -366,6 +383,7 @@ export const api = {
       : http<TeacherProfile>(`/api/v1/teachers/${encodeURIComponent(id)}`),
 
   createTeacher: (input: {
+    birthday?: string | null;
     name: string;
     phone: string;
     roleLabelId?: string | null;
@@ -384,6 +402,7 @@ export const api = {
     input: {
       name?: string; phone?: string; roleLabelId?: string | null; qualification?: string;
       designation?: string | null; joiningDate?: string | null; emergencyContact?: string | null; email?: string | null;
+      birthday?: string | null;
     }
   ): Promise<TeacherProfile> =>
     USE_MOCK
@@ -464,6 +483,7 @@ export const api = {
       : http(`/api/v1/curriculum/${encodeURIComponent(subjectId)}`, { method: 'DELETE' }),
 
   createStudent: (input: {
+    birthday?: string | null;
     rollNumber: string;
     registrationNumber?: string;
     name: string;
@@ -480,6 +500,7 @@ export const api = {
   updateStudent: (
     id: string,
     input: {
+      birthday?: string | null;
       rollNumber?: string;
       registrationNumber?: string | null;
       name?: string;

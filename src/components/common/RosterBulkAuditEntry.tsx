@@ -7,7 +7,7 @@ import { api } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import type { AdminActionLog } from '../../types';
-import { formatIST } from '../../utils/date';
+import { formatDateDMY, formatIST } from '../../utils/date';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/Modal';
@@ -69,7 +69,10 @@ export function RosterBulkAuditEntry({ log }: { log: AdminActionLog }) {
                   {fields.map(({ field, before, after }) => (
                     <div key={field} className="grid gap-1 text-xs sm:grid-cols-[8rem_minmax(0,1fr)]">
                       <dt className="font-medium text-slate-600">{fieldLabels.find(({ key }) => key === field)?.column}</dt>
-                      <dd className="break-words text-slate-800">{before ?? 'None'} → {after ?? 'None'}</dd>
+                      <dd className="break-words text-slate-800">
+                        {field === 'joiningDate' && before ? formatDateDMY(before) : before ?? 'None'}
+                        {' → '}{field === 'joiningDate' && after ? formatDateDMY(after) : after ?? 'None'}
+                      </dd>
                     </div>
                   ))}
                 </dl>

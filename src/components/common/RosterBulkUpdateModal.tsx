@@ -1,21 +1,18 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { STUDENT_BULK_FIELDS, type RosterUpdatePreview, type StudentUpdateValues } from '../../../shared/studentBulkUpdate';
-import type { TeacherUpdateValues } from '../../../shared/teacherBulkUpdate';
+import { TEACHER_BULK_FIELDS, type TeacherUpdateValues } from '../../../shared/teacherBulkUpdate';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
+import { formatDateDMY } from '../../utils/date';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { ExcelTransferSteps } from './ExcelTransferSteps';
 
 type Values = Partial<StudentUpdateValues & TeacherUpdateValues>;
 const studentFields = STUDENT_BULK_FIELDS.map(({ key, column }) => [key, column] as const);
-const teacherFields = [
-  ['name', 'Name'],
-  ['phone', 'Mobile number'],
-  ['qualification', 'Qualification'],
-] as const satisfies ReadonlyArray<readonly [keyof TeacherUpdateValues, string]>;
+const teacherFields = TEACHER_BULK_FIELDS.map(({ key, column }) => [key, column] as const);
 
 export function RosterBulkUpdateModal({ kind, onClose, onExport, exporting, canExport }: {
   kind: 'student' | 'teacher';
@@ -74,7 +71,8 @@ export function RosterBulkUpdateModal({ kind, onClose, onExport, exporting, canE
       {!preview && <ExcelTransferSteps
         downloadLabel={`Export ${rosterLabel}`}
         downloadHint={isTeacher
-          ? <>Fill only the New columns. Blank cells keep the current value. Enter CLEAR to remove a qualification.</>
+          ? <>Edit Name, Phone, Qualification, Designation, or Date of Joining in a fresh export. Use DD-MM-YYYY for dates.
+            Blank cells keep the current value. Type CLEAR to remove an optional value.</>
           : <>Edit the name, roll number, registration number, phones, email, emergency contact, or address in a fresh export.
             Type CLEAR to remove an optional value.</>}
         onDownload={() => void onExport()}
@@ -98,7 +96,10 @@ export function RosterBulkUpdateModal({ kind, onClose, onExport, exporting, canE
           {preview.changes.map(({ rowNumber, name, before, after }) => <li key={rowNumber} className="break-words p-2 text-sm">
             <p className="font-medium">{name}</p>
             {fields.filter(([key]) => before[key] !== after[key]).map(([key, label]) => (
-              <p key={key} className="text-xs text-slate-700">{label} · {before[key] ?? 'None'} → {after[key] ?? 'None'}</p>
+              <p key={key} className="text-xs text-slate-700">
+                {label} · {key === 'joiningDate' && before[key] ? formatDateDMY(before[key]) : before[key] ?? 'None'}
+                {' → '}{key === 'joiningDate' && after[key] ? formatDateDMY(after[key]) : after[key] ?? 'None'}
+              </p>
             ))}
           </li>)}
         </ul>}

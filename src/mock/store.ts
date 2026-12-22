@@ -72,6 +72,8 @@ import { parseSpreadsheetFile } from '../utils/excel';
 import { calculateLeaveDays, getISTDateKey } from '../utils/date';
 import { parseFeeAmount } from '../../shared/feeAmounts';
 import { parseTeacherEmployment, type TeacherEmploymentPatch } from '../../shared/teacherEmployment';
+import { BIRTHDAY_FORMAT_ERROR, normalizeBirthday } from '../../shared/birthday';
+import { greetingDateInIST, parseScheduledGreeting, type ScheduledGreeting, type ScheduledGreetingInput } from '../../shared/scheduledGreetings';
 import {
   DEFAULT_RECEIPT_START, MAX_RECEIPT_NUMBER,
   parseHostelAllocations, parseReceiptNumber,
@@ -166,6 +168,46 @@ function getUserDisplayName(db: MockDatabaseState, user: UserRecord): string {
     return db.teachers.find((t) => t.userId === user.id)?.name ?? 'Teacher';
   }
   return db.students.find((s) => s.userId === user.id)?.name ?? 'Student';
+}
+
+const MOCK_SCHEDULED_GREETINGS = 'theresa-mock-scheduled-greetings';
+
+function loadMockGreetings(): ScheduledGreeting[] {
+  return JSON.parse(localStorage.getItem(MOCK_SCHEDULED_GREETINGS) ?? '[]');
+}
+
+export async function apiGetScheduledGreetings() {
+  requireSession(['ADMIN']);
+  return loadMockGreetings().sort((a, b) => b.startsOn.localeCompare(a.startsOn));
+}
+
+export async function apiGetDashboardGreetings() {
+  const { user } = requireSession(['STUDENT', 'TEACHER']);
+  const day = greetingDateInIST();
+  return loadMockGreetings()
+    .filter((greeting) => greeting.startsOn <= day && day <= greeting.endsOn &&
+      (greeting.audience === 'BOTH' || greeting.audience === user.userType))
+    .sort((a, b) => b.startsOn.localeCompare(a.startsOn))
+    .map(({ id, message, animate }) => ({ id, message, animate }));
+}
+
+export async function apiSaveScheduledGreeting(input: ScheduledGreetingInput, id?: string) {
+  requireSession(['ADMIN']);
+  const parsed = parseScheduledGreeting(input);
+  if ('error' in parsed) throw new ApiError(400, parsed.error);
+  const greetings = loadMockGreetings();
+  if (id && !greetings.some((greeting) => greeting.id === id)) throw new ApiError(404, 'Greeting not found.');
+  const saved = { id: id ?? uid('greet'), ...parsed.greeting };
+  localStorage.setItem(MOCK_SCHEDULED_GREETINGS, JSON.stringify([saved, ...greetings.filter((greeting) => greeting.id !== id)]));
+  return saved;
+}
+
+export async function apiDeleteScheduledGreeting(id: string) {
+  requireSession(['ADMIN']);
+  const greetings = loadMockGreetings();
+  if (!greetings.some((greeting) => greeting.id === id)) throw new ApiError(404, 'Greeting not found.');
+  localStorage.setItem(MOCK_SCHEDULED_GREETINGS, JSON.stringify(greetings.filter((greeting) => greeting.id !== id)));
+  return { deleted: true };
 }
 
 function requireSession(allowed?: UserType[]): { db: MockDatabaseState; session: AuthSession; user: UserRecord } {
@@ -927,6 +969,7 @@ export async function apiGetTeacherById(teacherId: string): Promise<TeacherProfi
 }
 
 export async function apiCreateTeacher(input: TeacherEmploymentPatch & {
+  birthday?: string | null;
   name: string;
   phone: string;
   roleLabelId?: string | null;
@@ -936,6 +979,8 @@ export async function apiCreateTeacher(input: TeacherEmploymentPatch & {
 }): Promise<TeacherProfile> {
   const { db, user: admin } = requireSession(['ADMIN']);
   const employment = parseTeacherEmployment(input);
+  const birthday = normalizeBirthday(input.birthday);
+  if (input.birthday != null && !birthday) throw new ApiError(400, BIRTHDAY_FORMAT_ERROR);
   if (employment.error) throw new ApiError(400, employment.error);
   const name = input.name.trim();
   const phone = normalizeIndianPhone(input.phone);
@@ -988,6 +1033,7 @@ export async function apiCreateTeacher(input: TeacherEmploymentPatch & {
     photoUrl: null,
     qualification: qualification || null,
     designation: employment.designation ?? null,
+    birthday,
     joiningDate: employment.joiningDate ?? null,
     emergencyContact,
     email,
@@ -1004,12 +1050,14 @@ export async function apiCreateTeacher(input: TeacherEmploymentPatch & {
 
 export async function apiUpdateTeacher(
   teacherId: string,
-  input: TeacherEmploymentPatch & { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null; email?: string | null }
+  input: TeacherEmploymentPatch & { name?: string; phone?: string; roleLabelId?: string | null; qualification?: string; emergencyContact?: string | null; email?: string | null; birthday?: string | null }
 ): Promise<TeacherProfile> {
   const { db, user: admin } = requireSession(['ADMIN']);
   const teacher = db.teachers.find((t) => t.id === teacherId && t.isActive);
   if (!teacher) throw new ApiError(404, 'Teacher not found.');
   const employment = parseTeacherEmployment(input);
+  const birthday = normalizeBirthday(input.birthday);
+  if (input.birthday != null && !birthday) throw new ApiError(400, BIRTHDAY_FORMAT_ERROR);
   if (employment.error) throw new ApiError(400, employment.error);
   const user = db.users.find((u) => u.id === teacher.userId);
   if (!user) throw new ApiError(404, 'Associated user record not found.');
@@ -1057,6 +1105,7 @@ export async function apiUpdateTeacher(
   }
   if (employment.designation !== undefined) teacher.designation = employment.designation;
   if (employment.joiningDate !== undefined) teacher.joiningDate = employment.joiningDate;
+  if (input.birthday !== undefined) teacher.birthday = birthday;
   if (input.emergencyContact !== undefined) {
     const raw = (input.emergencyContact ?? '').trim();
     const emergencyContact = raw ? normalizeIndianPhone(raw) : null;
@@ -1303,7 +1352,7 @@ export async function apiGetStudents(params?: {
   const safePage = Math.min(page, totalPages);
   const items = attachMockAdminFeeSummaries(
     session.userType,
-    list.slice((safePage - 1) * pageSize, safePage * pageSize)
+    list.slice((safePage - 1) * pageSize, safePage * pageSize).map((student) => ({ ...student, birthday: undefined }))
   );
 
   return { items, total, page: safePage, pageSize, totalPages };
@@ -1337,7 +1386,7 @@ export async function apiGlobalSearchStudents(
   const safePage = Math.min(page, totalPages);
   const items = attachMockAdminFeeSummaries(
     session.userType,
-    matches.slice((safePage - 1) * pageSize, safePage * pageSize)
+    matches.slice((safePage - 1) * pageSize, safePage * pageSize).map((student) => ({ ...student, birthday: undefined }))
   );
   return { items, total, page: safePage, pageSize, totalPages };
 }
@@ -1353,7 +1402,9 @@ export async function apiGetStudentById(studentId: string): Promise<{
   if (!student) {
     throw new ApiError(404, 'Student not found.');
   }
-  const [enrichedStudent] = attachMockAdminFeeSummaries(session.userType, [{ ...student, dayScholar: mockDayScholar(db, student.id) }]);
+  const [enrichedStudent] = attachMockAdminFeeSummaries(session.userType, [{
+    ...student, birthday: session.userType === 'ADMIN' ? student.birthday : undefined, dayScholar: mockDayScholar(db, student.id),
+  }]);
   const settings = loadMockModuleSettings();
   if (!settings.marksEnabled || !settings.featureEntitlements.marksEnabled) {
     return { student: enrichedStudent, subjects: [], exams: [], marks: [] };
@@ -1376,6 +1427,7 @@ export async function apiGetStudentById(studentId: string): Promise<{
 }
 
 export async function apiCreateStudent(input: {
+  birthday?: string | null;
   rollNumber: string;
   registrationNumber?: string;
   name: string;
@@ -1386,6 +1438,8 @@ export async function apiCreateStudent(input: {
   hostelStatus?: StudentHostelStatusChange;
 }): Promise<StudentRecord> {
   const { db, user: actor } = requireSession(['ADMIN']);
+  const birthday = normalizeBirthday(input.birthday);
+  if (input.birthday != null && !birthday) throw new ApiError(400, BIRTHDAY_FORMAT_ERROR);
   if (input.hostelStatus && actor.userType !== 'ADMIN') throw new ApiError(403, 'Only an administrator can change hostel status.');
   if (input.hostelStatus && !isBillingMonth(input.hostelStatus.effectiveMonth)) throw new ApiError(400, 'Choose a valid effective month.');
   const semester = input.semester ?? input.year ?? 1;
@@ -1432,6 +1486,7 @@ export async function apiCreateStudent(input: {
   });
 
   const student: StudentRecord = {
+    birthday,
     id: studentId,
     userId,
     rollNumber,
@@ -1460,6 +1515,7 @@ export async function apiCreateStudent(input: {
 export async function apiUpdateStudent(
   studentId: string,
   input: {
+    birthday?: string | null;
     rollNumber?: string;
     registrationNumber?: string | null;
     name?: string;
@@ -1470,6 +1526,9 @@ export async function apiUpdateStudent(
   } & StudentContactPatch
 ): Promise<StudentRecord> {
   const { db, session } = requireSession(['ADMIN', 'TEACHER']);
+  if (input.birthday !== undefined && session.userType !== 'ADMIN') throw new ApiError(403, 'Only an administrator can edit student birthdays.');
+  const birthday = normalizeBirthday(input.birthday);
+  if (input.birthday != null && !birthday) throw new ApiError(400, BIRTHDAY_FORMAT_ERROR);
   if (input.hostelStatus && session.userType !== 'ADMIN') throw new ApiError(403, 'Only an administrator can change hostel status.');
   if (input.hostelStatus && !isBillingMonth(input.hostelStatus.effectiveMonth)) throw new ApiError(400, 'Choose a valid effective month.');
   if (hasStudentContactPatch(input) && session.userType !== 'ADMIN') {
@@ -1535,10 +1594,11 @@ export async function apiUpdateStudent(
   }
 
   Object.assign(student, contact);
+  if (input.birthday !== undefined) student.birthday = birthday;
   if (input.hostelStatus) saveMockHostelStatus(db, student.id, input.hostelStatus);
   if (semester !== previousSemester) loadMockFeeReceipts();
   saveDb(db);
-  return { ...student, dayScholar: mockDayScholar(db, student.id) };
+  return { ...student, birthday: session.userType === 'ADMIN' ? student.birthday : undefined, dayScholar: mockDayScholar(db, student.id) };
 }
 
 export async function apiDeactivateStudent(studentId: string): Promise<void> {
