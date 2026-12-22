@@ -1,4 +1,5 @@
 import { ProfilePhotoUpload } from '../../components/common/ProfilePhotoUpload';
+import { ProfilePhoto } from '../../components/common/ProfilePhoto';
 import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, KeyRound, LogOut, Mail, Phone, Save, Trash2 } from 'lucide-react';
@@ -187,10 +188,10 @@ export function ProfilePage() {
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
                   <div className="relative flex items-center gap-4">
                     {photoUrl ? (
-                      <img
+                      <ProfilePhoto
                         src={photoUrl}
                         alt={teacherQuery.data.name}
-                        className="profile-photo-preview h-20 w-20 shrink-0 rounded-2xl border border-slate-200 object-cover"
+                        className="h-20 w-20 shrink-0 rounded-2xl border border-slate-200 object-cover"
                       />
                     ) : (
                       <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-teal-100 text-xl font-bold text-teal-800">

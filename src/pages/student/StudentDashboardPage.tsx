@@ -7,6 +7,7 @@ import { queryKeys, useDashboardGreetings, useModuleSettings } from '../../api/h
 import { AppShell } from '../../components/layout/AppShell';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { WelcomeGreeting } from '../../components/common/WelcomeGreeting';
+import { ProfilePhoto } from '../../components/common/ProfilePhoto';
 import { ErrorBanner, LoadingSkeleton } from '../../components/ui/States';
 import { useAuth } from '../../context/AuthContext';
 import { FEE_ACCOUNTS, FEE_ACCOUNT_LABELS, type FeeAccount } from '../../../shared/feePassbook';
@@ -54,7 +55,7 @@ export function StudentDashboardPage() {
           <p className="mt-1 text-sm text-teal-100">{profile.data?.rollNumber ? `Roll No. ${profile.data.rollNumber}` : 'Your results and account summary'}</p>
         </div>
         {profile.data?.photoUrl && (
-          <img
+          <ProfilePhoto
             src={profile.data.photoUrl}
             alt=""
             className="size-14 shrink-0 rounded-xl object-cover ring-2 ring-white/40 sm:size-16"

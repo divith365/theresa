@@ -8,6 +8,7 @@ import { queryKeys } from '../../api/hooks';
 import { useToast } from '../../context/ToastContext';
 import { UploadWizardModal } from '../../components/common/UploadWizardModal';
 import { ExcelHeaderActions } from '../../components/common/ExcelHeaderActions';
+import { ProfilePhoto } from '../../components/common/ProfilePhoto';
 import { RosterAccountManager } from '../../components/common/RosterAccountManager';
 import { RosterBulkUpdateModal } from '../../components/common/RosterBulkUpdateModal';
 import { RosterSortButton, rosterSortDirection } from '../../components/common/RosterSortButton';
@@ -276,10 +277,10 @@ export function TeachersPage() {
 function TeacherAvatar({ name, photoUrl }: { name: string; photoUrl: string | null }) {
   if (photoUrl) {
     return (
-      <img
+      <ProfilePhoto
         src={photoUrl}
         alt={name}
-        className="profile-photo-preview h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover"
+        className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover"
       />
     );
   }

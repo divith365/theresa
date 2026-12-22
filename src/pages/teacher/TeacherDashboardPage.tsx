@@ -6,6 +6,7 @@ import { api } from '../../api/client';
 import { queryKeys, useDashboardGreetings, useModuleSettings } from '../../api/hooks';
 import { CollegeBanner } from '../../components/common/CollegeBanner';
 import { WelcomeGreeting } from '../../components/common/WelcomeGreeting';
+import { ProfilePhoto } from '../../components/common/ProfilePhoto';
 import { GlobalSearchBar } from '../../components/common/GlobalSearchBar';
 import { AppShell } from '../../components/layout/AppShell';
 import { LatestNoticesWidget, NoticeBellButton } from '../../components/notices/LatestNoticesWidget';
@@ -78,7 +79,7 @@ export function TeacherDashboardPage() {
             <p className="mt-1 text-sm text-teal-100">{teacher?.roleLabelName || 'Faculty'} · BSc Nursing</p>
           </div>
           {teacher?.photoUrl && (
-            <img src={teacher.photoUrl} alt="" className="size-14 shrink-0 rounded-xl object-cover ring-2 ring-white/40 sm:size-16" />
+            <ProfilePhoto src={teacher.photoUrl} alt="" className="size-14 shrink-0 rounded-xl object-cover ring-2 ring-white/40 sm:size-16" />
           )}
         </section>
 
