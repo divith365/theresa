@@ -1,5 +1,5 @@
 import { ArrowRightLeft, Ellipsis, House, Info, Search, Trash2, UserCog, UserMinus, UserPlus } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { isBillingMonth, type StudentHostelFilter } from '../../../shared/studentHostelStatus';
 import { api } from '../../api/client';
@@ -31,6 +31,8 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const [destinationSemester, setDestinationSemester] = useState<number | null>(null);
   const [roleSelection, setRoleSelection] = useState('');
   const [securityOpen, setSecurityOpen] = useState(false);
+  const securityActionsRef = useRef<HTMLDivElement>(null);
+  const securityActionsId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const { showToast } = useToast();
@@ -71,6 +73,31 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
   const disableSelection = busy || !searchSettled;
   const disableActions = disableSelection || !chosen.length;
   const plural = userType === 'STUDENT' ? 'students' : 'teachers';
+
+  useEffect(() => {
+    if (!securityOpen) return;
+
+    const dismissOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !securityActionsRef.current?.contains(event.target)) {
+        setSecurityOpen(false);
+      }
+    };
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !securityActionsRef.current) return;
+      setSecurityOpen(false);
+      if (!disableActions) {
+        event.stopPropagation();
+        securityActionsRef.current.querySelector('button')?.focus();
+      }
+    };
+
+    document.addEventListener('pointerdown', dismissOutside, true);
+    document.addEventListener('keydown', dismissOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside, true);
+      document.removeEventListener('keydown', dismissOnEscape);
+    };
+  }, [securityOpen, disableActions]);
 
   function confirm(action: ManageAction, accountsToChange: RosterAccount[]) {
     setError('');
@@ -329,13 +356,14 @@ export function RosterAccountManager({ userType, onClose }: { userType: RosterUs
                       aria-label={`Deactivate selected accounts (${chosen.length})`} title="Deactivate"
                       className="max-sm:gap-0 max-sm:px-2.5" leftIcon={<UserMinus aria-hidden="true" className="h-4 w-4" />}
                       onClick={() => confirm('DEACTIVATE', chosen)}><span className="hidden sm:inline">Deactivate</span></Button>
-                    <div className="relative">
+                    <div ref={securityActionsRef} className="relative">
                       <Button size="sm" variant="outline" disabled={disableActions} aria-label="Account actions"
-                        aria-expanded={securityOpen && !disableActions} title="Account actions" className="gap-0 px-2.5"
+                        aria-expanded={securityOpen && !disableActions} aria-controls={securityOpen && !disableActions ? securityActionsId : undefined}
+                        title="Account actions" className="gap-0 px-2.5"
                         leftIcon={<Ellipsis className="h-4 w-4" aria-hidden="true" />}
                         onClick={() => setSecurityOpen((open) => !open)} />
                       {securityOpen && !disableActions && (
-                        <div className="absolute right-0 top-full z-20 mt-1 w-40 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+                        <div id={securityActionsId} className="absolute right-0 top-full z-20 mt-1 w-40 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
                           {securityActions.map((item) => (
                             <button key={item} type="button" className="block min-h-9 w-full rounded-lg px-2 text-left text-sm hover:bg-slate-100"
                               onClick={() => confirm(item, chosen)}>{rosterSecurity[item].label} selected</button>
