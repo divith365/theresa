@@ -203,7 +203,9 @@ export function ProfilePage() {
                     )}
                     <div className="min-w-0 space-y-1.5">
                       <p className="break-words font-semibold text-slate-900">{teacherQuery.data.name}</p>
-                      <p className="text-sm font-medium text-teal-800">{teacherQuery.data.roleLabelName || 'Faculty'}</p>
+                      <p className="break-words text-sm font-medium text-teal-800">
+                        {teacherQuery.data.designation || teacherQuery.data.roleLabelName || 'Faculty'}
+                      </p>
                       <input
                         ref={fileRef}
                         type="file"
