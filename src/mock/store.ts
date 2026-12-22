@@ -73,6 +73,7 @@ import { calculateLeaveDays, getISTDateKey } from '../utils/date';
 import { parseFeeAmount } from '../../shared/feeAmounts';
 import { parseTeacherEmployment, type TeacherEmploymentPatch } from '../../shared/teacherEmployment';
 import { BIRTHDAY_FORMAT_ERROR, normalizeBirthday } from '../../shared/birthday';
+import { teacherBulkAddDetails } from '../../shared/teacherBulkUpdate';
 import { greetingDateInIST, parseScheduledGreeting, type ScheduledGreeting, type ScheduledGreetingInput } from '../../shared/scheduledGreetings';
 import {
   DEFAULT_RECEIPT_START, MAX_RECEIPT_NUMBER,
@@ -1145,6 +1146,10 @@ export async function apiPreviewTeachersBulk(file: File): Promise<TeacherBulkPre
   cleanupExpiredPreviews();
 
   const parsed = await parseSpreadsheetFile(file);
+  if (parsed.headers.some((header) => ['teacher id', 'status', 'new name', 'new phone', 'new qualification'].includes(header))) {
+    throw new ApiError(400, 'This is a teacher export. Use Bulk Update to edit teachers.');
+  }
+  if (parsed.rows.some((row) => row.values['role label'])) assertMockTeacherRoleLabelsEnabled();
   const validRows: TeacherBulkPreviewRow[] = [];
   const errors: UploadRowError[] = [];
   const seenPhones = new Set<string>();
@@ -1187,7 +1192,16 @@ export async function apiPreviewTeachersBulk(file: File): Promise<TeacherBulkPre
     }
 
     seenPhones.add(phone);
-    validRows.push({ rowNumber: row.rowNumber, name: rawName, phone });
+    const { details, error } = teacherBulkAddDetails(row.values);
+    if (!details) {
+      errors.push({ rowNumber: row.rowNumber, field: 'Details', identifier: rawName, reason: error });
+      continue;
+    }
+    if (details.roleLabelName && !db.roleLabels.some(({ name }) => name === details.roleLabelName)) {
+      errors.push({ rowNumber: row.rowNumber, field: 'Role Label', identifier: rawName, reason: 'Role Label must match an existing teacher role.' });
+      continue;
+    }
+    validRows.push({ rowNumber: row.rowNumber, name: rawName, phone, ...details });
   }
 
   const preview: TeacherBulkPreview = {
@@ -1219,6 +1233,10 @@ export async function apiConfirmTeachersBulk(previewId: string): Promise<BulkCon
   }
 
   const preview = entry.payload as TeacherBulkPreview;
+  if (preview.validRows.some((row) => row.roleLabelName)) assertMockTeacherRoleLabelsEnabled();
+  if (preview.validRows.some((row) => row.roleLabelName && !db.roleLabels.some(({ name }) => name === row.roleLabelName))) {
+    throw new ApiError(409, 'A role changed after preview. Upload the workbook again.');
+  }
   const now = new Date().toISOString();
   let added = 0;
 
@@ -1246,14 +1264,15 @@ export async function apiConfirmTeachersBulk(previewId: string): Promise<BulkCon
       status: 'PENDING_PIN',
       failedAttempts: 0,
       isActive: true,
-      roleLabelId: null,
-      roleLabelName: null,
+      roleLabelId: db.roleLabels.find(({ name }) => name === row.roleLabelName)?.id ?? null,
+      roleLabelName: row.roleLabelName ?? null,
       photoUrl: null,
-      qualification: null,
-      designation: null,
-      joiningDate: null,
-      emergencyContact: null,
-      email: null,
+      qualification: row.qualification ?? null,
+      designation: row.designation ?? null,
+      joiningDate: row.joiningDate ?? null,
+      birthday: row.birthday ?? null,
+      emergencyContact: row.emergencyContact ?? null,
+      email: row.email ?? null,
       updatedAt: now,
       createdAt: now,
     });

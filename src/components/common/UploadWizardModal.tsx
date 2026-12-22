@@ -15,7 +15,7 @@ import type {
   TeacherBulkPreview,
   UploadType,
 } from '../../types';
-import { formatMarksValue } from '../../utils/date';
+import { formatDateDMY, formatMarksValue } from '../../utils/date';
 import {
   downloadErrorReport,
   downloadMarksTemplate,
@@ -182,7 +182,7 @@ export function UploadWizardModal({
       subtitle={type === 'STUDENTS'
         ? 'Use the upload template to create new student accounts.'
         : type === 'TEACHERS'
-          ? 'Use the upload template to create new teacher accounts.'
+          ? 'Name and Phone are required. DOB accepts DD-MM or DD-MM-YYYY. Use DD-MM-YYYY for Date of Joining.'
           : 'Supported: .xlsx or .csv · Max 5 MB · Max 1,000 rows'}
       maxWidthClass="max-w-2xl"
     >
@@ -317,13 +317,20 @@ export function UploadWizardModal({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {teacherPreview.validRows.map((r) => (
+                  {teacherPreview.validRows.map((r) => {
+                    const details = [r.qualification, r.designation, r.joiningDate ? formatDateDMY(r.joiningDate) : null,
+                      r.birthday, r.email, r.emergencyContact, r.roleLabelName].filter(Boolean).join(' · ');
+                    return (
                     <tr key={r.rowNumber}>
                       <td className="px-3 py-2 tabular-nums text-slate-500">{r.rowNumber}</td>
-                      <td className="px-3 py-2 font-medium text-slate-900">{r.name}</td>
+                      <td className="px-3 py-2 font-medium text-slate-900">
+                        {r.name}
+                        {details && <p className="mt-0.5 break-words font-normal text-slate-600">{details}</p>}
+                      </td>
                       <td className="px-3 py-2 tabular-nums text-slate-700">{r.phone}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

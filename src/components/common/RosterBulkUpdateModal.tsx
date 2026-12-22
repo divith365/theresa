@@ -71,8 +71,8 @@ export function RosterBulkUpdateModal({ kind, onClose, onExport, exporting, canE
       {!preview && <ExcelTransferSteps
         downloadLabel={`Export ${rosterLabel}`}
         downloadHint={isTeacher
-          ? <>Edit Name, Phone, Qualification, Designation, or Date of Joining in a fresh export. Use DD-MM-YYYY for dates.
-            Blank cells keep the current value. Type CLEAR to remove an optional value.</>
+          ? <>Edit the profile columns in a fresh export. Use DD-MM-YYYY for Date of Joining and DD-MM or DD-MM-YYYY for DOB.
+            Use an existing Role Label. Blank cells keep the current value. Type CLEAR to remove an optional value.</>
           : <>Edit the name, roll number, registration number, phones, email, emergency contact, or address in a fresh export.
             Type CLEAR to remove an optional value.</>}
         onDownload={() => void onExport()}

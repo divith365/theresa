@@ -1,5 +1,6 @@
 import { parseTeacherEmployment, type TeacherEmploymentPatch } from '../../shared/teacherEmployment';
 import { BIRTHDAY_FORMAT_ERROR, normalizeBirthday } from '../../shared/birthday';
+import { teacherBulkAddDetails, TEACHER_BULK_DATE_COLUMNS, type TeacherUpdateValues } from '../../shared/teacherBulkUpdate';
 import { hashPin } from '../crypto';
 import { handleTeacherBulkUpdate } from './teacherBulkUpdate';
 import { parseUploadedSpreadsheet } from '../excel';
@@ -26,6 +27,7 @@ type TeacherUpdate = TeacherEmploymentPatch & {
   emergencyContact?: string | null;
   email?: string | null;
 };
+type BulkTeacherRow = Pick<TeacherUpdateValues, 'name' | 'phone'> & Partial<TeacherUpdateValues> & { rowNumber: number };
 
 export async function handleAdminRoutes(
   path: string,
@@ -524,24 +526,27 @@ export async function handleAdminRoutes(
     const file = form.get('file');
     if (!(file instanceof File)) throw new HttpError(400, 'Excel or CSV file is required.');
 
-    const parsed = await parseUploadedSpreadsheet(file);
+    const parsed = await parseUploadedSpreadsheet(file, undefined, TEACHER_BULK_DATE_COLUMNS);
     if (parsed.headers.some((header) => ['teacher id', 'status', 'new name', 'new phone', 'new qualification'].includes(header))) {
       throw new HttpError(400, 'This is a teacher export. Use Bulk Update to edit teachers, or download the Add Teachers template.');
     }
-    const validRows: Array<{ rowNumber: number; name: string; phone: string }> = [];
+    const validRows: BulkTeacherRow[] = [];
     const errors: Array<{ rowNumber: number; field: string; identifier?: string; reason: string }> = [];
     const seenPhones = new Set<string>();
+    const includesRoles = parsed.rows.some((row) => row.values['role label']);
+    if (includesRoles) await assertTeacherRoleLabelsEnabled(env.DB);
+    const roles = includesRoles ? new Set((await env.DB.prepare('SELECT name FROM role_labels').all<{name: string}>()).results.map(({ name }) => name)) : new Set<string>();
 
     for (const row of parsed.rows) {
       const rawName = row.values['name'] ?? '';
       const rawPhone = row.values['phone'] ?? '';
       const phone = normalizeIndianPhone(rawPhone);
 
-      if (!rawName) {
-        errors.push({ rowNumber: row.rowNumber, field: 'Name', identifier: rawPhone, reason: 'Name is required.' });
+      if (!rawName || rawName.length > 100) {
+        errors.push({ rowNumber: row.rowNumber, field: 'Name', identifier: rawPhone, reason: 'Enter a name of 1 to 100 characters.' });
         continue;
       }
-      if (!rawPhone || !isValidIndianPhone(phone)) {
+      if (rawPhone.replace(/\D/g, '').length !== 10 || !isValidIndianPhone(phone)) {
         errors.push({
           rowNumber: row.rowNumber,
           field: 'Phone',
@@ -569,8 +574,17 @@ export async function handleAdminRoutes(
         continue;
       }
 
+      const { details, error } = teacherBulkAddDetails(row.values);
+      if (!details) {
+        errors.push({ rowNumber: row.rowNumber, field: 'Details', identifier: rawName, reason: error });
+        continue;
+      }
+      if (details.roleLabelName && !roles.has(details.roleLabelName)) {
+        errors.push({ rowNumber: row.rowNumber, field: 'Role Label', identifier: rawName, reason: 'Role Label must match an existing teacher role.' });
+        continue;
+      }
       seenPhones.add(phone);
-      validRows.push({ rowNumber: row.rowNumber, name: rawName, phone });
+      validRows.push({ rowNumber: row.rowNumber, name: rawName, phone, ...details });
     }
 
     const preview = {
@@ -610,13 +624,19 @@ export async function handleAdminRoutes(
     const preview = JSON.parse(stored.payload) as {
       fileName: string;
       totalRows: number;
-      validRows: Array<{ rowNumber: number; name: string; phone: string }>;
+      validRows: BulkTeacherRow[];
       errors: Array<{ rowNumber: number; field: string; identifier?: string; reason: string }>;
     };
 
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [];
     let added = 0;
+    const includesRoles = preview.validRows.some((row) => row.roleLabelName);
+    if (includesRoles) await assertTeacherRoleLabelsEnabled(env.DB);
+    const roles = includesRoles ? new Map((await env.DB.prepare('SELECT id, name FROM role_labels').all<{id: string; name: string}>()).results.map(({ id, name }) => [name, id])) : new Map<string, string>();
+    if (preview.validRows.some((row) => row.roleLabelName && !roles.has(row.roleLabelName))) {
+      throw new HttpError(409, 'A role changed after preview. Upload the workbook again.');
+    }
 
     for (const row of preview.validRows) {
       if (await isPhoneTaken(env.DB, row.phone)) continue;
@@ -627,8 +647,10 @@ export async function handleAdminRoutes(
           "INSERT INTO users (id, phone, user_type, pin_hash, status, failed_attempts, is_active, created_at, created_by) VALUES (?, ?, 'TEACHER', NULL, 'PENDING_PIN', 0, 1, ?, ?)"
         ).bind(userId, row.phone, now, admin.id),
         env.DB.prepare(
-          'INSERT INTO teachers (id, user_id, name, updated_at, created_at) VALUES (?, ?, ?, ?, ?)'
-        ).bind(tchId, userId, row.name, now, now)
+          `INSERT INTO teachers (id, user_id, name, qualification, designation, joining_date, birthday,
+            email, emergency_contact, role_label_id, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(tchId, userId, row.name, row.qualification ?? null, row.designation ?? null, row.joiningDate ?? null,
+          row.birthday ?? null, row.email ?? null, row.emergencyContact ?? null, roles.get(row.roleLabelName ?? '') ?? null, now, now)
       );
       added += 1;
     }

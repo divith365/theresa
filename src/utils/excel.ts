@@ -187,11 +187,11 @@ export async function parseSpreadsheetFile(file: File, marksUpload?: MarksUpload
 export async function downloadTeacherTemplate() {
   const XLSX = await getXlsx();
   const data = [
-    ['Name*', 'Phone*'],
-    ['Dr. Anitha Krishnan (SAMPLE - delete this row)', '9840011223'],
+    TEACHER_BULK_FIELDS.map(({ key, column }) => key === 'name' || key === 'phone' ? `${column}*` : column),
+    ['Dr. Anitha Krishnan (SAMPLE - delete this row)', '9840011223', 'M.Sc. Nursing', 'Lecturer', '15-06-2024', '25-12', '', '', ''],
   ];
   const ws = createOfficialWorksheet(XLSX.utils, data, 0);
-  ws['!cols'] = [{ wch: 42 }, { wch: 16 }];
+  ws['!cols'] = [42, 16, 26, 22, 18, 17, 28, 18, 20].map((wch) => ({ wch }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Teachers');
   XLSX.writeFile(wb, 'teacher_upload_template.xlsx', { bookType: 'xlsx' });
@@ -475,20 +475,21 @@ export async function exportTeachersToExcel(
     qualification: string | null;
     designation: string | null;
     joiningDate: string | null;
+    birthday?: string | null;
     emergencyContact: string | null;
     email: string | null;
     status: string;
   }>
 ) {
   const XLSX = await getXlsx();
-  const headers = ['Name', 'Phone', 'Qualification', 'Designation', 'Date of Joining', 'Email',
-    'Emergency Contact', 'Role Label', 'Status', 'Teacher ID', ...TEACHER_ORIGINAL_COLUMNS];
+  const headers = [...TEACHER_BULK_FIELDS.map(({ column }) => column), 'Status', 'Teacher ID', ...TEACHER_ORIGINAL_COLUMNS];
   const rows = teachers.map((t) => [
     t.name,
     t.phone,
     t.qualification ?? '',
     t.designation ?? '',
     t.joiningDate ? formatDateDMY(t.joiningDate) : '',
+    t.birthday ?? '',
     t.email ?? '',
     t.emergencyContact ?? '',
     t.roleLabelName ?? '',
@@ -496,7 +497,7 @@ export async function exportTeachersToExcel(
     t.id, ...TEACHER_BULK_FIELDS.map(({ key }) => t[key] ?? ''),
   ]);
   const ws = createOfficialWorksheet(XLSX.utils, [headers, ...rows], 0);
-  ws['!cols'] = [26, 14, 30, 26, 18, 28, 18, 20, 14].map((wch) => ({ wch }));
+  ws['!cols'] = [26, 14, 30, 26, 18, 17, 28, 18, 20, 14].map((wch) => ({ wch }));
   ws['!cols'].push({ hidden: true }, ...TEACHER_ORIGINAL_COLUMNS.map(() => ({ hidden: true })));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Teachers');

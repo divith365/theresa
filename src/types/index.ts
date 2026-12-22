@@ -319,7 +319,7 @@ export interface StudentMarkCellEdit {
 }
 
 // Bulk Preview DTOs
-export interface TeacherBulkPreviewRow {
+export interface TeacherBulkPreviewRow extends Partial<import('../../shared/teacherBulkUpdate').TeacherUpdateValues> {
   rowNumber: number;
   name: string;
   phone: string;

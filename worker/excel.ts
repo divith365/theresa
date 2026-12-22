@@ -11,7 +11,7 @@ export interface ParsedSpreadsheet {
   templateSemester?: number;
 }
 
-export async function parseUploadedSpreadsheet(file: File, marksUpload?: MarksUploadSelection, dateColumns?: readonly string[]): Promise<ParsedSpreadsheet> {
+export async function parseUploadedSpreadsheet(file: File, marksUpload?: MarksUploadSelection, dateColumns?: Readonly<Record<string, string>>): Promise<ParsedSpreadsheet> {
   const lower = file.name.toLowerCase();
   if (!lower.endsWith('.xlsx') && !lower.endsWith('.csv') && !lower.endsWith('.xls')) {
     throw new HttpError(400, 'Unsupported file format. Please choose an .xlsx, .xls, or .csv file.');
@@ -62,10 +62,11 @@ export async function parseUploadedSpreadsheet(file: File, marksUpload?: MarksUp
       const key = normalizedHeaders[c];
       if (!key) continue;
       let cellStr = String(rawRow[c] ?? '').trim();
-      if (dateColumns?.includes(key)) {
+      const dateFormat = dateColumns && Object.hasOwn(dateColumns, key) ? dateColumns[key] : undefined;
+      if (dateFormat) {
         const cell = sheet[XLSX.utils.encode_cell({ r: start.r + i, c: start.c + c })];
         if (typeof cell?.v === 'number' && cell.z && XLSX.SSF.is_date(cell.z)) {
-          cellStr = XLSX.SSF.format('yyyy-mm-dd', cell.v, { date1904: workbook.Workbook?.WBProps?.date1904 });
+          cellStr = XLSX.SSF.format(dateFormat, cell.v, { date1904: workbook.Workbook?.WBProps?.date1904 });
         }
       }
       if (cellStr !== '') hasAnyValue = true;
