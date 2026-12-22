@@ -1,4 +1,5 @@
 import { BIRTHDAY_FORMAT_ERROR, normalizeBirthday } from '../../shared/birthday';
+import { isValidEmail } from '../../shared/email';
 import { parseTeacherEmployment, type TeacherEmploymentPatch } from '../../shared/teacherEmployment';
 import { hasStudentContactPatch, parseStudentContact, type StudentContactPatch } from '../../shared/studentContact';
 import { isValidIndianPhone, json, normalizeIndianPhone, readJson, recordStudentActivity, requireAuth } from '../helpers';
@@ -130,7 +131,7 @@ export async function handleMeRoutes(
     if (body.email !== undefined) {
       if (typeof body.email !== 'string') throw new HttpError(400, 'Please enter a valid email address.');
       const trimmed = body.email.trim();
-      if (trimmed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      if (trimmed && !isValidEmail(trimmed)) {
         throw new HttpError(400, 'Please enter a valid email address.');
       }
       emailVal = trimmed || null;

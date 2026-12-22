@@ -1,3 +1,5 @@
+import { isValidEmail } from './email';
+
 export interface StudentContactPatch {
   email?: string | null;
   emergencyContact?: string | null;
@@ -13,7 +15,7 @@ export function parseStudentContact(input: StudentContactPatch, normalizePhone: 
   const contact: StudentContactPatch = {};
   if (input.email !== undefined) {
     const email = typeof input.email === 'string' ? input.email.trim() : input.email;
-    if (email !== null && (typeof email !== 'string' || (email !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))) {
+    if (email !== null && (typeof email !== 'string' || (email !== '' && !isValidEmail(email)))) {
       return { error: 'Please enter a valid email address.' };
     }
     contact.email = email || null;

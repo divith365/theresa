@@ -73,6 +73,7 @@ import { calculateLeaveDays, getISTDateKey } from '../utils/date';
 import { parseFeeAmount } from '../../shared/feeAmounts';
 import { parseTeacherEmployment, type TeacherEmploymentPatch } from '../../shared/teacherEmployment';
 import { BIRTHDAY_FORMAT_ERROR, normalizeBirthday } from '../../shared/birthday';
+import { isValidEmail } from '../../shared/email';
 import { teacherBulkAddDetails } from '../../shared/teacherBulkUpdate';
 import { greetingDateInIST, parseScheduledGreeting, type ScheduledGreeting, type ScheduledGreetingInput } from '../../shared/scheduledGreetings';
 import {
@@ -2327,7 +2328,7 @@ export async function apiUpdateMyTeacherProfile(input: TeacherEmploymentPatch & 
   }
   if (input.email !== undefined) {
     const trimmedEmail = input.email.trim();
-    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+    if (trimmedEmail && !isValidEmail(trimmedEmail)) {
       throw new ApiError(400, 'Please enter a valid email address.');
     }
     teacher.email = trimmedEmail || null;
